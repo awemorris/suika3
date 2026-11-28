@@ -1152,6 +1152,23 @@ jit_visit_not_op(
 	return true;
 }
 
+/* Visit a OP_COND instruction. */
+static INLINE bool
+jit_visit_cond_op(
+	struct rt_jit_context *ctx)
+{
+	int dst;
+	int src;
+
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src);
+
+	/* if (!ex_cond_helper(env, dst, src)) return false; */
+	ASM_UNARY_OP(ex_cond_helper);
+
+	return true;
+}
+
 /* Visit a OP_LT instruction. */
 static INLINE bool
 jit_visit_lt_op(
@@ -1867,21 +1884,20 @@ jit_visit_jmpiftrue_op(
 		return false;
 	}
 
+	src *= (int)sizeof(struct rt_value);
+
 	ASM {
-		/* r3 = ex_condition_helper(env, src): 1/0, -1 on error. */
-		IW(0x7873c37d);
-		IW(0x00008038 | tvar16(src));
-		IW(0x0000803d | hi16((uint32_t)ex_condition_helper));
-		IW(0x00008c61 | lo16((uint32_t)ex_condition_helper));
-		IW(0xa602e87f);
-		IW(0xa603897d);
-		IW(0x2104804e);
-		IW(0xa603e87f);
-		/* -1 means the helper reported a type error. */
-		IW(0xffff032c);
-		EXCEPTION_IF_EQUAL();
+		/* R14: env */
+		/* R15: &env->frame->tmpvar[0] */
+		/* R31: saved LR */
+
+		/* R3 = env->frame->tmpvar[src].val.i */
+		/* li r3, src */                IW(0x00006038 | lo16((uint32_t)src));
+		/* add r3, r3, r15 */           IW(0x147a637c);
+		/* lwz r3, 8(r3) */             IW(0x08006380);
+
 		/* Compare truth value with zero for the patched branch. */
-		IW(0x0000032c);
+		/* cmpwi r3, 0 */               IW(0x0000032c);
 	}
 
 	/* Patch later. */
@@ -1917,19 +1933,20 @@ jit_visit_jmpiffalse_op(
 		return false;
 	}
 
+	src *= (int)sizeof(struct rt_value);
+
 	ASM {
-		/* r3 = ex_condition_helper(env, src): 1/0, -1 on error. */
-		IW(0x7873c37d);
-		IW(0x00008038 | tvar16(src));
-		IW(0x0000803d | hi16((uint32_t)ex_condition_helper));
-		IW(0x00008c61 | lo16((uint32_t)ex_condition_helper));
-		IW(0xa602e87f);
-		IW(0xa603897d);
-		IW(0x2104804e);
-		IW(0xa603e87f);
-		IW(0xffff032c);
-		EXCEPTION_IF_EQUAL();
-		IW(0x0000032c);
+		/* R14: env */
+		/* R15: &env->frame->tmpvar[0] */
+		/* R31: saved LR */
+
+		/* R3 = env->frame->tmpvar[src].val.i */
+		/* li r3, src */                IW(0x00006038 | lo16((uint32_t)src));
+		/* add r3, r3, r15 */           IW(0x147a637c);
+		/* lwz r3, 8(r3) */             IW(0x08006380);
+
+		/* Compare truth value with zero for the patched branch. */
+		/* cmpwi r3, 0 */               IW(0x0000032c);
 	}
 
 	/* Patch later. */
@@ -2014,6 +2031,8 @@ jit_visit_safepoint_op(
 
 	return true;
 }
+
+#if defined(NOCT_USE_OPTIMIZER)
 
 /* Visit a OP_PBASE instruction. (ABCE; inline machine code, ppc32 BE.)
  * Pointer member at +8; the long stores it BE: high(0) at +8,
@@ -2880,7 +2899,6 @@ jit_visit_imod_checked_op(
 	return true;
 }
 
-#if defined(NOCT_USE_OPTIMIZER)
 /*
  * 128-bit vector ops: native AltiVec where available, with direct scalar
  * lowering over env->vreg for the remaining operations.
@@ -4253,6 +4271,11 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
+		case OP_COND:
+			ok = jit_visit_cond_op(ctx);
+			if (!ok)
+				return false;
+			break;
 		case OP_LT:
 			ok = jit_visit_lt_op(ctx);
 			if (!ok)
@@ -4370,6 +4393,7 @@ jit_visit_bytecode(
 				return false;
 #endif
 			break;
+#if defined(NOCT_USE_OPTIMIZER)
 		case OP_PBASE:
 			ok = jit_visit_pbase_op(ctx);
 			if (!ok)
@@ -4455,13 +4479,11 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VINDEX_HINT:
 			ok = jit_visit_vindex_hint_op(ctx);
 			if (!ok)
 				return false;
 			break;
-#endif
 		case OP_PLOOP_HINT:
 			ok = rt_jit_visit_ploop_hint_op(ctx);
 			if (!ok)
@@ -4482,7 +4504,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VORI32X4I:
 			ok = jit_visit_vori32x4i_op(ctx);
 			if (!ok)
@@ -4493,7 +4514,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#endif
 		case OP_IADD:
 			ok = jit_visit_iadd_op(ctx);
 			if (!ok)
@@ -4614,7 +4634,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VLOADI32X4:
 			ok = jit_visit_vloadi32x4_op(ctx);
 			if (!ok)

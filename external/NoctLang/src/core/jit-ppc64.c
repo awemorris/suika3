@@ -1535,6 +1535,23 @@ jit_visit_not_op(
 	return true;
 }
 
+/* Visit a OP_COND instruction. */
+static INLINE bool
+jit_visit_cond_op(
+	struct rt_jit_context *ctx)
+{
+	int dst;
+	int src;
+
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src);
+
+	/* if (!ex_cond_helper(env, dst, src)) return false; */
+	ASM_UNARY_OP(ex_cond_helper);
+
+	return true;
+}
+
 /* Visit a OP_LT instruction. */
 static INLINE bool
 jit_visit_lt_op(
@@ -2603,6 +2620,8 @@ jit_visit_safepoint_op(
 	return true;
 }
 
+#if defined(NOCT_USE_OPTIMIZER)
+
 /*
  * Visit a OP_PBASE instruction (ABCE; inline machine code, ppc64el).
  * The guard has proven the operand is a packed.
@@ -2839,22 +2858,14 @@ jit_visit_pload16u_op(
 
 	ASM {
 		/* r15: &env->frame->tmpvar[0] */
-
-		/* ld r3, base+8(r15) */
-		IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
-		/* lwz r4, ofs+8(r15) */
-		IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
-/* add r4,r4,r4 (x1) */
-		IW(0x1422847c);
-		/* add r3, r3, r4 */
-		IW(0x1422637c);
-		/* load element -> r4 */
-		IW(0x000083a0);
-		/* li r5, tag; stw r5, dst(r15) */
-		IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_INT));
-		IW(0x0000af90 | lo16((uint32_t)dst));
-		/* value */
-		IW(0x00008f90 | lo16((uint32_t)(dst + 8)));
+		/* ld r3, base+8(r15) */        IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
+		/* lwz r4, ofs+8(r15) */        IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
+                /* add r4,r4,r4 (x1) */	        IW(0x1422847c);
+		/* add r3, r3, r4 */            IW(0x1422637c);
+		/* load element -> r4 */        IW(0x000083a0);
+		/* li r5, tag */                IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_INT));
+		/* stw r5, dst(r15) */  	IW(0x0000af90 | lo16((uint32_t)dst));
+		/* value */     		IW(0x00008f90 | lo16((uint32_t)(dst + 8)));
 	}
 
 	return true;
@@ -2880,21 +2891,14 @@ jit_visit_pload16s_op(
 	ASM {
 		/* r15: &env->frame->tmpvar[0] */
 
-		/* ld r3, base+8(r15) */
-		IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
-		/* lwz r4, ofs+8(r15) */
-		IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
-/* add r4,r4,r4 (x1) */
-		IW(0x1422847c);
-		/* add r3, r3, r4 */
-		IW(0x1422637c);
-		/* load element -> r4 */
-		IW(0x000083a8);
-		/* li r5, tag; stw r5, dst(r15) */
-		IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_INT));
-		IW(0x0000af90 | lo16((uint32_t)dst));
-		/* value */
-		IW(0x00008f90 | lo16((uint32_t)(dst + 8)));
+		/* ld r3, base+8(r15) */	IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
+		/* lwz r4, ofs+8(r15) */        IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
+                /* add r4,r4,r4 (x1) */         IW(0x1422847c);
+		/* add r3, r3, r4 */		IW(0x1422637c);
+		/* load element -> r4 */        IW(0x000083a8);
+		/* li r5, tag */                IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_INT));
+		/* stw r5, dst(r15) */          IW(0x0000af90 | lo16((uint32_t)dst));
+		/* value */                     IW(0x00008f90 | lo16((uint32_t)(dst + 8)));
 	}
 
 	return true;
@@ -2920,22 +2924,14 @@ jit_visit_pload32_op(
 	ASM {
 		/* r15: &env->frame->tmpvar[0] */
 
-		/* ld r3, base+8(r15) */
-		IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
-		/* lwz r4, ofs+8(r15) */
-		IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
-/* add r4,r4,r4 (x2) */
-		IW(0x1422847c);
-		IW(0x1422847c);
-		/* add r3, r3, r4 */
-		IW(0x1422637c);
-		/* load element -> r4 */
-		IW(0x00008380);
-		/* li r5, tag; stw r5, dst(r15) */
-		IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_INT));
-		IW(0x0000af90 | lo16((uint32_t)dst));
-		/* value */
-		IW(0x00008f90 | lo16((uint32_t)(dst + 8)));
+		/* ld r3, base+8(r15) */        IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
+		/* lwz r4, ofs+8(r15) */	IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
+                /* add r4, r4, r4 (x2) */	IW(0x1422847c); IW(0x1422847c);
+		/* add r3, r3, r4 */		IW(0x1422637c);
+		/* load element -> r4 */        IW(0x00008380);
+		/* li r5, tag */                IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_INT));
+		/* stw r5, dst(r15) */          IW(0x0000af90 | lo16((uint32_t)dst));
+		/* value */                     IW(0x00008f90 | lo16((uint32_t)(dst + 8)));
 	}
 
 	return true;
@@ -2961,23 +2957,16 @@ jit_visit_pload64_op(
 	ASM {
 		/* r15: &env->frame->tmpvar[0] */
 
-		/* ld r3, base+8(r15) */
-		IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
-		/* lwz r4, ofs+8(r15) */
-		IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
-/* add r4,r4,r4 (x3) */
-		IW(0x1422847c);
-		IW(0x1422847c);
-		IW(0x1422847c);
-		/* add r3, r3, r4 */
-		IW(0x1422637c);
-		/* load element -> r4 */
-		IW(0x000083e8);
-		/* li r5, tag; stw r5, dst(r15) */
-		IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_LONG));
-		IW(0x0000af90 | lo16((uint32_t)dst));
-		/* value */
-		IW(0x00008ff8 | lo16((uint32_t)(dst + 8)));
+		/* ld r3, base+8(r15) */        IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
+		/* lwz r4, ofs+8(r15) */        IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
+                /* add r4,r4,r4 (x3) */         IW(0x1422847c);
+                                      		IW(0x1422847c);
+                                      		IW(0x1422847c);
+		/* add r3, r3, r4 */            IW(0x1422637c);
+		/* load element -> r4 */        IW(0x000083e8);
+		/* li r5, tag */		IW(0x0000a038 | lo16((uint32_t)NOCT_VALUE_LONG));
+		/* stw r5, dst(r15) */		IW(0x0000af90 | lo16((uint32_t)dst));
+		/* value */                     IW(0x00008ff8 | lo16((uint32_t)(dst + 8)));
 	}
 
 	return true;
@@ -3005,11 +2994,14 @@ jit_visit_pstore16_op(
 
 		IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
 		IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
-/* add r4,r4,r4 (x1) */
+
+                /* add r4,r4,r4 (x1) */
 		IW(0x1422847c);
 		IW(0x1422637c);
+
 		/* lwz r4, src+8(r15) */
 		IW(0x00008f80 | lo16((uint32_t)(src + 8)));
+
 		/* store element */
 		IW(0x000083b0);
 	}
@@ -3039,12 +3031,15 @@ jit_visit_pstore32_op(
 
 		IW(0x00006fe8 | lo16((uint32_t)(base + 8)));
 		IW(0x00008f80 | lo16((uint32_t)(ofs + 8)));
-/* add r4,r4,r4 (x2) */
+
+                /* add r4,r4,r4 (x2) */
 		IW(0x1422847c);
 		IW(0x1422847c);
 		IW(0x1422637c);
+
 		/* lwz r4, src+8(r15) */
 		IW(0x00008f80 | lo16((uint32_t)(src + 8)));
+
 		/* store element */
 		IW(0x00008390);
 	}
@@ -3513,13 +3508,11 @@ jit_visit_imod_checked_op(
 	return true;
 }
 
-#if defined(NOCT_USE_OPTIMIZER)
 /*
  * 128-bit vector ops: native AltiVec where available, with direct scalar
  * lowering over env->vreg for the remaining operations.
  */
 
-/* Visit vector instructions with AltiVec or direct scalar lowering. */
 /* Visit an OP_VLOADI32X4 instruction. */
 static INLINE bool
 jit_visit_vloadi32x4_op(
@@ -4884,6 +4877,11 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
+		case OP_COND:
+			ok = jit_visit_cond_op(ctx);
+			if (!ok)
+				return false;
+			break;
 		case OP_LT:
 			ok = jit_visit_lt_op(ctx);
 			if (!ok)
@@ -5001,6 +4999,7 @@ jit_visit_bytecode(
 				return false;
 #endif
 			break;
+#if defined(NOCT_USE_OPTIMIZER)
 		case OP_PBASE:
 			ok = jit_visit_pbase_op(ctx);
 			if (!ok)
@@ -5086,13 +5085,11 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VINDEX_HINT:
 			ok = jit_visit_vindex_hint_op(ctx);
 			if (!ok)
 				return false;
 			break;
-#endif
 		case OP_PLOOP_HINT:
 			ok = rt_jit_visit_ploop_hint_op(ctx);
 			if (!ok)
@@ -5113,7 +5110,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VORI32X4I:
 			ok = jit_visit_vori32x4i_op(ctx);
 			if (!ok)
@@ -5124,7 +5120,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#endif
 		case OP_IADD:
 			ok = jit_visit_iadd_op(ctx);
 			if (!ok)
@@ -5245,7 +5240,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VLOADI32X4:
 			ok = jit_visit_vloadi32x4_op(ctx);
 			if (!ok)

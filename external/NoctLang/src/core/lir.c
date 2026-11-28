@@ -269,6 +269,8 @@ static void lir_note_tmpvar_type(int tmpvar, int type);
 static bool lir_visit_binary_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_unary_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_patch_u32(uint32_t at, uint32_t value);
+static bool lir_cond_needs_normalize(struct hir_expr *expr, struct hir_block *block);
+static bool lir_visit_cond_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_logical_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_dot_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_capture_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
@@ -965,6 +967,11 @@ lir_dump(
 			IMM2(dst);
 			IMM2(src);
 			printf("%04d: NOT(dst:%d, src:%d)\n", ofs, dst, src);
+			break;
+		case OP_COND:
+			IMM2(dst);
+			IMM2(src);
+			printf("%04d: COND(dst:%d, src:%d)\n", ofs, dst, src);
 			break;
 		case OP_NEG:
 			IMM2(dst);
@@ -1788,7 +1795,6 @@ lir_visit_if_block(
 	struct hir_block *block)
 {
 	int cond_tmpvar;
-	int proven_type;
 	bool is_else;
 	bool ok;
 	struct hir_block *b;
@@ -1823,16 +1829,9 @@ lir_visit_if_block(
 		if (!ok)
 			return false;
 
-		ok = lir_visit_expr(cond_tmpvar, block->val.if_.cond, block);
+		ok = lir_visit_cond_expr(cond_tmpvar, block->val.if_.cond, block);
 		if (!ok)
 			return false;
-
-#if defined(NOCT_USE_OPTIMIZER)
-		proven_type = lir_expr_proven_type(block->val.if_.cond, block);
-		ok = lir_put_materialize_type(cond_tmpvar, proven_type);
-		if (!ok)
-			return false;
-#endif
 
 		ok = lir_put_opcode(OP_JMPIFFALSE);
 		if (!ok)
@@ -2706,7 +2705,6 @@ lir_visit_while_block(
 {
 	uint32_t loop_addr;
 	int cmp_tmpvar;
-	int proven_type;
 	bool ok;
 	struct hir_block *b;
 
@@ -2733,16 +2731,9 @@ lir_visit_while_block(
 	if (!ok)
 		return false;
 
-	ok = lir_visit_expr(cmp_tmpvar, block->val.while_.cond, block);
+	ok = lir_visit_cond_expr(cmp_tmpvar, block->val.while_.cond, block);
 	if (!ok)
 		return false;
-
-#if defined(NOCT_USE_OPTIMIZER)
-	proven_type = lir_expr_proven_type(block->val.while_.cond, block);
-	ok = lir_put_materialize_type(cmp_tmpvar, proven_type);
-	if (!ok)
-		return false;
-#endif
 
 	ok = lir_put_opcode(OP_JMPIFFALSE);
 	if (!ok)
@@ -3484,6 +3475,98 @@ lir_patch_u32(
 }
 
 /*
+ * Checks whether a branch condition expression needs OP_COND normalization.
+ *
+ * Comparison, logical, and provably-integer expressions already produce a
+ * NOCT_VALUE_INT tag, so they can branch directly with zero overhead.
+ */
+static bool
+lir_cond_needs_normalize(
+	struct hir_expr *expr,
+	struct hir_block *block)
+{
+	/* Unwraps parenthesized subexpressions. */
+	while (expr != NULL && expr->type == HIR_EXPR_PAR)
+		expr = expr->val.unary.expr;
+
+	if (expr == NULL)
+		return true;
+
+	/* Comparisons and boolean ops always yield NOCT_VALUE_INT (0 or 1). */
+	switch (expr->type) {
+	case HIR_EXPR_LT:
+	case HIR_EXPR_LTE:
+	case HIR_EXPR_GT:
+	case HIR_EXPR_GTE:
+	case HIR_EXPR_EQ:
+	case HIR_EXPR_NEQ:
+	case HIR_EXPR_NOT:
+	case HIR_EXPR_LAND:
+	case HIR_EXPR_LOR:
+		return false;
+	case HIR_EXPR_TERM:
+		if (expr->val.term.term->type == HIR_TERM_INT)
+			return false;
+		break;
+	default:
+		break;
+	}
+
+#if defined(NOCT_USE_OPTIMIZER)
+	if (lir_expr_proven_type(expr, block) == TYPED_INT)
+		return false;
+#else
+	(void)block;
+#endif
+
+	return true;
+}
+
+/*
+ * Evaluates a branch condition and normalizes non-int values via OP_COND.
+ */
+static bool
+lir_visit_cond_expr(
+	int dst_tmpvar,
+	struct hir_expr *expr,
+	struct hir_block *block)
+{
+	bool ok;
+#if defined(NOCT_USE_OPTIMIZER)
+	int proven_type;
+#endif
+
+	/* Evaluates the condition expression into dst_tmpvar. */
+	ok = lir_visit_expr(dst_tmpvar, expr, block);
+	if (!ok)
+		return false;
+
+#if defined(NOCT_USE_OPTIMIZER)
+	proven_type = lir_expr_proven_type(expr, block);
+	ok = lir_put_materialize_type(dst_tmpvar, proven_type);
+	if (!ok)
+		return false;
+#endif
+
+	/* Normalizes non-int/non-boolean conditions to NOCT_VALUE_INT 0 or 1. */
+	if (lir_cond_needs_normalize(expr, block)) {
+		ok = lir_put_opcode(OP_COND);
+		if (!ok)
+			return false;
+
+		ok = lir_put_tmpvar((uint16_t)dst_tmpvar);
+		if (!ok)
+			return false;
+
+		ok = lir_put_tmpvar((uint16_t)dst_tmpvar);
+		if (!ok)
+			return false;
+	}
+
+	return true;
+}
+
+/*
  * Lowers a short-circuiting logical operator (&& or ||).
  *
  * The result is a boolean 1 or 0, and the second operand is evaluated
@@ -3510,7 +3593,6 @@ lir_visit_logical_expr(
 	struct hir_block *block)
 {
 	int cond_tmpvar;
-	int proven_type;
 	bool is_and;
 	bool ok;
 	uint8_t short_op;
@@ -3532,16 +3614,9 @@ lir_visit_logical_expr(
 		return false;
 
 	/* Evaluates operand 0 and short-circuits if it decides the result. */
-	ok = lir_visit_expr(cond_tmpvar, expr->val.binary.expr[0], block);
+	ok = lir_visit_cond_expr(cond_tmpvar, expr->val.binary.expr[0], block);
 	if (!ok)
 		return false;
-
-#if defined(NOCT_USE_OPTIMIZER)
-	proven_type = lir_expr_proven_type(expr->val.binary.expr[0], block);
-	ok = lir_put_materialize_type(cond_tmpvar, proven_type);
-	if (!ok)
-		return false;
-#endif
 
 	ok = lir_put_opcode(short_op);
 	if (!ok)
@@ -3557,16 +3632,9 @@ lir_visit_logical_expr(
 		return false;
 
 	/* Evaluates operand 1 and short-circuits if it decides the result. */
-	ok = lir_visit_expr(cond_tmpvar, expr->val.binary.expr[1], block);
+	ok = lir_visit_cond_expr(cond_tmpvar, expr->val.binary.expr[1], block);
 	if (!ok)
 		return false;
-
-#if defined(NOCT_USE_OPTIMIZER)
-	proven_type = lir_expr_proven_type(expr->val.binary.expr[1], block);
-	ok = lir_put_materialize_type(cond_tmpvar, proven_type);
-	if (!ok)
-		return false;
-#endif
 
 	ok = lir_put_opcode(short_op);
 	if (!ok)

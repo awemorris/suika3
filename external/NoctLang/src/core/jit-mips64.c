@@ -1096,6 +1096,23 @@ jit_visit_not_op(
 	return true;
 }
 
+/* Visit a OP_COND instruction. */
+static INLINE bool
+jit_visit_cond_op(
+	struct rt_jit_context *ctx)
+{
+	int dst;
+	int src;
+
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src);
+
+	/* if (!ex_cond_helper(env, dst, src)) return false; */
+	ASM_UNARY_OP(ex_cond_helper);
+
+	return true;
+}
+
 /* Visit a OP_LT instruction. */
 static INLINE bool
 jit_visit_lt_op(
@@ -1850,24 +1867,19 @@ jit_visit_jmpiftrue_op(
 		return false;
 	}
 
+	src *= (int)sizeof(struct rt_value);
+
 	ASM {
-		/* $v0 = ex_condition_helper(env, src): 1/0, -1 on error. */
-		IW(0x02002025);
-		IW(0x24050000 | tvar16(src));
-		IW(0x3c190000 | hihi16((uint64_t)ex_condition_helper));
-		IW(0x37390000 | hilo16((uint64_t)ex_condition_helper));
-		IW(0x0019cc38);
-		IW(0x37390000 | lohi16((uint64_t)ex_condition_helper));
-		IW(0x0019cc38);
-		IW(0x37390000 | lolo16((uint64_t)ex_condition_helper));
-		IW(0x03e09025);
-		IW(0x0320f809);
-		IW(0x00000000);
-		IW(0x0240f825);
-		IW(0x240cffff);
-		EXCEPTION_IF_EQUAL(REG_V0, REG_T4);
+		/* $s0: env */
+		/* $s1: &env->frame->tmpvar[0] */
+
+		/* $t0 = env->frame->tmpvar[src].val.i */
+		/* li    $t0, src */            IW(0x240c0000 | lo16((uint32_t)src));
+		/* daddu $t0, $t0, $s1 */       IW(0x0191602d);
+		/* lw    $t0, 8($t0) */         IW(0x8d8c0008);
+
 		/* Branch patching expects the condition in $at. */
-		IW(0x00400825);
+		/* move $at, $t0 */             IW(0x01800825);
 	}
 
 	/* Patch later. */
@@ -1908,23 +1920,19 @@ jit_visit_jmpiffalse_op(
 		return false;
 	}
 
+	src *= (int)sizeof(struct rt_value);
+
 	ASM {
-		/* $v0 = ex_condition_helper(env, src): 1/0, -1 on error. */
-		IW(0x02002025);
-		IW(0x24050000 | tvar16(src));
-		IW(0x3c190000 | hihi16((uint64_t)ex_condition_helper));
-		IW(0x37390000 | hilo16((uint64_t)ex_condition_helper));
-		IW(0x0019cc38);
-		IW(0x37390000 | lohi16((uint64_t)ex_condition_helper));
-		IW(0x0019cc38);
-		IW(0x37390000 | lolo16((uint64_t)ex_condition_helper));
-		IW(0x03e09025);
-		IW(0x0320f809);
-		IW(0x00000000);
-		IW(0x0240f825);
-		IW(0x240cffff);
-		EXCEPTION_IF_EQUAL(REG_V0, REG_T4);
-		IW(0x00400825);
+		/* $s0: env */
+		/* $s1: &env->frame->tmpvar[0] */
+
+		/* $t0 = env->frame->tmpvar[src].val.i */
+		/* li    $t0, src */            IW(0x240c0000 | lo16((uint32_t)src));
+		/* daddu $t0, $t0, $s1 */       IW(0x0191602d);
+		/* lw    $t0, 8($t0) */         IW(0x8d8c0008);
+
+		/* Branch patching expects the condition in $at. */
+		/* move $at, $t0 */             IW(0x01800825);
 	}
 
 	/* Patch later. */
@@ -2023,6 +2031,8 @@ jit_visit_safepoint_op(
 
 	return true;
 }
+
+#if defined(NOCT_USE_OPTIMIZER)
 
 /*
  * Visit an OP_PBASE instruction (ABCE; inline machine code, mips64).
@@ -3716,6 +3726,8 @@ jit_visit_vmaxs32x4_op(
 	return false;
 }
 
+#endif
+
 /* Visit a bytecode of a function. */
 static bool
 jit_visit_bytecode(
@@ -3873,6 +3885,10 @@ jit_visit_bytecode(
 			if (!jit_visit_not_op(ctx))
 				return false;
 			break;
+		case OP_COND:
+			if (!jit_visit_cond_op(ctx))
+				return false;
+			break;
 		case OP_LT:
 			if (!jit_visit_lt_op(ctx))
 				return false;
@@ -3967,6 +3983,7 @@ jit_visit_bytecode(
 				return false;
 #endif
 			break;
+#if defined(NOCT_USE_OPTIMIZER)
 		case OP_PBASE:
 			if (!jit_visit_pbase_op(ctx))
 				return false;
@@ -4259,6 +4276,7 @@ jit_visit_bytecode(
 			if (!jit_visit_vmaxs32x4_op(ctx))
 				return false;
 			break;
+#endif
 		default:
 			/* Fall back to the interpreter for unimplemented opcodes. */
 			return false;

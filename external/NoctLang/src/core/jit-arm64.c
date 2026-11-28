@@ -2652,6 +2652,23 @@ jit_visit_not_op(
 	return true;
 }
 
+/* Visit a OP_COND instruction. */
+static INLINE bool
+jit_visit_cond_op(
+	struct rt_jit_context *ctx)
+{
+	int dst;
+	int src;
+
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src);
+
+	/* if (!ex_cond_helper(env, dst, src)) return false; */
+	ASM_UNARY_OP(ex_cond_helper);
+
+	return true;
+}
+
 /* Visit a OP_LT instruction. */
 static INLINE bool
 jit_visit_lt_op(
@@ -3497,6 +3514,8 @@ jit_visit_safepoint_op(
 	return true;
 }
 
+#if defined(NOCT_USE_OPTIMIZER)
+
 /*
  * Visit a OP_PBASE instruction. (ABCE; inline machine code, arm64.)
  * The guard has proven the operand is a packed.
@@ -3600,7 +3619,6 @@ jit_visit_pload8u_op(
 	int dst;
 	int base;
 	int ofs;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	uint32_t cached_reg;
@@ -3609,12 +3627,11 @@ jit_visit_pload8u_op(
 	int cached_tmp;
 	int opcode_key;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 1, &base_reg, &cursor, &byte_disp)) {
 		rt_jit_ploop_remove_index_alias(ctx, dst);
 		rt_jit_ploop_remove_base_alias(ctx, dst);
@@ -3671,7 +3688,6 @@ jit_visit_pload8u_op(
 
 		return true;
 	}
-#endif
 
 	dst *= (int)sizeof(struct rt_value);
 	base *= (int)sizeof(struct rt_value);
@@ -3705,18 +3721,16 @@ jit_visit_pstore8_op(
 	int base;
 	int ofs;
 	int src;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	int cursor;
 	int src_ofs;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
 	CONSUME_TMPVAR(src);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 1, &base_reg, &cursor, &byte_disp)) {
 		if (ctx->gpr_cache_active) {
 			if (!jit_arm64_gpr_get(ctx, src, 0, &reg) ||
@@ -3740,7 +3754,6 @@ jit_visit_pstore8_op(
 							base_reg,
 							byte_disp);
 	}
-#endif
 
 	base *= (int)sizeof(struct rt_value);
 	ofs *= (int)sizeof(struct rt_value);
@@ -3766,22 +3779,19 @@ jit_visit_checktype_op(
 {
 	int dst;
 	int src;
-#if defined(NOCT_USE_OPTIMIZER)
 	int flags;
-#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_IMM8(src);
 
 	/* if (!ex_checktype_helper(env, slot, type)) return false; */
 	ASM_UNARY_OP(ex_checktype_helper);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	flags = src & (TYPECHECK_RETURN_FLAG | TYPECHECK_LOCAL_FLAG);
 	src &= ~(TYPECHECK_RETURN_FLAG | TYPECHECK_LOCAL_FLAG);
 	if (ctx->tmp_fixed_type != NULL &&
 	    flags == 0 && ctx->tmp_fixed_type[dst] == src)
 		ctx->tmp_frame_tag_known[dst] = 1;
-#endif
 
 	return true;
 }
@@ -3803,11 +3813,10 @@ jit_visit_arm64_materialize_type_op(
 		return false;
 	}
 
-#if defined(NOCT_USE_OPTIMIZER)
 	if (ctx->tmp_frame_tag_known != NULL &&
 	    ctx->tmp_frame_tag_known[tmp])
 		return true;
-#endif
+
 	ofs = tmp * (int)sizeof(struct rt_value);
 	ASM {
 		MOVZ(REG_X2, IMM16(type), LSL_0);
@@ -3827,7 +3836,6 @@ jit_visit_pload8s_op(
 	int dst;
 	int base;
 	int ofs;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	uint32_t cached_reg;
@@ -3836,12 +3844,11 @@ jit_visit_pload8s_op(
 	int cached_tmp;
 	int opcode_key;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 1, &base_reg, &cursor, &byte_disp)) {
 		rt_jit_ploop_remove_index_alias(ctx, dst);
 		rt_jit_ploop_remove_base_alias(ctx, dst);
@@ -3898,7 +3905,6 @@ jit_visit_pload8s_op(
 
 		return true;
 	}
-#endif
 
 	dst *= (int)sizeof(struct rt_value);
 	base *= (int)sizeof(struct rt_value);
@@ -3932,7 +3938,6 @@ jit_visit_pload16u_op(
 	int dst;
 	int base;
 	int ofs;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	uint32_t cached_reg;
@@ -3941,12 +3946,11 @@ jit_visit_pload16u_op(
 	int cached_tmp;
 	int opcode_key;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 2, &base_reg, &cursor, &byte_disp)) {
 		rt_jit_ploop_remove_index_alias(ctx, dst);
 		rt_jit_ploop_remove_base_alias(ctx, dst);
@@ -4003,7 +4007,6 @@ jit_visit_pload16u_op(
 
 		return true;
 	}
-#endif
 
 	dst *= (int)sizeof(struct rt_value);
 	base *= (int)sizeof(struct rt_value);
@@ -4038,7 +4041,6 @@ jit_visit_pload16s_op(
 	int dst;
 	int base;
 	int ofs;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	uint32_t cached_reg;
@@ -4047,12 +4049,11 @@ jit_visit_pload16s_op(
 	int cached_tmp;
 	int opcode_key;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 2, &base_reg, &cursor, &byte_disp)) {
 		rt_jit_ploop_remove_index_alias(ctx, dst);
 		rt_jit_ploop_remove_base_alias(ctx, dst);
@@ -4109,7 +4110,6 @@ jit_visit_pload16s_op(
 
 		return true;
 	}
-#endif
 
 	dst *= (int)sizeof(struct rt_value);
 	base *= (int)sizeof(struct rt_value);
@@ -4144,7 +4144,6 @@ jit_visit_pload32_op(
 	int dst;
 	int base;
 	int ofs;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	uint32_t cached_reg;
@@ -4153,12 +4152,11 @@ jit_visit_pload32_op(
 	int cached_tmp;
 	int opcode_key;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 4, &base_reg, &cursor, &byte_disp)) {
 		rt_jit_ploop_remove_index_alias(ctx, dst);
 		rt_jit_ploop_remove_base_alias(ctx, dst);
@@ -4213,7 +4211,6 @@ jit_visit_pload32_op(
 
 		return true;
 	}
-#endif
 
 	dst *= (int)sizeof(struct rt_value);
 	base *= (int)sizeof(struct rt_value);
@@ -4286,18 +4283,16 @@ jit_visit_pstore16_op(
 	int base;
 	int ofs;
 	int src;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	int cursor;
 	int src_ofs;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
 	CONSUME_TMPVAR(src);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 2, &base_reg, &cursor, &byte_disp)) {
 		if (ctx->gpr_cache_active) {
 			if (!jit_arm64_gpr_get(ctx, src, 0, &reg) ||
@@ -4321,7 +4316,6 @@ jit_visit_pstore16_op(
 							base_reg,
 							byte_disp);
 	}
-#endif
 
 	base *= (int)sizeof(struct rt_value);
 	ofs *= (int)sizeof(struct rt_value);
@@ -4349,18 +4343,16 @@ jit_visit_pstore32_op(
 	int base;
 	int ofs;
 	int src;
-#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t base_reg;
 	uint32_t reg;
 	int cursor;
 	int src_ofs;
 	int32_t byte_disp;
-#endif
 
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
 	CONSUME_TMPVAR(src);
-#if defined(NOCT_USE_OPTIMIZER)
+
 	if (jit_arm64_packed_cursor(ctx, base, ofs, 4, &base_reg, &cursor, &byte_disp)) {
 		if (ctx->gpr_cache_active) {
 			if (!jit_arm64_gpr_get(ctx, src, 0, &reg) ||
@@ -4384,7 +4376,6 @@ jit_visit_pstore32_op(
 							base_reg,
 							byte_disp);
 	}
-#endif
 
 	base *= (int)sizeof(struct rt_value);
 	ofs *= (int)sizeof(struct rt_value);
@@ -4543,7 +4534,6 @@ jit_visit_iadd_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -4604,7 +4594,6 @@ jit_visit_iadd_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -4662,7 +4651,6 @@ jit_visit_isub_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -4723,7 +4711,6 @@ jit_visit_isub_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -4773,7 +4760,6 @@ jit_visit_imul_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -4819,7 +4805,6 @@ jit_visit_imul_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -4869,7 +4854,6 @@ jit_visit_idiv_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -4915,7 +4899,6 @@ jit_visit_idiv_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -4965,7 +4948,6 @@ jit_visit_imod_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5013,7 +4995,6 @@ jit_visit_imod_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5071,7 +5052,6 @@ jit_visit_iand_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5132,7 +5112,6 @@ jit_visit_iand_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5182,7 +5161,6 @@ jit_visit_ior_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5228,7 +5206,6 @@ jit_visit_ior_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5278,7 +5255,6 @@ jit_visit_ixor_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5324,7 +5300,6 @@ jit_visit_ixor_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5374,7 +5349,6 @@ jit_visit_ishl_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_IMM8(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5418,7 +5392,6 @@ jit_visit_ishl_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5472,7 +5445,6 @@ jit_visit_ishr_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_IMM8(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5516,7 +5488,6 @@ jit_visit_ishr_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5570,7 +5541,6 @@ jit_visit_ilt_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5619,7 +5589,6 @@ jit_visit_ilt_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5670,7 +5639,6 @@ jit_visit_ilte_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5719,7 +5687,6 @@ jit_visit_ilte_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5770,7 +5737,6 @@ jit_visit_igt_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5819,7 +5785,6 @@ jit_visit_igt_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5870,7 +5835,6 @@ jit_visit_igte_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5919,7 +5883,6 @@ jit_visit_igte_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -5965,7 +5928,6 @@ jit_visit_fadd_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -5977,7 +5939,6 @@ jit_visit_fadd_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_FLOAT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -6029,7 +5990,6 @@ jit_visit_fsub_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -6041,7 +6001,6 @@ jit_visit_fsub_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_FLOAT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -6093,7 +6052,6 @@ jit_visit_fmul_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -6105,7 +6063,6 @@ jit_visit_fmul_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_FLOAT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -6157,7 +6114,6 @@ jit_visit_fdiv_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -6169,7 +6125,6 @@ jit_visit_fdiv_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_FLOAT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -6221,7 +6176,6 @@ jit_visit_flt_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -6233,7 +6187,6 @@ jit_visit_flt_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -6282,7 +6235,6 @@ jit_visit_flte_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -6294,7 +6246,6 @@ jit_visit_flte_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -6343,7 +6294,6 @@ jit_visit_fgt_op(
 	CONSUME_TMPVAR(src1);
 	CONSUME_TMPVAR(src2);
 
-#if defined(NOCT_USE_OPTIMIZER)
 	elided = rt_jit_ploop_current_elided(ctx, 7);
 	if (elided)
 		return true;
@@ -6355,7 +6305,6 @@ jit_visit_fgt_op(
 	if (ctx->gpr_cache_active && !jit_arm64_gpr_flush_required(ctx))
 		return false;
 
-#endif
 	dst_tmp = dst;
 	result_type = NOCT_VALUE_INT;
 	write_tag = !rt_jit_tmp_has_fixed_primitive_type(ctx, dst_tmp,
@@ -6670,8 +6619,6 @@ jit_visit_imod_checked_op(
  * two-address copy dance and no vd==vb hazard at all.
  */
 
-#if defined(NOCT_USE_OPTIMIZER)
-/* Visit vector instructions with NEON or direct scalar lowering. */
 /* Visit an OP_VLOADI32X4 instruction. */
 static INLINE bool
 jit_visit_vloadi32x4_op(
@@ -8180,8 +8127,6 @@ jit_visit_vmaxs32x4_op(
 
 	return true;
 }
-
-/* Visit a bytecode of a function. */
 #endif
 
 /* Lower every bytecode instruction in the function to AArch64 code. */
@@ -8371,6 +8316,11 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
+		case OP_COND:
+			ok = jit_visit_cond_op(ctx);
+			if (!ok)
+				return false;
+			break;
 		case OP_LT:
 			ok = jit_visit_lt_op(ctx);
 			if (!ok)
@@ -8488,6 +8438,7 @@ jit_visit_bytecode(
 				return false;
 #endif
 			break;
+#if defined(NOCT_USE_OPTIMIZER)
 		case OP_PBASE:
 			ok = jit_visit_pbase_op(ctx);
 			if (!ok)
@@ -8573,7 +8524,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VINDEX_HINT:
 			ok = jit_visit_vindex_hint_op(ctx);
 			if (!ok)
@@ -8584,14 +8534,12 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#endif
 		case OP_TMPVAR_TYPE:
 			if (!rt_jit_visit_tmpvar_type_op(ctx)) return false;
 			break;
 		case OP_MATERIALIZE_TYPE:
 			if (!jit_visit_arm64_materialize_type_op(ctx)) return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_SUBJNZ:
 			ok = jit_visit_subjnz_op(ctx);
 			if (!ok)
@@ -8633,7 +8581,6 @@ jit_visit_bytecode(
 		case OP_VGATHERI32X4_CHECKED:
 			if (!jit_visit_vgatheri32x4_checked_op(ctx)) return false;
 			break;
-#endif
 		case OP_IADD:
 			ok = jit_visit_iadd_op(ctx);
 			if (!ok)
@@ -8754,7 +8701,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VLOADI32X4:
 			ok = jit_visit_vloadi32x4_op(ctx);
 			if (!ok)
