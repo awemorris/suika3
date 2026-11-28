@@ -629,6 +629,21 @@ if(NOCT_TARGET_ZEDBSD)
   endif()
 endif()
 
+if(NOCT_ENABLE_API AND NOCT_ENABLE_API_SYSTEM)
+  target_compile_definitions(noct PRIVATE NOCT_USE_SYSTEM)
+  target_compile_definitions(noctapi PRIVATE NOCT_USE_SYSTEM)
+endif()
+
+if(NOCT_ENABLE_API AND NOCT_ENABLE_API_CONSOLE)
+  target_compile_definitions(noct PRIVATE NOCT_USE_CONSOLE)
+  target_compile_definitions(noctapi PRIVATE NOCT_USE_CONSOLE)
+endif()
+
+if(NOCT_ENABLE_API AND NOCT_ENABLE_API_FILE)
+  target_compile_definitions(noct PRIVATE NOCT_USE_FILE)
+  target_compile_definitions(noctapi PRIVATE NOCT_USE_FILE)
+endif()
+
 if(NOCT_ENABLE_API AND NOCT_ENABLE_API_HTTPSERVER)
   target_compile_definitions(noct PRIVATE NOCT_USE_HTTPSERVER)
   target_compile_definitions(noctapi PRIVATE NOCT_USE_HTTPSERVER)
@@ -866,6 +881,18 @@ if(NOCT_ENABLE_CLI)
 
   if(NOCT_ENABLE_REPL)
     target_compile_definitions(noctcli PRIVATE NOCT_USE_REPL)
+  endif()
+
+  if(NOCT_ENABLE_API AND NOCT_ENABLE_API_SYSTEM)
+    target_compile_definitions(noctcli PRIVATE NOCT_USE_SYSTEM)
+  endif()
+
+  if(NOCT_ENABLE_API AND NOCT_ENABLE_API_CONSOLE)
+    target_compile_definitions(noctcli PRIVATE NOCT_USE_CONSOLE)
+  endif()
+
+  if(NOCT_ENABLE_API AND NOCT_ENABLE_API_FILE)
+    target_compile_definitions(noctcli PRIVATE NOCT_USE_FILE)
   endif()
 
   if(NOCT_ENABLE_API AND NOCT_ENABLE_API_HTTPSERVER)

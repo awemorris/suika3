@@ -10848,6 +10848,7 @@ jit_visit_bytecode(
 				return false;
 #endif
 			break;
+#if defined(NOCT_USE_OPTIMIZER)
 		case OP_PBASE:
 			ok = jit_visit_pbase_op(ctx);
 			if (!ok)
@@ -10933,7 +10934,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VINDEX_HINT:
 			ok = jit_visit_vindex_hint_op(ctx);
 			if (!ok)
@@ -10944,7 +10944,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#endif
 		case OP_TMPVAR_TYPE:
 			ok = rt_jit_visit_tmpvar_type_op(ctx);
 			if (!ok)
@@ -10955,7 +10954,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_SUBJNZ:
 			ok = jit_visit_subjnz_op(ctx);
 			if (!ok)
@@ -11001,7 +10999,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#endif
 		case OP_IADD:
 			ok = jit_visit_iadd_op(ctx);
 			if (!ok)
@@ -11122,7 +11119,6 @@ jit_visit_bytecode(
 			if (!ok)
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VLOADI32X4:
 			ok = jit_visit_vloadi32x4_op(ctx);
 			if (!ok)

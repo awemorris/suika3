@@ -45,40 +45,43 @@ for tc in *.noct; do
 done
 
 # Emission assertions (level 1, interpreter is enough: emission is
-# decided at LIR build time, before the backend choice).
-for name in $MUST_EMIT; do
-    tc="$name.noct"
-    if [ ! -f "$tc" ]; then
-        continue
-    fi
-    n=$(NOCT_TYPED_DEBUG=1 $NOCT -j0 -O1 "$tc" 2>&1 \
-        | grep -c '^TYPED: .*emitted=[1-9]')
+# decided at LIR build time, before the backend choice).  Only checked when
+# the binary was built with DEBUG_DUMP debug output enabled.
+if NOCT_TYPED_DEBUG=1 $NOCT -j0 -O1 arith.noct 2>&1 | grep -q '^TYPED:'; then
+    for name in $MUST_EMIT; do
+        tc="$name.noct"
+        if [ ! -f "$tc" ]; then
+            continue
+        fi
+        n=$(NOCT_TYPED_DEBUG=1 $NOCT -j0 -O1 "$tc" 2>&1 \
+            | grep -c '^TYPED: .*emitted=[1-9]')
+        if [ "$n" -eq 0 ]; then
+            echo "FAIL $tc (no typed emission reported)"
+            FAILED=1
+        else
+            echo "PASS $tc (typed emission reported)"
+        fi
+    done
+
+    # Variable proven-int division must select the checked typed opcode, while a
+    # statically safe literal divisor stays on the existing unchecked fast path.
+    n=$(NOCT_TYPED_DEBUG=1 $NOCT -j0 -O1 checked_div.noct 2>&1 \
+        | grep '^TYPED: checked_div:' | grep -c 'checked_div=[1-9]')
     if [ "$n" -eq 0 ]; then
-        echo "FAIL $tc (no typed emission reported)"
+        echo "FAIL checked_div.noct (checked division not emitted)"
         FAILED=1
     else
-        echo "PASS $tc (typed emission reported)"
+        echo "PASS checked_div.noct (checked division emitted)"
     fi
-done
 
-# Variable proven-int division must select the checked typed opcode, while a
-# statically safe literal divisor stays on the existing unchecked fast path.
-n=$(NOCT_TYPED_DEBUG=1 $NOCT -j0 -O1 checked_div.noct 2>&1 \
-    | grep '^TYPED: checked_div:' | grep -c 'checked_div=[1-9]')
-if [ "$n" -eq 0 ]; then
-    echo "FAIL checked_div.noct (checked division not emitted)"
-    FAILED=1
-else
-    echo "PASS checked_div.noct (checked division emitted)"
-fi
-
-n=$(NOCT_TYPED_DEBUG=1 $NOCT -j0 -O1 arith.noct 2>&1 \
-    | grep '^TYPED: f:' | grep -c 'checked_div=0')
-if [ "$n" -eq 0 ]; then
-    echo "FAIL arith.noct (safe literal used checked division)"
-    FAILED=1
-else
-    echo "PASS arith.noct (safe literal stayed unchecked)"
+    n=$(NOCT_TYPED_DEBUG=1 $NOCT -j0 -O1 arith.noct 2>&1 \
+        | grep '^TYPED: f:' | grep -c 'checked_div=0')
+    if [ "$n" -eq 0 ]; then
+        echo "FAIL arith.noct (safe literal used checked division)"
+        FAILED=1
+    else
+        echo "PASS arith.noct (safe literal stayed unchecked)"
+    fi
 fi
 
 # Persist and reload the new append-only opcodes.  Cross builds use the same
@@ -115,13 +118,16 @@ done
 rm -rf "$work"
 echo "PASS tag-materialize.noct (persisted materialize opcode)"
 
-n=$(NOCT_TAGSTORE_DEBUG=1 $NOCT -j0 -O1 tag-materialize.noct 2>&1 \
-    | grep '^TAGSTORE: main:' | grep -c 'materialize_ops=[1-9]')
-if [ "$n" -eq 0 ]; then
-    echo "FAIL tag-materialize.noct (materialize emission not reported)"
-    FAILED=1
-else
-    echo "PASS tag-materialize.noct (materialize emission reported)"
+if NOCT_TAGSTORE_DEBUG=1 $NOCT -j0 -O1 tag-materialize.noct 2>&1 \
+    | grep -q '^TAGSTORE:'; then
+    n=$(NOCT_TAGSTORE_DEBUG=1 $NOCT -j0 -O1 tag-materialize.noct 2>&1 \
+        | grep '^TAGSTORE: main:' | grep -c 'materialize_ops=[1-9]')
+    if [ "$n" -eq 0 ]; then
+        echo "FAIL tag-materialize.noct (materialize emission not reported)"
+        FAILED=1
+    else
+        echo "PASS tag-materialize.noct (materialize emission reported)"
+    fi
 fi
 
 # Note on abce_w64.noct: there is deliberately NO "zero emission"

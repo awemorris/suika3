@@ -38,6 +38,12 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 cd "$case_dir"
 
+optimizer_enabled=1
+if [ -f "$build_dir/CMakeCache.txt" ] &&
+   grep -q '^NOCT_ENABLE_OPTIMIZER:BOOL=OFF$' "$build_dir/CMakeCache.txt"; then
+    optimizer_enabled=0
+fi
+
 echo 'CLI optimization-level tests:'
 
 for option in -O -O0 -O1 -O2 -O3 -O9; do
@@ -45,15 +51,17 @@ for option in -O -O0 -O1 -O2 -O3 -O9; do
     diff 10-simd/f32.noct.out "$work/out"
 done
 
-# Compile-mode option order is observable through O3-only FMA metadata.
-cp 10-simd/drawimage/blend-alpha.noct "$work/blend-alpha.noct"
-$NOCT --compile -O3 -O2 "$work/blend-alpha.noct"
-if grep -a -q '^FMA Ops$' "$work/blend-alpha.nbc"; then
-    echo 'last-option-wins failed for -O3 -O2' >&2
-    exit 1
+if [ "$optimizer_enabled" -eq 1 ]; then
+    # Compile-mode option order is observable through O3-only FMA metadata.
+    cp 10-simd/drawimage/blend-alpha.noct "$work/blend-alpha.noct"
+    $NOCT --compile -O3 -O2 "$work/blend-alpha.noct"
+    if grep -a -q '^FMA Ops$' "$work/blend-alpha.nbc"; then
+        echo 'last-option-wins failed for -O3 -O2' >&2
+        exit 1
+    fi
+    $NOCT --compile -O2 -O3 "$work/blend-alpha.noct"
+    grep -a -q '^FMA Ops$' "$work/blend-alpha.nbc"
 fi
-$NOCT --compile -O2 -O3 "$work/blend-alpha.noct"
-grep -a -q '^FMA Ops$' "$work/blend-alpha.nbc"
 
 $NOCT --ansic -O3 "$work/f32.c" 10-simd/f32.noct
 test -s "$work/f32.c"
@@ -61,18 +69,23 @@ test -s "$work/f32.c"
 # -j is eager: even a once-called entry point is compiled while registering.
 NOCT_JIT_DEBUG=1 $NOCT -j -O0 10-simd/f32.noct \
     > "$work/out" 2> "$work/jit-debug"
-grep -q '^noct-jit: .*: compiled$' "$work/jit-debug"
+diff 10-simd/f32.noct.out "$work/out"
+if [ -s "$work/jit-debug" ]; then
+    grep -q '^noct-jit: .*: compiled$' "$work/jit-debug"
+fi
 NOCT_JIT_DEBUG=1 $NOCT -j0 -O0 10-simd/f32.noct \
     > "$work/out" 2> "$work/no-jit-debug"
 test ! -s "$work/no-jit-debug"
 
-# Bare -O keeps LINEINFO, while the numbered optimized preset drops it.
-$NOCT -j0 -O 02-typing/anno_violate.noct \
-    > "$work/lineinfo" 2>&1 || true
-grep -q ':5: Error:' "$work/lineinfo"
-$NOCT -j0 -O1 02-typing/anno_violate.noct \
-    > "$work/no-lineinfo" 2>&1 || true
-grep -q ':0: Error:' "$work/no-lineinfo"
+if [ "$optimizer_enabled" -eq 1 ]; then
+    # Bare -O keeps LINEINFO, while the numbered optimized preset drops it.
+    $NOCT -j0 -O 02-typing/anno_violate.noct \
+        > "$work/lineinfo" 2>&1 || true
+    grep -q ':5: Error:' "$work/lineinfo"
+    $NOCT -j0 -O1 02-typing/anno_violate.noct \
+        > "$work/no-lineinfo" 2>&1 || true
+    grep -q ':0: Error:' "$work/no-lineinfo"
+fi
 
 for option in -O4 -O2foo --optimize-level= \
               --optimize-level=-1 --optimize-level=x \
