@@ -192,10 +192,12 @@ accel_device_list_resolve(
 				selected = &list->device[i];
 				continue;
 			}
+
 			if (list->device[i].backend_priority <
 			    selected->backend_priority) {
 				continue;
 			}
+
 			if (list->device[i].score > selected->score)
 				selected = &list->device[i];
 		}
@@ -291,10 +293,7 @@ accel_device_make_selector(
 
 	memcpy(selector, backend_name, backend_length);
 	selector[backend_length] = ':';
-	memcpy(
-		selector + backend_length + 1,
-		device_name,
-		device_length + 1);
+	memcpy(selector + backend_length + 1, device_name, device_length + 1);
 
 	/* Return the owned selector. */
 	return selector;
@@ -329,9 +328,7 @@ accel_device_list_reserve(
 		return false;
 
 	/* Preserve the old table if allocation fails. */
-	new_device = noct_realloc(
-		list->device,
-		byte_size);
+	new_device = noct_realloc(list->device, byte_size);
 	if (new_device == NULL)
 		return false;
 

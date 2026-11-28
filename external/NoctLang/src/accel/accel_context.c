@@ -71,6 +71,7 @@ accel_context_create(
 		noct_free(context);
 		return false;
 	}
+
 	if (!accel_condition_init(&context->state_condition)) {
 		accel_mutex_destroy(&context->state_mutex);
 		noct_free(context);
@@ -121,11 +122,9 @@ accel_context_reserve_programs(
 	accel_mutex_lock(&context->state_mutex);
 	success = false;
 	if (context->attached && !context->shutting_down) {
-		success = accel_context_reserve_locked(
-			context,
-			count,
-			reservation);
+		success = accel_context_reserve_locked(context, count, reservation);
 	}
+
 	accel_mutex_unlock(&context->state_mutex);
 
 	if (!success) {
@@ -370,6 +369,7 @@ accel_context_end_operation(
 		accel_mutex_unlock(&context->state_mutex);
 		abort();
 	}
+
 	context->active_operation_count--;
 	if (context->active_operation_count == 0)
 		accel_condition_wake_all(&context->state_condition);
@@ -400,9 +400,7 @@ accel_context_begin_session_cleanup(
 
 	/* Waits for the destructor to detach a session it already owns. */
 	while (context->destroying && session->linked) {
-		accel_condition_wait(
-			&context->state_condition,
-			&context->state_mutex);
+		accel_condition_wait(&context->state_condition, &context->state_mutex);
 	}
 
 	/* Joins the drain before unlinking and destroying a live payload. */
@@ -412,6 +410,7 @@ accel_context_begin_session_cleanup(
 			accel_mutex_unlock(&context->state_mutex);
 			abort();
 		}
+
 		context->active_operation_count++;
 		claimed = true;
 	}
@@ -475,6 +474,7 @@ accel_context_release(
 		accel_mutex_unlock(&context->state_mutex);
 		abort();
 	}
+
 	context->reference_count--;
 	if (context->reference_count == 0) {
 		assert(context->resources_destroyed);
@@ -482,6 +482,7 @@ accel_context_release(
 			accel_mutex_unlock(&context->state_mutex);
 			abort();
 		}
+
 		destroy_shell = true;
 	}
 
@@ -725,16 +726,16 @@ accel_context_destroy(
 		accel_mutex_unlock(&context->state_mutex);
 		abort();
 	}
+
 	if (context->destroying || context->resources_destroyed) {
 		accel_mutex_unlock(&context->state_mutex);
 		abort();
 	}
+
 	context->destroying = true;
 	context->shutting_down = true;
 	while (context->active_operation_count != 0) {
-		accel_condition_wait(
-			&context->state_condition,
-			&context->state_mutex);
+		accel_condition_wait(&context->state_condition, &context->state_mutex);
 	}
 
 	/* Detaches each payload before releasing it outside the state mutex. */
@@ -760,9 +761,7 @@ accel_context_destroy(
 		if (entry == NULL)
 			continue;
 
-		context->ops.destroy_prepared_program(
-			context->backend_state,
-			&entry->program);
+		context->ops.destroy_prepared_program(context->backend_state, &entry->program);
 		noct_free(entry);
 	}
 
@@ -811,22 +810,16 @@ accel_context_reserve_locked(
 	uint32_t i;
 
 	/* Computes and allocates every fallible part before consuming an ID. */
-	if (!accel_context_reservation_range(
-		context,
-		count,
-		&last_id,
-		&required_capacity)) {
+	if (!accel_context_reservation_range(context, count, &last_id, &required_capacity)) {
 		return false;
 	}
-	if (!accel_context_grow_registry_locked(
-		context,
-		required_capacity)) {
+
+	if (!accel_context_grow_registry_locked(context, required_capacity)) {
 		return false;
 	}
+
 	for (i = 0; i < count; i++) {
-		reservation->entry[i] = noct_calloc(
-			1,
-			sizeof(*reservation->entry[i]));
+		reservation->entry[i] = noct_calloc(1, sizeof(*reservation->entry[i]));
 		if (reservation->entry[i] == NULL)
 			return false;
 	}
@@ -836,6 +829,7 @@ accel_context_reserve_locked(
 		reservation->entry[i]->program_id =
 			context->next_program_id + i;
 	}
+
 	context->next_program_id = last_id + 1;
 
 	return true;
@@ -897,6 +891,7 @@ accel_context_grow_registry_locked(
 			capacity = required_capacity;
 			break;
 		}
+
 		capacity *= 2;
 	}
 
@@ -910,10 +905,7 @@ accel_context_grow_registry_locked(
 
 	clear_size = (size_t)(capacity - context->registry_capacity) *
 		sizeof(*registry);
-	memset(
-		&registry[context->registry_capacity],
-		0,
-		clear_size);
+	memset(&registry[context->registry_capacity], 0, clear_size);
 	context->registry = registry;
 	context->registry_capacity = capacity;
 

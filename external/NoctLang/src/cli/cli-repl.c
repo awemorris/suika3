@@ -19,6 +19,9 @@
 #define REPL_SOURCE_SIZE	32768
 #define REPL_LINE_SIZE		(REPL_SOURCE_SIZE + 2)
 
+/*
+ * Classification of one line read attempt from standard input.
+ */
 enum repl_read_result {
 	REPL_READ_LINE,
 	REPL_READ_EOF,
@@ -26,13 +29,26 @@ enum repl_read_result {
 	REPL_READ_TOO_LONG,
 };
 
+/*
+ * Set to 1 by the SIGINT handler when the user interrupts the REPL prompt.
+ * Cleared when the handler is installed or restored.
+ */
 static volatile sig_atomic_t repl_interrupted;
 
+/*
+ * Previous SIGINT disposition saved when installing the REPL handler so
+ * it can be restored when the REPL exits.
+ */
 #if defined(NOCT_TARGET_POSIX)
 static struct sigaction repl_old_action;
 #else
 static void (*repl_old_handler)(int);
 #endif
+
+/*
+ * True while the REPL SIGINT handler is installed and needs restoration
+ * on cleanup.
+ */
 static bool repl_handler_installed;
 
 static bool run_repl(void);
@@ -43,20 +59,40 @@ static bool install_repl_interrupt_handler(void);
 static void restore_repl_interrupt_handler(void);
 static void repl_interrupt_handler(int signal_number);
 
+/*
+ * Runs the interactive REPL mode.
+ *
+ * Returns 0 on normal exit and 1 if initialization or VM teardown failed.
+ */
 int
-command_repl(void)
+command_repl(
+	void)
 {
-	return run_repl() ? 0 : 1;
+	bool ok;
+
+	/* Executes the interactive REPL session. */
+	ok = run_repl();
+	if (!ok)
+		return 1;
+
+	/* Succeeded: the REPL session exited cleanly. */
+	return 0;
 }
 
+/* Initialize the VM and run the interactive REPL loop until exit. */
 static bool
-run_repl(void)
+run_repl(
+	void)
 {
 	NoctVM *vm;
 	NoctEnv *env;
 	NoctReplSession *session;
+	char line[REPL_LINE_SIZE];
+	enum repl_read_result read_result;
+	enum NoctReplResult result;
 	bool continuation;
 	bool success;
+	bool ok;
 
 	vm = NULL;
 	env = NULL;
@@ -64,6 +100,7 @@ run_repl(void)
 	continuation = false;
 	success = false;
 
+	/* Displays the interactive REPL banner. */
 	wide_printf(N_TR("Noct Programming Language\n"));
 	wide_printf(N_TR("Entering REPL mode.\n"));
 #if defined(NOCT_USE_JIT) &&                                                   \
@@ -72,45 +109,56 @@ run_repl(void)
      defined(NOCT_ARCH_MIPS32) || defined(NOCT_ARCH_MIPS64) ||                 \
      defined(NOCT_ARCH_PPC32) || defined(NOCT_ARCH_PPC64) ||                   \
      defined(NOCT_ARCH_RISCV32) || defined(NOCT_ARCH_RISCV64))
-	wide_printf(
-	    N_TR("JIT compilation is enabled. Starting the fast VM...\n"));
+	wide_printf(N_TR("JIT compilation is enabled. Starting the fast VM...\n"));
 #endif
 	wide_printf("\n");
 
-	if (!noct_create_vm(&vm, &env, NULL)) {
-		wide_printf(N_TR("Out of memory.\n"));
-		goto cleanup;
-	}
-	if (!register_repl_libraries(env)) {
+	/* Creates the VM instance for interactive evaluation. */
+	ok = noct_create_vm(&vm, &env, NULL);
+	if (!ok) {
 		wide_printf(N_TR("Out of memory.\n"));
 		goto cleanup;
 	}
 
+	/* Registers standard and CLI native libraries in the REPL VM. */
+	ok = register_repl_libraries(env);
+	if (!ok) {
+		wide_printf(N_TR("Out of memory.\n"));
+		goto cleanup;
+	}
+
+	/* Creates the host-independent REPL accumulation session. */
 	session = noct_repl_create(env, REPL_SOURCE_SIZE);
 	if (session == NULL) {
 		wide_printf(N_TR("Out of memory.\n"));
 		goto cleanup;
 	}
-	if (!install_repl_interrupt_handler()) {
-		wide_printf(
-		    N_TR("Cannot install the REPL interrupt handler.\n"));
+
+	/* Installs the SIGINT handler to abort cleanly on Ctrl-C. */
+	ok = install_repl_interrupt_handler();
+	if (!ok) {
+		wide_printf(N_TR("Cannot install the REPL interrupt handler.\n"));
 		goto cleanup;
 	}
 
+	/* Prompts, reads, and evaluates lines until EOF, interrupt, or exit. */
 	for (;;) {
-		char line[REPL_LINE_SIZE];
-		enum repl_read_result read_result;
-		enum NoctReplResult result;
-
+		/* Exits immediately if SIGINT arrived before the prompt. */
 		if (repl_interrupted) {
 			wide_printf("\n");
 			noct_repl_submit(session, NULL);
 			break;
 		}
 
-		wide_printf(continuation ? ". " : "> ");
+		/* Prints the primary or continuation prompt and reads one line. */
+		if (continuation)
+			wide_printf(". ");
+		else
+			wide_printf("> ");
 		fflush(stdout);
 		read_result = read_repl_line(line, sizeof(line));
+
+		/* Handles interrupt, EOF, or oversized input lines. */
 		if (read_result == REPL_READ_INTERRUPT) {
 			wide_printf("\n");
 			noct_repl_submit(session, NULL);
@@ -127,6 +175,7 @@ run_repl(void)
 			continue;
 		}
 
+		/* Submits the line to the REPL session and updates prompt state. */
 		result = noct_repl_submit(session, line);
 		switch (result) {
 		case NOCT_REPL_READY:
@@ -154,126 +203,205 @@ done:
 cleanup:
 	restore_repl_interrupt_handler();
 	noct_repl_destroy(session);
-	if (vm != NULL && !noct_destroy_vm(vm))
-		success = false;
-	return success;
+	if (vm != NULL) {
+		ok = noct_destroy_vm(vm);
+		if (!ok)
+			success = false;
+	}
+
+	/* Reports whether the REPL session completed without fatal error. */
+	if (!success)
+		return false;
+
+	/* Succeeded: the REPL session finished cleanly. */
+	return true;
 }
 
+/* Register all standard and CLI native APIs into the REPL environment. */
 static bool
-register_repl_libraries(NoctEnv *env)
+register_repl_libraries(
+	NoctEnv *env)
 {
-	if (!noct_register_api_system(env))
+	bool ok;
+
+	/* Registers the core system API. */
+	ok = noct_register_api_system(env);
+	if (!ok)
 		return false;
-	if (!noct_register_api_console(env))
+
+	/* Registers the console API. */
+	ok = noct_register_api_console(env);
+	if (!ok)
 		return false;
-	if (!noct_register_api_file(env))
+
+	/* Registers the file I/O API. */
+	ok = noct_register_api_file(env);
+	if (!ok)
 		return false;
-	if (!noct_register_api_regex(env))
+
+	/* Registers the regular expression API. */
+	ok = noct_register_api_regex(env);
+	if (!ok)
 		return false;
+
 #if defined(NOCT_USE_MULTITHREAD)
-	if (!noct_register_api_thread(env))
+	/* Registers the multithreading API. */
+	ok = noct_register_api_thread(env);
+	if (!ok)
 		return false;
 #endif
+
 #if defined(NOCT_USE_HTTPSERVER)
-	if (!noct_register_api_httpserver(env))
+	/* Registers the HTTP server API. */
+	ok = noct_register_api_httpserver(env);
+	if (!ok)
 		return false;
 #endif
+
 #if defined(NOCT_USE_TERM)
-	if (!noct_register_api_term(env)) {
+	/* Registers the terminal API. */
+	ok = noct_register_api_term(env);
+	if (!ok) {
 		wide_printf(N_TR("Out of memory.\n"));
 		return false;
 	}
 #endif
+
 #if defined(NOCT_USE_BEUI)
-	if (!noct_register_api_beui(env)) {
+	/* Registers the BEUI API. */
+	ok = noct_register_api_beui(env);
+	if (!ok) {
 		wide_printf(N_TR("Out of memory.\n"));
 		return false;
 	}
 #endif
-	return register_cli_cfunc(env);
+
+	/* Registers CLI-specific native functions such as print(). */
+	ok = register_cli_cfunc(env);
+	if (!ok)
+		return false;
+
+	/* Succeeded: all REPL libraries are registered. */
+	return true;
 }
 
+/* Print the current Noct error location and message to the console. */
 static void
-print_repl_error(NoctEnv *env)
+print_repl_error(
+	NoctEnv *env)
 {
 	const char *file;
 	const char *message;
 	int line;
 
+	/* Queries the error file, line number, and message from env. */
 	file = NULL;
 	message = NULL;
 	line = 0;
 	noct_get_error_file(env, &file);
 	noct_get_error_line(env, &line);
 	noct_get_error_message(env, &message);
+
+	/* Substitutes a fallback message if none was recorded. */
 	if (message == NULL || message[0] == '\0')
 		message = N_TR("Unknown error.");
-	if (file != NULL && file[0] != '\0')
+
+	/* Prints the error with source location when available. */
+	if (file != NULL && file[0] != '\0') {
 		wide_printf(N_TR("%s:%d: Error: %s\n"), file, line, message);
-	else
+	} else {
 		wide_printf(N_TR("Error: %s\n"), message);
+	}
 }
 
+/* Read one input line from stdin and classify truncation, EOF, or interrupt. */
 static enum repl_read_result
-read_repl_line(char *line, size_t size)
+read_repl_line(
+	char *line,
+	size_t size)
 {
+	char *read_ptr;
+	char *newline;
+	int is_eof;
 	int c;
 
+	/* Reads up to size - 1 bytes from standard input. */
 	errno = 0;
-	if (fgets(line, (int)size, stdin) != NULL) {
-		if (strchr(line, '\n') != NULL || feof(stdin))
+	read_ptr = fgets(line, (int)size, stdin);
+	if (read_ptr != NULL) {
+		/* Returns the line if a newline or EOF was reached within size. */
+		newline = strchr(line, '\n');
+		is_eof = feof(stdin);
+		if (newline != NULL || is_eof != 0)
 			return REPL_READ_LINE;
 
-		/* Discard the rest rather than executing a partial source line.
-		 */
+		/* Discards the rest rather than executing a partial source line. */
 		do {
 			c = fgetc(stdin);
 		} while (c != '\n' && c != EOF && !repl_interrupted);
+
+		/* Reports an interrupt if SIGINT fired while draining. */
 		if (repl_interrupted || errno == EINTR) {
 			clearerr(stdin);
 			return REPL_READ_INTERRUPT;
 		}
+
+		/* Reports that the line exceeded the REPL input buffer. */
 		return REPL_READ_TOO_LONG;
 	}
+
+	/* Reports an interrupt when fgets() was aborted by SIGINT. */
 	if (repl_interrupted || errno == EINTR) {
 		clearerr(stdin);
 		return REPL_READ_INTERRUPT;
 	}
+
+	/* Succeeded in detecting end-of-file on standard input. */
 	return REPL_READ_EOF;
 }
 
+/* Install the SIGINT handler used to interrupt the REPL prompt. */
 static bool
-install_repl_interrupt_handler(void)
+install_repl_interrupt_handler(
+	void)
 {
-	repl_interrupted = 0;
 #if defined(NOCT_TARGET_POSIX) || defined(NOCT_TARGET_MACOS)
-	{
-		struct sigaction action;
-
-		memset(&action, 0, sizeof(action));
-#if defined(NOCT_TARGET_ZEDBSD)
-		action.sa_handler = (uint64_t)(uintptr_t)repl_interrupt_handler;
-#else
-		action.sa_handler = repl_interrupt_handler;
+	struct sigaction action;
+	int rc;
 #endif
-		sigemptyset(&action.sa_mask);
-		if (sigaction(SIGINT, &action, &repl_old_action) != 0)
-			return false;
-	}
+
+	repl_interrupted = 0;
+
+#if defined(NOCT_TARGET_POSIX) || defined(NOCT_TARGET_MACOS)
+	/* Installs the POSIX sigaction handler without SA_RESTART. */
+	memset(&action, 0, sizeof(action));
+	action.sa_handler = repl_interrupt_handler;
+	sigemptyset(&action.sa_mask);
+	rc = sigaction(SIGINT, &action, &repl_old_action);
+	if (rc != 0)
+		return false;
 #else
+	/* Installs the C standard signal handler. */
 	repl_old_handler = signal(SIGINT, repl_interrupt_handler);
 	if (repl_old_handler == SIG_ERR)
 		return false;
 #endif
+
 	repl_handler_installed = true;
+
+	/* Succeeded: the REPL interrupt handler is active. */
 	return true;
 }
 
+/* Restore the previous SIGINT handler if one was installed. */
 static void
-restore_repl_interrupt_handler(void)
+restore_repl_interrupt_handler(
+	void)
 {
+	/* Nothing to restore if installation did not succeed. */
 	if (!repl_handler_installed)
 		return;
+
 #if defined(NOCT_TARGET_POSIX) || defined(NOCT_TARGET_MACOS)
 	sigaction(SIGINT, &repl_old_action, NULL);
 #else
@@ -283,9 +411,12 @@ restore_repl_interrupt_handler(void)
 	repl_interrupted = 0;
 }
 
+/* Record that SIGINT was delivered to the REPL process. */
 static void
-repl_interrupt_handler(int signal_number)
+repl_interrupt_handler(
+	int signal_number)
 {
-	(void)signal_number;
+	UNUSED_PARAMETER(signal_number);
+
 	repl_interrupted = 1;
 }

@@ -845,108 +845,68 @@
  *     requests have completed their executor sections.
  */
 
-/*
- * Helper: Raise a STW request for the current thread.
- */
+/* Raises a STW request for the current thread. */
 static INLINE void
 raise_stw_request(
 	struct rt_env *env)
 {
 	assert(!env->is_stw_raised);
 
-	/*
-	 * Raise a STW request.
-	 */
+	/* Increments the global STW request counter and marks this thread active. */
 	atomic_fetch_add_acquire_int(&env->vm->stw_request_counter, 1);
-
 	env->is_stw_raised = true;
 }
-	
-/*
- * Helper: Lower the STW request for the current thread.
- */
+
+/* Lowers the STW request for the current thread. */
 static INLINE void
 lower_stw_request(
 	struct rt_env *env)
 {
 	assert(env->is_stw_raised);
 
-	/*
-	 * Lower the STW request.
-	 */
+	/* Decrements the global STW request counter and clears the local flag. */
 	atomic_fetch_sub_release_int(&env->vm->stw_request_counter, 1);
-
 	env->is_stw_raised = false;
 }
 
-/*
- * Helper: Check if there are STW requests raised.
- */
+/* Checks whether any thread has a pending STW request. */
 static INLINE bool
 check_if_stw_requests_raised(
 	struct rt_env *env)
 {
-	/*
-	 * Check the stw_request_counter.
-	 */
-	if (atomic_load_acquire_int(&env->vm->stw_request_counter) == 0) {
-		/*
-		 * No requests.
-		 */
-		return false;
-	}
+	int count;
 
-	/*
-	 * One or more requests exist.
-	 */
+	/* Loads the active STW request count. */
+	count = atomic_load_acquire_int(&env->vm->stw_request_counter);
+	if (count == 0)
+		return false;
+
+	/* Succeeded: one or more STW requests are active. */
 	return true;
 }
 
-/*
- * Helper: Wait until all raised STW requests are completed.
- */
+/* Waits until all raised STW requests have completed. */
 static INLINE void
 ensure_all_stw_requests_completed(
 	struct rt_env *env)
-{	
-	uint64_t cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
+{
+	uint64_t cpu_relax_base;
+	bool raised;
 
 	/*
 	 * This function is called by a non-STW-executor thread that has already
-	 * entered a safepoint. It does not wait merely for the current executor
-	 * to disappear.  Instead, it waits until every raised STW request has
+	 * entered a safepoint. It waits until every raised STW request has
 	 * been processed by some STW executor.
-	 *
-	 * A raised STW request is never withdrawn just because another executor
-	 * exists.  The request is lowered only after the requesting thread has
-	 * successfully become an STW executor and completed its STW section.
-	 *
-	 * Therefore:
-	 *
-	 *      stw_request_counter == 0
-	 *
-	 * means:
-	 *
-	 *      all STW requests raised before or during this wait have
-	 *      completed their STW executor sections.
-	 *
-	 * This is intentionally stronger than waiting for:
-	 *
-	 *      stw_executor_counter == 0
-	 *
-	 * because multiple threads may have raised independent STW requests.
 	 */
 	assert(!env->is_in_flight);
 	assert(!env->is_stw_executor);
 
-	/*
-	 * Loop while there are STW requests.
-	 */
-	while (check_if_stw_requests_raised(env)) {
-		/*
-		 * Yield or sleep.
-		 */
+	/* Spins until every raised STW request has been lowered. */
+	cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
+	raised = check_if_stw_requests_raised(env);
+	while (raised) {
 		cpu_relax(&cpu_relax_base);
+		raised = check_if_stw_requests_raised(env);
 	}
 }
 
@@ -967,116 +927,72 @@ ensure_all_stw_requests_completed(
  *  executing.
  */
 
-/*
- * Helper: Set the thread non-inflight and enter a safepoint.
- */
+/* Marks the current thread non-inflight and enters a safepoint. */
 static INLINE void
 enter_safepoint(
-	  struct rt_env *env)
+	struct rt_env *env)
 {
 	assert(env->is_in_flight);
 
-	/*
-	 * This have to be a release-store because a promoted STW-executor does
-	 * acquire-load.
-	 */
+	/* Release-decrements so the STW executor observes our safepoint entry. */
 	atomic_fetch_sub_release_int(&env->vm->in_flight_counter, 1);
-
-	/*
-	 * Rememer the state. Note that env is thread-local context and we don't
-	 * need atomic release store.
-	 */
 	env->is_in_flight = false;
 }
 
-/*
- * Helper: Set the thread non-inflight ane leave the safepoint.
- */
+/* Marks the current thread in-flight and leaves the safepoint. */
 static INLINE void
 leave_safepoint(
-	  struct rt_env *env)
+	struct rt_env *env)
 {
 	assert(!env->is_in_flight);
 
-	/*
-	 * This have to be a release-store because a promoted STW-executor does
-	 * acquire-load.
-	 */
+	/* Release-increments so the STW executor observes our return to execution. */
 	atomic_fetch_add_release_int(&env->vm->in_flight_counter, 1);
-
-	/*
-	 * Rememer the state. Note that env is thread-local context and we don't
-	 * need atomic release store.
-	 */
 	env->is_in_flight = true;
 }
 
-/*
- * Helper: Wait for all other threads to reach their safepoints.
- */
+/* Waits for all other mutator threads to reach their safepoints. */
 static INLINE void
 ensure_all_threads_reach_safepoints(
 	struct rt_env *env)
 {
-	uint64_t cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
+	uint64_t cpu_relax_base;
+	int in_flight;
 
 	assert(!env->is_in_flight);
 	assert(env->is_stw_executor);
 
-	/*
-	 * Loop while there are in-flight threads. Note that the current thread
-	 * is in safepoint and is the STW-executor.
-	 */
-	while (atomic_load_acquire_int(&env->vm->in_flight_counter) > 0) {
-		/*
-		 * Yield or sleep, according to the elapsed time.
-		 */
+	/* Spins until no mutator thread remains in-flight. */
+	cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
+	in_flight = atomic_load_acquire_int(&env->vm->in_flight_counter);
+	while (in_flight > 0) {
 		cpu_relax(&cpu_relax_base);
+		in_flight = atomic_load_acquire_int(&env->vm->in_flight_counter);
 	}
 }
 
-/*
- * Helper: Synchronize on a safepoint.
- */
+/* Synchronizes the current thread at a safepoint if any STW request is raised. */
 static INLINE void
 synchronize_safepoints(
-	  struct rt_env *env)
+	struct rt_env *env)
 {
+	bool raised;
+
 	assert(env->is_in_flight);
 	assert(!env->is_stw_executor);
 
 retry:
-	/*
-	 * Check for raised STW requests from other threads.
-	 */
-	if (!check_if_stw_requests_raised(env)) {
-		/*
-		 * No STW request exists and no need for synchronization. Move
-		 * forward without waiting for other threads.
-		 */
+	/* Fast-paths out when no STW request is pending. */
+	raised = check_if_stw_requests_raised(env);
+	if (!raised)
 		return;
-	}
 
-	/*
-	 * Enter a safepoint.
-	 */
+	/* Parks at a safepoint until all pending STW sections finish. */
 	enter_safepoint(env);
-
-	/*
-	 * Wait for other thread to complete STW-executor process. Note that the
-	 * STW-executor proecss includes GC, shared-promotion, or structural
-	 * boundary.
-	 */
 	ensure_all_stw_requests_completed(env);
-
-	/*
-	 * Leave the safepoint.
-	 */
 	leave_safepoint(env);
 
-	/*
-	 * We have to go back and check the STW requests again.
-	 */
+	/* Re-checks in case another STW request arrived while leaving. */
 	goto retry;
 }
 
@@ -1094,9 +1010,7 @@ retry:
  *   - A thread must demote from the STW-executor before leaving the safepoint.
  */
 
-/*
- * Helper: Try promoting to the STW-executor.
- */
+/* Attempts to acquire the exclusive STW-executor role. */
 static INLINE bool
 try_promote_to_stw_executor(
 	struct rt_env *env)
@@ -1105,98 +1019,74 @@ try_promote_to_stw_executor(
 
 	assert(!env->is_stw_executor);
 
+	/* Claims the executor lock if no other thread currently holds it. */
 	old = atomic_fetch_add_acquire_int(&env->vm->stw_executor_lock, 1);
 	if (old == 0) {
-		/*
-		 * Succeeded. 
-		 */
 		env->is_stw_executor = true;
 		return true;
 	}
 
 	atomic_fetch_sub_release_int(&env->vm->stw_executor_lock, 1);
 
+	/* Reports that another thread is already the STW executor. */
 	return false;
 }
-	
-/*
- * Helper: Wait for the current STW executor to be demoted.
- */
+
+/* Waits for the current STW executor to release the executor role. */
 static INLINE void
 wait_for_stw_executor_demotion(
 	struct rt_env *env)
 {
-	uint64_t cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
+	uint64_t cpu_relax_base;
+	int lock_val;
 
 	assert(!env->is_stw_executor);
 
-	while (atomic_load_acquire_int(&env->vm->stw_executor_lock) > 0)
+	/* Spins until the active STW executor demotes. */
+	cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
+	lock_val = atomic_load_acquire_int(&env->vm->stw_executor_lock);
+	while (lock_val > 0) {
 		cpu_relax(&cpu_relax_base);
+		lock_val = atomic_load_acquire_int(&env->vm->stw_executor_lock);
+	}
 }
 
-/*
- * Helper: Promote to the STW-executor.
- */
+/* Promotes the current safepoint-parked thread to the STW executor. */
 static INLINE void
 promote_to_stw_executor(
 	struct rt_env *env)
 {
+	bool promoted;
+
 	assert(!env->is_in_flight);
 	assert(!env->is_stw_executor);
- 
-	/*
-	 * Raise a STW request.
-	 */
-	raise_stw_request(env);
-	
-retry:
-	/*
-	 * Try promotion.
-	 */
-	if (try_promote_to_stw_executor(env)) {
-		/*
-		 * Successfully promoted to the STW-executor. Wait until all
-		 * other threads enter their safepoints.
-		 */
-		ensure_all_threads_reach_safepoints(env);
 
-		/*
-		 * Succeeded. Now this thread is the STW-executor.
-		 */
+	/* Signals all other threads to park at their next safepoint. */
+	raise_stw_request(env);
+
+retry:
+	/* Attempts to become the STW executor and waits for all threads to park. */
+	promoted = try_promote_to_stw_executor(env);
+	if (promoted) {
+		ensure_all_threads_reach_safepoints(env);
 		return;
 	}
 
-	/*
-	 * Failed: Another thread has promoted to the STW-executor. Wait for the
-	 * thread to demote from the STW-executor.
-	 */
+	/* Waits for the current executor to finish before retrying promotion. */
 	wait_for_stw_executor_demotion(env);
-
-	/*
-	 * Go back and restart.
-	 */
 	goto retry;
 }
 
-/*
- * Helper: Demote from the STW executor.
- */
+/* Demotes the current thread from the STW-executor role. */
 static INLINE void
 demote_from_stw_executor(
 	struct rt_env *env)
 {
 	assert(env->is_stw_executor);
 
-	/*
-	 * Decrement stw_executor_counter.
-	 */
+	/* Releases the executor lock and lowers this thread's STW request. */
 	atomic_fetch_sub_release_int(&env->vm->stw_executor_lock, 1);
-
-	/*
-	 * Lower the STW request.
-	 */
 	lower_stw_request(env);
-
 	env->is_stw_executor = false;
 }
 
@@ -1206,9 +1096,7 @@ demote_from_stw_executor(
  * ============================================================================
  */
 
-/*
- * Helper: Try a write lock for an array.
- */
+/* Attempts to acquire the object-local write lock for an array. */
 static INLINE bool
 add_try_array_write_lock(
 	struct rt_env *env,
@@ -1218,24 +1106,18 @@ add_try_array_write_lock(
 
 	UNUSED_PARAMETER(env);
 
+	/* Attempts a non-blocking acquire of the array write lock. */
 	old = atomic_fetch_add_acquire_int(&arr->write_lock, 1);
 	if (old > 0) {
-		/*
-		 * Failed to lock.
-		 */
 		atomic_fetch_sub_release_int(&arr->write_lock, 1);
 		return false;
 	}
 
-	/*
-	 * Successfully locked.
-	 */
+	/* Succeeded: the caller holds the array write lock. */
 	return true;
 }
 
-/*
- * Helper: Try a write lock for a dictionary.
- */
+/* Attempts to acquire the object-local write lock for a dictionary. */
 static INLINE bool
 add_try_dict_write_lock(
 	struct rt_env *env,
@@ -1245,24 +1127,18 @@ add_try_dict_write_lock(
 
 	UNUSED_PARAMETER(env);
 
+	/* Attempts a non-blocking acquire of the dictionary write lock. */
 	old = atomic_fetch_add_acquire_int(&dict->write_lock, 1);
 	if (old > 0) {
-		/*
-		 * Failed to lock.
-		 */
 		atomic_fetch_sub_release_int(&dict->write_lock, 1);
 		return false;
 	}
 
-	/*
-	 * Successfully locked.
-	 */
+	/* Succeeded: the caller holds the dictionary write lock. */
 	return true;
 }
 
-/*
- * Helper: Do a write unlock for an array.
- */
+/* Releases the object-local write lock for an array. */
 static INLINE void
 sub_array_write_unlock(
 	struct rt_env *env,
@@ -1273,9 +1149,7 @@ sub_array_write_unlock(
 	atomic_fetch_sub_release_int(&arr->write_lock, 1);
 }
 
-/*
- * Helper: Do a write unlock for a dictionary.
- */
+/* Releases the object-local write lock for a dictionary. */
 static INLINE void
 sub_dict_write_unlock(
 	struct rt_env *env,
@@ -1301,9 +1175,7 @@ sub_dict_write_unlock(
  *     changes or is odd.
  */
 
-/*
- * Helper: Increment the SeqLock in an array.
- */
+/* Advances an array's SeqLock counter to mark a write boundary. */
 static INLINE void
 increment_array_seqlock(
 	struct rt_env *env,
@@ -1314,9 +1186,7 @@ increment_array_seqlock(
 	atomic_fetch_add_release_int(&arr->seqlock, 1);
 }
 
-/*
- * Helper: Increment the SeqLock in a dictionary.
- */
+/* Advances a dictionary's SeqLock counter to mark a write boundary. */
 static INLINE void
 increment_dict_seqlock(
 	struct rt_env *env,
@@ -1327,9 +1197,7 @@ increment_dict_seqlock(
 	atomic_fetch_add_release_int(&dict->seqlock, 1);
 }
 
-/*
- * Helper: Get the SeqLock in an array.
- */
+/* Loads an array's current SeqLock counter with acquire ordering. */
 static INLINE int
 get_array_seqlock(
 	struct rt_env *env,
@@ -1341,12 +1209,11 @@ get_array_seqlock(
 
 	seq = atomic_load_acquire_int(&arr->seqlock);
 
+	/* Succeeded: returns the sampled sequence number. */
 	return seq;
 }
 
-/*
- * Helper: Get the SeqLock in a dictionary.
- */
+/* Loads a dictionary's current SeqLock counter with acquire ordering. */
 static INLINE int
 get_dict_seqlock(
 	struct rt_env *env,
@@ -1358,6 +1225,7 @@ get_dict_seqlock(
 
 	seq = atomic_load_acquire_int(&dict->seqlock);
 
+	/* Succeeded: returns the sampled sequence number. */
 	return seq;
 }
 
@@ -1367,9 +1235,7 @@ get_dict_seqlock(
  * ============================================================================
  */
 
-/*
- * Helper: Increment the GC-in-progress count.
- */
+/* Increments the nested GC depth counter. */
 static INLINE void
 increment_gc_in_progress_count(
 	struct rt_env *env)
@@ -1379,9 +1245,7 @@ increment_gc_in_progress_count(
 	atomic_fetch_add_release_int(&env->vm->gc_in_progress_counter, 1);
 }
 
-/*
- * Helper: Decrement the GC-in-progress count.
- */
+/* Decrements the nested GC depth counter. */
 static INLINE void
 decrement_gc_in_progress_count(
 	struct rt_env *env)
@@ -1391,23 +1255,19 @@ decrement_gc_in_progress_count(
 	atomic_fetch_sub_release_int(&env->vm->gc_in_progress_counter, 1);
 }
 
-/*
- * Helper: Check if a nested GC.
- */
+/* Checks whether a garbage collection is already active on this VM. */
 static INLINE bool
 check_if_nested_gc(
 	struct rt_env *env)
 {
-	if (atomic_load_acquire_int(&env->vm->gc_in_progress_counter) > 0){
-		/*
-		 * Nested.
-		 */
-		return true;
-	}
+	int count;
 
-	/*
-	 * Not nested.
-	 */
+	/* Loads the active GC nesting count. */
+	count = atomic_load_acquire_int(&env->vm->gc_in_progress_counter);
+	if (count > 0)
+		return true;
+
+	/* Reports that no outer GC is active. */
 	return false;
 }
 
@@ -1420,7 +1280,7 @@ check_if_nested_gc(
  *
  *   - A normal mutator may follow object pointers only while it is in-flight
  *     (in-flight = not in a safepoint).
- *   - A thread in a safepoint may follow object pointers only if it is the 
+ *   - A thread in a safepoint may follow object pointers only if it is the
  *     STW-executor.
  *
  *   This is required because a non-executor safepoint thread is logically
@@ -1436,78 +1296,60 @@ check_if_nested_gc(
  *   - Old storage remains valid until a safepoint boundary.
  *   - GC may reclaim old storage only after no pre-boundary reader can still
  *     hold it.
- *
- *  Multiple newer hops are allowed.
- *
- *   A reader always follows the chain to the latest storage before starting the
- *   operation. A writer must re-follow the chain after any allocation that may
- *   trigger GC or safepoint synchronization.
  */
 
-/*
- * Helper: Get the current array pointer.
- */
+/* Resolves the latest structural generation of an array. */
 static INLINE struct rt_array *
 follow_array_pointer(
 	struct rt_env *env,
 	struct rt_value *arr_val)
 {
-	struct rt_array *arr, *next;
+	struct rt_array *arr;
+	struct rt_array *next;
 
 	assert(env != NULL);
 	assert(arr_val != NULL);
 	assert(arr_val->type == NOCT_VALUE_ARRAY);
 	assert(env->is_in_flight || (!env->is_in_flight && env->is_stw_executor));
 
-	/*
-	 * Read-acquire "arr_val->val.arr" because the array may be moved by the
-	 * Copy-GC or Compaction-GC in another thread during the previous
-	 * safepoint.
-	 */
-	arr = atomic_load_acquire_ptr((void**)&arr_val->val.arr);
+	/* Acquire-loads the root pointer in case a prior GC moved the object. */
+	arr = atomic_load_acquire_ptr((void **)&arr_val->val.arr);
 
-	/*
-	 * Track the newer forwarding chain. Note that array/dictionary
-	 * expansion is done by creating a new array/dictionary and linking it
-	 * to the newer field in the old array/dictionary. This mechanism is
-	 * called copy-publish, enabling the structural topology immutable.
-	 */
-	while ((next = atomic_load_acquire_ptr((void **)&arr->newer)) != NULL)
+	/* Follows the newer forwarding chain to the newest generation. */
+	next = atomic_load_acquire_ptr((void **)&arr->newer);
+	while (next != NULL) {
 		arr = next;
+		next = atomic_load_acquire_ptr((void **)&arr->newer);
+	}
 
+	/* Succeeded: returns the current array storage generation. */
 	return arr;
 }
 
-/*
- * Helper: Get the current dictionary pointer.
- */
+/* Resolves the latest structural generation of a dictionary. */
 static INLINE struct rt_dict *
 follow_dict_pointer(
 	struct rt_env *env,
 	struct rt_value *dict_val)
 {
-	struct rt_dict *dict, *next;
+	struct rt_dict *dict;
+	struct rt_dict *next;
 
 	assert(env != NULL);
 	assert(dict_val != NULL);
 	assert(dict_val->type == NOCT_VALUE_DICT);
 
-	/*
-	 * Read-acquire "dict_val->val.dict" because the array may be moved by
-	 * the Copy-GC or Compaction-GC in another thread during the previous
-	 * safepoint.
-	 */
-	dict = atomic_load_acquire_ptr((void**)&dict_val->val.dict);
+	/* Acquire-loads the root pointer in case a prior GC moved the object. */
+	dict = atomic_load_acquire_ptr((void **)&dict_val->val.dict);
 
-	/*
-	 * Track the newer forwarding chain. Note that array/dictionary
-	 * expansion is done by creating a new array/dictionary and linking it
-	 * to the newer field in the old array/dictionary. This mechanism is
-	 * called copy-publish, enabling the structural topology immutable.
-	 */
-	while ((next = atomic_load_acquire_ptr((void **)&dict->newer)) != NULL)
+	/* Follows the newer forwarding chain to the newest generation. */
+	next = atomic_load_acquire_ptr((void **)&dict->newer);
+	while (next != NULL) {
 		dict = next;
+		next = atomic_load_acquire_ptr((void **)&dict->newer);
+	}
 
+	/* Succeeded: returns the current dictionary storage generation. */
 	return dict;
 }
 
@@ -1524,9 +1366,7 @@ follow_dict_pointer(
  *     fast path for that storage. This is ensured by safepoint synchronization.
  */
 
-/*
- * Helper: Set the shared flag of an array and publish.
- */
+/* Marks an array as shared under STW synchronization. */
 static INLINE void
 publish_array_shared(
 	struct rt_env *env,
@@ -1535,15 +1375,11 @@ publish_array_shared(
 	assert(env->is_stw_executor);
 	assert(!arr->shared);
 
-	/*
-	 * Publish the shared flag.
-	 */
+	/* Publishes the shared flag with release ordering. */
 	atomic_store_release_int(&arr->shared, 1);
 }
 
-/*
- * Helper: Set the shared flag of a dictionary and publish.
- */
+/* Marks a dictionary as shared under STW synchronization. */
 static INLINE void
 publish_dict_shared(
 	struct rt_env *env,
@@ -1552,111 +1388,63 @@ publish_dict_shared(
 	assert(env->is_stw_executor);
 	assert(!dict->shared);
 
-	/*
-	 * Publish the shared flag.
-	 */
+	/* Publishes the shared flag with release ordering. */
 	atomic_store_release_int(&dict->shared, 1);
 }
 
-/*
- * Helper: Promote an array to shared.
- */
+/* Promotes a thread-local array to shared state at a safepoint boundary. */
 static INLINE void
 promote_array_to_shared(
 	struct rt_env *env,
 	struct rt_value *arr_val)
 {
 	struct rt_array *arr;
+	int shared;
 
-	/*
-	 * Enter a safepoint.
-	 */
+	/* Acquires the STW executor role to synchronize all threads. */
 	enter_safepoint(env);
-
-	/*
-	 * Promote to the STW-executor.
-	 */
 	promote_to_stw_executor(env);
 
 	/*
-	 * Get the array pointer.
+	 * Another thread may have promoted this array while we waited for STW.
+	 * Recheck the newest storage under STW before calling publish_array_shared().
 	 */
 	arr = follow_array_pointer(env, arr_val);
-
-	/*
-	 * Another thread may have observed the same thread-local array and
-	 * completed its promotion while this thread was waiting for the STW
-	 * executor.  Recheck only after acquiring STW and following the newest
-	 * storage.  Keep publish_array_shared() strict: this caller, rather than
-	 * the state-transition primitive, is what makes promotion idempotent.
-	 */
-	if (!atomic_load_acquire_int(&arr->shared))
+	shared = atomic_load_acquire_int(&arr->shared);
+	if (!shared)
 		publish_array_shared(env, arr);
 
-	/*
-	 * Ensure the boundary by waiting until all threads reach safepoints.
-	 */
+	/* Ensures all threads observe the transition before leaving STW. */
 	ensure_all_threads_reach_safepoints(env);
-
-	/*
-	 * Demote from the STW-executor.
-	 */
 	demote_from_stw_executor(env);
-
-	/*
-	 * Leave the safepoint.
-	 */
 	leave_safepoint(env);
 }
 
-/*
- * Helper: Promote a dictionary to shared.
- */
+/* Promotes a thread-local dictionary to shared state at a safepoint boundary. */
 static INLINE void
 promote_dict_to_shared(
 	struct rt_env *env,
 	struct rt_value *dict_val)
 {
 	struct rt_dict *dict;
+	int shared;
 
-	/*
-	 * Enter a safepoint.
-	 */
+	/* Acquires the STW executor role to synchronize all threads. */
 	enter_safepoint(env);
-
-	/*
-	 * Promote to the STW-executor.
-	 */
 	promote_to_stw_executor(env);
 
 	/*
-	 * Get the array pointer.
+	 * Another thread may have promoted this dictionary while we waited for STW.
+	 * Recheck the newest storage under STW before calling publish_dict_shared().
 	 */
 	dict = follow_dict_pointer(env, dict_val);
-
-	/*
-	 * The pre-STW check in start_dict_read() is only an optimistic check.
-	 * A competing promoter can publish while this thread waits for the STW
-	 * executor, so recheck the newest storage under STW before making the
-	 * transition.  publish_dict_shared() deliberately retains its assertion
-	 * against a genuine double publication.
-	 */
-	if (!atomic_load_acquire_int(&dict->shared))
+	shared = atomic_load_acquire_int(&dict->shared);
+	if (!shared)
 		publish_dict_shared(env, dict);
 
-	/*
-	 * Ensure the boundary by waiting until all threads reach safepoints.
-	 */
+	/* Ensures all threads observe the transition before leaving STW. */
 	ensure_all_threads_reach_safepoints(env);
-
-	/*
-	 * Demote from the STW-executor.
-	 */
 	demote_from_stw_executor(env);
-
-	/*
-	 * Leave the safepoint.
-	 */
 	leave_safepoint(env);
 }
 
@@ -1666,9 +1454,7 @@ promote_dict_to_shared(
  * ============================================================================
  */
 
-/*
- * Helper: Start array read.
- */
+/* Synchronizes safepoints and returns a readable array generation. */
 static INLINE struct rt_array *
 start_array_read(
 	struct rt_env *env,
@@ -1677,42 +1463,21 @@ start_array_read(
 	struct rt_array *arr;
 
 retry:
-	/*
-	 * Synchronize to safepoints.
-	 */
+	/* Synchronizes at any pending safepoint and resolves the newest storage. */
 	synchronize_safepoints(env);
-
-	/*
-	 * Get the array pointer.
-	 */
 	arr = follow_array_pointer(env, arr_val);
 
-	/*
-	 * In case the array is thread-local, and this thread is not the creator
-	 * of the array.
-	 */
+	/* Promotes foreign thread-local arrays to shared before reading. */
 	if (!arr->shared && env != arr->creator) {
-		/*
-		 * Promote the array to shared.
-		 */
 		promote_array_to_shared(env, arr_val);
-
-		/*
-		 * Restart from the beginning.
-		 */
 		goto retry;
 	}
 
-	/*
-	 * Start a read. The array pointer will be valid until the next
-	 * safepoint, even if a newer structural is published.
-	 */
+	/* Succeeded: arr remains valid until this thread hits a safepoint. */
 	return arr;
 }
 
-/*
- * Helper: Start dictionary read.
- */
+/* Synchronizes safepoints and returns a readable dictionary generation. */
 static INLINE struct rt_dict *
 start_dict_read(
 	struct rt_env *env,
@@ -1721,42 +1486,21 @@ start_dict_read(
 	struct rt_dict *dict;
 
 retry:
-	/*
-	 * Synchronize to safepoints.
-	 */
+	/* Synchronizes at any pending safepoint and resolves the newest storage. */
 	synchronize_safepoints(env);
-
-	/*
-	 * Get the dictionary pointer.
-	 */
 	dict = follow_dict_pointer(env, dict_val);
 
-	/*
-	 * In case the dictionary is thread-local, and this thread is not the
-	 * creator of the dictionary.
-	 */
+	/* Promotes foreign thread-local dictionaries to shared before reading. */
 	if (!dict->shared && env != dict->creator) {
-		/*
-		 * Promote the dictionary to shared.
-		 */
 		promote_dict_to_shared(env, dict_val);
-
-		/*
-		 * Restart from the beginning.
-		 */
 		goto retry;
 	}
 
-	/*
-	 * Start a read. The dictionary pointer will be valid until the next
-	 * safepoint, even if a newer structural is published.
-	 */
+	/* Succeeded: dict remains valid until this thread hits a safepoint. */
 	return dict;
 }
 
-/*
- * Helper: Start two dictionary read.
- */
+/* Synchronizes safepoints and returns two readable dictionary generations. */
 static INLINE void
 start_dict_read2(
 	struct rt_env *env,
@@ -1765,60 +1509,27 @@ start_dict_read2(
 	struct rt_dict **dict1,
 	struct rt_dict **dict2)
 {
-	struct rt_dict *d1, *d2;
+	struct rt_dict *d1;
+	struct rt_dict *d2;
 
 retry:
-	/*
-	 * Synchronize to safepoints.
-	 */
+	/* Synchronizes at any pending safepoint before acquiring pointers. */
 	synchronize_safepoints(env);
 
-	/*
-	 * Get the dictionary pointer for dict1_val.
-	 */
+	/* Resolves the first dictionary and promotes it if foreign. */
 	d1 = follow_dict_pointer(env, dict1_val);
-
-	/*
-	 * In case the dict1 is thread-local, and this thread is not the
-	 * creator of the dictionary.
-	 */
 	if (!d1->shared && env != d1->creator) {
-		/*
-		 * Promote the dictionary to shared.
-		 */
 		promote_dict_to_shared(env, dict1_val);
-
-		/*
-		 * Restart from the beginning.
-		 */
 		goto retry;
 	}
 
-	/*
-	 * Get the dictionary pointer for dict1_va2.
-	 */
+	/* Resolves the second dictionary and promotes it if foreign. */
 	d2 = follow_dict_pointer(env, dict2_val);
-
-	/*
-	 * In case the dict2 is thread-local, and this thread is not the
-	 * creator of the dictionary.
-	 */
 	if (!d2->shared && env != d2->creator) {
-		/*
-		 * Promote the dictionary to shared.
-		 */
 		promote_dict_to_shared(env, dict2_val);
-
-		/*
-		 * Restart from the beginning.
-		 */
 		goto retry;
 	}
 
-	/*
-	 * Start a read. The dictionary pointer will be valid until the next
-	 * safepoint, even if a newer structural is published.
-	 */
 	*dict1 = d1;
 	*dict2 = d2;
 }
@@ -1837,9 +1548,7 @@ retry:
  *     current storage that receives the newer publication.
  */
 
-/*
- * Helper: Expand an array.
- */
+/* Expands an array by copy-publishing a new structural generation. */
 static INLINE bool
 expand_array(
 	struct rt_env *env,
@@ -1848,148 +1557,82 @@ expand_array(
 	size_t size)
 {
 	struct rt_array *new_arr;
-	size_t old_size, i;
-	bool locked = false;
+	struct rt_array *newer;
+	size_t old_size;
+	size_t i;
+	bool locked;
 
-	/*
-	 * In case the array is thread-local.
-	 */
-	if (!arr->shared) {
-		/*
-		 * In case this thread is not the creator of the array.
-		 */
-		if (env != arr->creator) {
-			/*
-			 * Promote the array to shared.
-			 */
-			promote_array_to_shared(env, arr_val);
+	locked = false;
 
-			/*
-			 * Restarting from the beginning is required.
-			 */
-			return true;
-		}
-	}
-
-	/*
-	 * Take the array-level lock, even for a thread-local array: the
-	 * allocation below may park this thread at a safepoint, during
-	 * which another thread can promote the array to shared and then
-	 * write to it. Holding the lock across the whole expansion keeps
-	 * such writers out.
-	 */
-	if (!add_try_array_write_lock(env, arr)) {
-		/*
-		 * Failed to lock the array. Restarting from the beginning of
-		 * the transaction is required because a race thread may do
-		 * expand on the array.
-		 */
+	/* Promotes foreign thread-local arrays before attempting expansion. */
+	if (!arr->shared && env != arr->creator) {
+		promote_array_to_shared(env, arr_val);
 		return true;
 	}
 
 	/*
-	 * Succesfully locked.
+	 * Takes the array write lock even when thread-local because
+	 * rt_gc_alloc_array() may hit a safepoint where another thread
+	 * promotes and writes to this array.
 	 */
-	locked = true;
+	locked = add_try_array_write_lock(env, arr);
+	if (!locked)
+		return true;
 
-	/*
-	 * The array may have been superseded by a copy-publish between the
-	 * caller's follow and the lock above: an expander releases the old
-	 * generation's lock only after linking newer, so we may have locked
-	 * a stale generation. Expanding it would publish newer on storage
-	 * no reader follows anymore. Restart instead.
-	 */
-	if (atomic_load_acquire_ptr((void **)&arr->newer) != NULL) {
+	/* Restarts if another thread already superseded this generation. */
+	newer = atomic_load_acquire_ptr((void **)&arr->newer);
+	if (newer != NULL) {
 		sub_array_write_unlock(env, arr);
 		return true;
 	}
 
-	/*
-	 * Allocate the new array. Multiple GCs may occur in this call(). Each
-	 * GC is embraced by om_enter_gc() and om_leave_gc().
-	 */
+	/* Allocates the new array storage generation. */
 	new_arr = rt_gc_alloc_array(env, size);
 	if (new_arr == NULL) {
-		/*
-		 * Error: out-of-memory.
-		 */
 		if (locked) {
 			arr = follow_array_pointer(env, arr_val);
 			sub_array_write_unlock(env, arr);
 		}
+
 		return false;
 	}
 
-	/*
-	 * Get the array pointer again. The array may be moved by the Copy-GC or
-	 * Compaction-GC during the allocation above.
-	 */
+	/* Re-follows the array pointer because allocation may have run GC. */
 	arr = follow_array_pointer(env, arr_val);
 
-	/*
-	 * Do copy. The element count is preserved (bounded by the new
-	 * capacity); slots beyond it stay zero and are not scanned by
-	 * the GC.
-	 */
+	/* Copies elements into the new generation with write barriers. */
 	old_size = arr->size;
 	if (old_size >= size)
 		old_size = size;
+
 	new_arr->size = old_size;
 	for (i = 0; i < old_size; i++) {
-		/*
-		 * Copy an entry.
-		 */
 		new_arr->table[i] = arr->table[i];
-
-		/*
-		 * Write barrier for the remember set.
-		 */
 		rt_gc_array_write_barrier(env, new_arr, i, &new_arr->table[i]);
 	}
 
-	/*
-	 * Carry over the ownership state. The newer generation supersedes
-	 * the old storage and must keep its shared/creator identity;
-	 * shared-to-thread-local demotion is not part of this model.
-	 */
+	/* Preserves ownership state on the successor generation. */
 	new_arr->shared = arr->shared;
 	new_arr->creator = arr->creator;
 
-	/*
-	 * If we used a write lock, make the new array locked initially to
-	 * prevent it written by another thread after the publish and before the
-	 * unlock of the old array.
-	 */
+	/* Pre-locks the new generation so writers wait until old is unlocked. */
 	if (locked)
 		add_try_array_write_lock(env, new_arr);
 
-	/*
-	 * Link the new object, that is, do copy-publish. The release store
-	 * pairs with the acquire load on newer in follow_array_pointer(),
-	 * so the fully initialized new storage is visible before the link.
-	 */
+	/* Publishes the new generation via release store on newer. */
 	atomic_store_release_ptr((void **)&arr->newer, new_arr);
 
-	/*
-	 * Unlock if we used a lock.
-	 */
+	/* Releases the old generation lock before the new generation lock. */
 	if (locked) {
-		/*
-		 * Unlock the old array first, then unlock the new array.
-		 */
 		sub_array_write_unlock(env, arr);
 		sub_array_write_unlock(env, new_arr);
 	}
 
-	/*
-	 * Restarting from the beginning of the transaction is required.
-	 */
+	/* Succeeded: caller must restart from the newest generation. */
 	return true;
 }
 
-/*
- * Helper: Expand an array.
- */
+/* Expands a dictionary by copy-publishing a new structural generation. */
 static INLINE bool
 expand_dict(
 	struct rt_env *env,
@@ -1998,178 +1641,101 @@ expand_dict(
 	size_t size)
 {
 	struct rt_dict *new_dict;
+	struct rt_dict *newer;
 	size_t old_alloc_size;
-	size_t i, j, index;
-	bool locked = false;
+	size_t i;
+	size_t j;
+	size_t index;
+	bool locked;
 
-	/*
-	 * In case the dictionary is thread-local.
-	 */
-	if (!dict->shared) {
-		/*
-		 * In case this thread is not the creator of the dictionary.
-		 */
-		if (env != dict->creator) {
-			/*
-			 * Promote the dictionary to shared.
-			 */
-			promote_dict_to_shared(env, dict_val);
+	locked = false;
 
-			/*
-			 * Restarting from the beginning is required.
-			 */
-			return true;
-		}
-	}
-
-	/*
-	 * Take the dictionary-level lock, even for a thread-local
-	 * dictionary: the allocation below may park this thread at a
-	 * safepoint, during which another thread can promote the
-	 * dictionary to shared and then write to it. Holding the lock
-	 * across the whole expansion keeps such writers out.
-	 */
-	if (!add_try_dict_write_lock(env, dict)) {
-		/*
-		 * Failed to lock the dictionary. Restarting from the beginning of
-		 * the transaction is required because a race thread may do
-		 * expand on the dictionary.
-		 */
+	/* Promotes foreign thread-local dictionaries before attempting expansion. */
+	if (!dict->shared && env != dict->creator) {
+		promote_dict_to_shared(env, dict_val);
 		return true;
 	}
 
 	/*
-	 * Succesfully locked.
+	 * Takes the dictionary write lock even when thread-local because
+	 * rt_gc_alloc_dict() may hit a safepoint where another thread
+	 * promotes and writes to this dictionary.
 	 */
-	locked = true;
+	locked = add_try_dict_write_lock(env, dict);
+	if (!locked)
+		return true;
 
-	/*
-	 * The dictionary may have been superseded by a copy-publish between
-	 * the caller's follow and the lock above: an expander releases the
-	 * old generation's lock only after linking newer, so we may have
-	 * locked a stale generation. Expanding it would publish newer on
-	 * storage no reader follows anymore. Restart instead.
-	 */
-	if (atomic_load_acquire_ptr((void **)&dict->newer) != NULL) {
+	/* Restarts if another thread already superseded this generation. */
+	newer = atomic_load_acquire_ptr((void **)&dict->newer);
+	if (newer != NULL) {
 		sub_dict_write_unlock(env, dict);
 		return true;
 	}
 
-	/*
-	 * Allocate the new dictionary. Multiple GCs may occur in this call(). Each
-	 * GC is embraced by om_enter_gc() and om_leave_gc().
-	 */
+	/* Allocates the new dictionary storage generation. */
 	new_dict = rt_gc_alloc_dict(env, size);
 	if (new_dict == NULL) {
-		/*
-		 * Error: out-of-memory.
-		 */
 		if (locked) {
 			dict = follow_dict_pointer(env, dict_val);
 			sub_dict_write_unlock(env, dict);
 		}
+
 		return false;
 	}
 
-	/*
-	 * Get the dictionary pointer again. The dictionary may be moved by the
-	 * Copy-GC or Compaction-GC during the allocation above.
-	 */
+	/* Re-follows the dictionary pointer because allocation may have run GC. */
 	dict = follow_dict_pointer(env, dict_val);
 
-	/*
-	 * Do copy/rehash.
-	 */
+	/* Rehashes active entries into the new generation with write barriers. */
 	old_alloc_size = dict->alloc_size;
 	for (i = 0; i < old_alloc_size; i++) {
-		/*
-		 * SKip if an empty slot.
-		 */
 		if (dict->key[i].type == NOCT_VALUE_INT)
 			continue;
 
-		/*
-		 * SKip if a removed slot. (tombstone)
-		 */
 		if (dict->key[i].type == NOCT_VALUE_FLOAT)
 			continue;
 
-		/*
-		 * Do an in-place write.
-		 */
 		index = rt_string_hash(dict->key[i].val.str->data) & ((uint32_t)new_dict->alloc_size - 1);
 		for (j = index;
 		     j != ((index - 1 + new_dict->alloc_size) & (new_dict->alloc_size - 1));
 		     j = (j + 1) & ((uint32_t)new_dict->alloc_size - 1)) {
-			/*
-			 * If an empty entry.
-			 */
 			if (new_dict->key[j].type == NOCT_VALUE_INT) {
-				/*
-				 * Copy the key and the value.
-				 */
 				new_dict->key[j] = dict->key[i];
 				new_dict->value[j] = dict->value[i];
-
-				/*
-				 * Write barriers for the key and the value.
-				 */
 				rt_gc_dict_write_barrier(env, new_dict, &new_dict->key[j]);
 				rt_gc_dict_write_barrier(env, new_dict, &new_dict->value[j]);
-
 				break;
 			}
 		}
 	}
+
 	new_dict->size = dict->size;
 
-	/*
-	 * Carry over the native pointer: a handle dictionary must keep
-	 * its control block across an expansion.
-	 */
+	/* Transfers native handle ownership and frozen state to the successor. */
 	new_dict->native_pointer = dict->native_pointer;
 	new_dict->native_finalizer = dict->native_finalizer;
 	new_dict->is_frozen = dict->is_frozen;
 
-	/*
-	 * Carry over the ownership state. The newer generation supersedes
-	 * the old storage and must keep its shared/creator identity;
-	 * shared-to-thread-local demotion is not part of this model.
-	 */
+	/* Preserves ownership state on the successor generation. */
 	new_dict->shared = dict->shared;
 	new_dict->creator = dict->creator;
 
-	/*
-	 * If we used a write lock, make the new dict locked initially to
-	 * prevent it written by another thread after the publish and before the
-	 * unlock of the old dictionary.
-	 */
+	/* Pre-locks the new generation so writers wait until old is unlocked. */
 	if (locked)
 		add_try_dict_write_lock(env, new_dict);
 
-	/*
-	 * Link the new object, that is, do copy-publish. The release store
-	 * pairs with the acquire load on newer in follow_dict_pointer(),
-	 * so the fully initialized new storage is visible before the link.
-	 */
+	/* Publishes the new generation via release store on newer. */
 	atomic_store_release_ptr((void **)&dict->newer, new_dict);
 	dict->native_pointer = NULL;
 	dict->native_finalizer = NULL;
 
-	/*
-	 * Unlock if we used a lock.
-	 */
+	/* Releases the old generation lock before the new generation lock. */
 	if (locked) {
-		/*
-		 * Unlock the old dictionary first, then unlock the new dictionary.
-		 */
 		sub_dict_write_unlock(env, dict);
 		sub_dict_write_unlock(env, new_dict);
 	}
 
-	/*
-	 * Restarting from the beginning of the transaction is required.
-	 */
+	/* Succeeded: caller must restart from the newest generation. */
 	return true;
 }
 
@@ -2180,7 +1746,7 @@ expand_dict(
  */
 
 /*
- * Make an empty array.
+ * Creates an empty array value with default initial capacity.
  */
 bool
 om_make_array(
@@ -2188,33 +1754,27 @@ om_make_array(
 	struct rt_value *val)
 {
 	struct rt_array *arr;
-	const uint32_t START_SIZE = 16;
+	uint32_t start_size;
 
-	/*
-	 * Allocate an array. This may occur GC.
-	 */
-	arr = rt_gc_alloc_array(env, START_SIZE);
+	start_size = 16;
+
+	/* Allocates the backing array object in the GC heap. */
+	arr = rt_gc_alloc_array(env, start_size);
 	if (arr == NULL) {
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/*
-	 * Here, this thread is "in-flight" and GC won't be executed
-	 * in other threads.
-	 */
-
-	/*
-	 * Setup a value.
-	 */
+	/* Publishes the allocated array into the caller's value slot. */
 	val->type = NOCT_VALUE_ARRAY;
 	val->val.arr = arr;
 
+	/* Succeeded: the empty array is stored in val. */
 	return true;
 }
 
 /*
- * Get the size of an array.
+ * Gets the current element count of an array.
  */
 bool
 om_get_array_size(
@@ -2224,18 +1784,16 @@ om_get_array_size(
 {
 	struct rt_array *arr;
 
-	/*
-	 * Start an array read.
-	 */
+	/* Resolves the current array generation and reads its size. */
 	arr = start_array_read(env, arr_val);
-
 	*size = arr->size;
 
+	/* Succeeded: the array element count is stored in *size. */
 	return true;
 }
 
 /*
- * Read an array element.
+ * Reads an element from an array at the given index.
  */
 bool
 om_read_array(
@@ -2245,59 +1803,38 @@ om_read_array(
 	struct rt_value *val)
 {
 	struct rt_array *arr;
-	int seq1, seq2;
+	int seq1;
+	int seq2;
 
-	/*
-	 * Start an array read.
-	 */
+	/* Resolves the current array generation for reading. */
 	arr = start_array_read(env, arr_val);
 
-	/*
-	 * We can do read access starting from here. The array will not be
-         * collected by GC until the next safepoint.
-	 */
-	if (index >= arr->alloc_size) {
-		/*
-		 * Index is out-of-range.
-		 */
+	/* Rejects an out-of-range array index. */
+	if (index >= arr->alloc_size)
 		return false;
-	}
 
-	/*
-	 * Check whether the array is shared or not.
-	 */
+	/* Reads directly when thread-local, or under SeqLock when shared. */
 	if (!arr->shared) {
-		/*
-		 * Thread-local, not shared.
-		 * Read without SeqLock.
-		 */
 		*val = arr->table[index];
 	} else {
-		/*
-		 * Shared.
-		 * Read with SeqLock.
-		 */
 		do {
 			seq1 = get_array_seqlock(env, arr);
-			if (seq1 & 1)
+			if (seq1 & 1) {
+				seq2 = seq1;
 				continue;
+			}
 
 			*val = arr->table[index];
-
 			seq2 = get_array_seqlock(env, arr);
-
-		} while ((seq1 != seq2)   ||    /* Race write has occurred, or */
-			 (seq2 & 1) != 0);      /* Read an unstable value. */
+		} while ((seq1 != seq2) || (seq2 & 1) != 0);
 	}
 
-	/*
-	 * Succeeded.
-	 */
+	/* Succeeded: the element is stored in val. */
 	return true;
 }
 
 /*
- * Write an array element.
+ * Writes an element into an array at the given index, expanding if needed.
  */
 bool
 om_write_array(
@@ -2307,143 +1844,75 @@ om_write_array(
 	struct rt_value *val)
 {
 	struct rt_array *arr;
+	struct rt_array *newer;
 	size_t new_size;
+	bool ok;
 
 retry:
-	/*
-	 * Start an array read.
-	 */
+	/* Resolves the current array generation. */
 	arr = start_array_read(env, arr_val);
 
-	/*
-	 * In case expand is required. Note that in-palce write and expand are
-	 * theoretically separate operations in this object model. However, we
-	 * integrate them into a single om_write_array() function and do them
-	 * sequentially to reduce and optimize the safepoint handling.
-	 */
+	/* Expands the array via copy-publish if index exceeds capacity. */
 	if (index >= arr->alloc_size) {
-		/*
-		 * Array expansion is required. Determine the new size.
-		 */
 		new_size = arr->alloc_size * 2;
 		while (index > new_size * 2)
 			new_size *= 2;
 
-		/*
-		 * Try expanding.
-		 */
-		if (!expand_array(env, arr_val, arr, new_size)) {
-			/*
-			 * Out-of-memory error.
-			 */
+		ok = expand_array(env, arr_val, arr, new_size);
+		if (!ok)
 			return false;
-		}
 
-		/*
-		 * Succeeded to expand. Restart from the beginning.
-		 */
 		goto retry;
 	}
 
-	/*
-	 * In case the array is thread-local.
-	 */
+	/* Writes directly on the thread-local fast path when owned by this thread. */
 	if (!arr->shared) {
-		/*
-		 * In case this thread is not the creator of the array.
-		 */
 		if (env != arr->creator) {
-			/*
-			 * Promote the array to shared.
-			 */
 			promote_array_to_shared(env, arr_val);
-
-			/*
-			 * Restart from the beginning.
-			 */
 			goto retry;
 		}
 
-		/*
-		 * We don't need a lock because the array is thread-local.
-		 * Do a write now without SeqLock.
-		 */
 		arr->table[index] = *val;
 		if (index >= arr->size)
 			arr->size = index + 1;
 
-		/*
-		 * Write barrier for the remember set.
-		 *
-		 * Write barrier invariant:
-		 *
-		 *  - Any pointer value copied into newly allocated storage must
-		 *    be recorded before the storage is published to other
-		 *    threads.
-		 *  - For copy-publish expansion, all write barriers for copied
-		 *    entries must be completed before publishing newer.
-		 */
 		rt_gc_array_write_barrier(env, arr, index, val);
 
-		/*
-		 * Succeeded.
-		 */
+		/* Succeeded: the thread-local element was updated. */
 		return true;
 	}
 
-	/*
-	 * The array is shared. Try the array-level lock.
-	 */
-	if (!add_try_array_write_lock(env, arr)) {
-		/*
-		 * Failed to lock the array. Go back to the beginning.
-		 */
+	/* Acquires the shared array write lock, retrying on contention. */
+	ok = add_try_array_write_lock(env, arr);
+	if (!ok)
 		goto retry;
-	}
 
-	/*
-	 * The array may have been superseded by a copy-publish between the
-	 * follow in start_array_read() and the lock above. A write to a
-	 * stale generation would be invisible to readers. Restart instead.
-	 */
-	if (atomic_load_acquire_ptr((void **)&arr->newer) != NULL) {
+	/* Restarts if a concurrent expander superseded this generation. */
+	newer = atomic_load_acquire_ptr((void **)&arr->newer);
+	if (newer != NULL) {
 		sub_array_write_unlock(env, arr);
 		goto retry;
 	}
 
-	/*
-	 * Succesfully locked.
-	 * Do a write now with SeqLock.
-	 */
+	/* Updates the slot under SeqLock so concurrent readers never observe tears. */
 	assert(arr->seqlock % 2 == 0);
-	increment_array_seqlock(env, arr);	/* Make unstable. (LSB set) */
-	arr->table[index] = *val;		/* Store two machine words. */
-	increment_array_seqlock(env, arr);	/* Make stable. (LSB cleared) */
+	increment_array_seqlock(env, arr);
+	arr->table[index] = *val;
+	increment_array_seqlock(env, arr);
 
-	/*
-	 * Increment the size.
-	 */
 	if (index >= arr->size)
 		arr->size = index + 1;
 
-	/*
-	 * Write barrier for the remember set.
-	 */
+	/* Records cross-generation references before releasing the write lock. */
 	rt_gc_array_write_barrier(env, arr, index, val);
-
-	/*
-	 * Unlock the array.
-	 */
 	sub_array_write_unlock(env, arr);
 
-	/*
-	 * Succeeded.
-	 */
+	/* Succeeded: the shared array element was updated. */
 	return true;
 }
 
 /*
- * Resize an array.
+ * Resizes an array to the requested element count.
  */
 bool
 om_resize_array(
@@ -2452,36 +1921,24 @@ om_resize_array(
 	size_t req_size)
 {
 	struct rt_array *arr;
+	bool ok;
 
-	/*
-	 * Start an array read.
-	 */
+	/* Resolves the current array generation and copy-publishes the new size. */
 	arr = start_array_read(env, arr_val);
-
-	/*
-	 * Try expanding. (including size reduction)
-	 */
-	if (!expand_array(env, arr_val, arr, req_size)) {
-		/*
-		 * Out-of-memory error.
-		 */
+	ok = expand_array(env, arr_val, arr, req_size);
+	if (!ok)
 		return false;
-	}
 
-	/*
-	 * Set the requested element count on the newest generation.
-	 */
+	/* Updates the logical length on the newly published generation. */
 	arr = follow_array_pointer(env, arr_val);
 	arr->size = req_size;
 
-	/*
-	 * Succeeded to expand.
-	 */
+	/* Succeeded: the array was resized. */
 	return true;
 }
 
 /*
- * Make a shallow copy of an array.
+ * Makes a shallow copy of an array.
  */
 bool
 om_copy_array(
@@ -2489,72 +1946,35 @@ om_copy_array(
 	struct rt_value *dst,
 	struct rt_value *src)
 {
-	struct rt_array *d, *s;
-	size_t size, i;
+	struct rt_array *d;
+	struct rt_array *s;
+	size_t size;
+	size_t i;
 
-	/*
-	 * Start a source array read.
-	 */
+	/* Samples the source capacity and allocates the destination array. */
 	s = start_array_read(env, src);
-
-	/*
-	 * Get the source array allocation size.
-	 * Finish the read.
-	 */
 	size = s->alloc_size;
 
-	/*
-	 * Make a dictionary.
-	 */
 	d = rt_gc_alloc_array(env, size);
-	if (d == NULL) {
-		/*
-		 * Out-of-memory error.
-		 */
+	if (d == NULL)
 		return false;
-	}
 
 	/*
-	 * "s" may be invalid after a GC in rt_gc_alloc_array() and we need to
-	 * call start_array_read() again to obtain a valid pointer.
-	 *
-	 * Before that, we need to pin "d" to the destination rt_value. This is
-	 * required to avoid d to be collected by GC in the call of
-	 * start_dict_read().
+	 * Roots the destination before re-reading src because allocation
+	 * may have moved s during a GC cycle.
 	 */
 	dst->type = NOCT_VALUE_ARRAY;
 	dst->val.arr = d;
 
-	/*
-	 * Start a source dictionary read again.
-	 */
+	/* Re-resolves the source array and copies its elements. */
 	s = start_array_read(env, src);
-
-	/*
-	 * Copy the dictionary with write-barrier.
-	 *
-	 * Invariant:
-	 *
-	 *  - dst usually points to a thread-local stack entry.
-	 *  - Even if d points to a global variable in a native code, the
-	 *    access is mutually excluded.
-	 *  - Thus, storing d to dst is not a immediate publish to other
-	 *    threads.
-	 *  - In conclusion, we don't need a write lock here.
-	 */
 	for (i = 0; i < size; i++) {
-		/*
-		 * Copy an item.
-		 */
 		d->table[i] = s->table[i];
 		d->size++;
-
-		/*
-		 * Write barrier.
-		 */
 		rt_gc_array_write_barrier(env, d, i, &d->table[i]);
 	}
 
+	/* Succeeded: the copied array is stored in dst. */
 	return true;
 }
 
@@ -2562,35 +1982,10 @@ om_copy_array(
  * ===========================================================================
  *  Dictionary
  * ===========================================================================
- *
- * Dictionary slot state invariant:
- *
- *  - EMPTY slots terminate lookup.
- *  - TOMBSTONE slots do not terminate lookup.
- *  - OCCUPIED slots have a valid string key and value.
- *  - EMPTY and TOMBSTONE are represented by reserved rt_value
- *    tags and must never be used as real dictionary keys.
- *
- * Dictionary entry publication invariant:
- *
- *  - An empty key slot means the entry is not visible to readers.
- *  - For insertion, the value must be initialized before the key becomes
- *    visible.
- *  - The key is the publication point of a dictionary entry.
- *  - Readers must not observe a visible key with an uninitialized value.
- *
- * Dictionary key publication invariant:
- *
- *  - key.type is the publication word of a dictionary entry.
- *  - EMPTY/TOMBSTONE key.type means the entry is invisible to readers.
- *  - Writers initialize key.val.rts before publishing key.type.
- *  - Writers complete required write barriers before publishing key.type.
- *  - Readers acquire-load key.type first.
- *  - Readers may read key.val.rts only after observing key.type == STRING.
  */
 
 /*
- * Make an empty array.
+ * Creates an empty dictionary value with default initial capacity.
  */
 bool
 om_make_dict(
@@ -2598,34 +1993,27 @@ om_make_dict(
 	struct rt_value *val)
 {
 	struct rt_dict *dict;
-	const uint32_t START_SIZE = 16;
+	uint32_t start_size;
 
-	/*
-	 * Allocate a dictionary. This may occur GC.
-	 */
-	dict = rt_gc_alloc_dict(env, START_SIZE);
+	start_size = 16;
+
+	/* Allocates the backing dictionary object in the GC heap. */
+	dict = rt_gc_alloc_dict(env, start_size);
 	if (dict == NULL) {
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/*
-	 * Here, this thread is "in-flight" and GC won't be executed
-	 * in other threads.
-	 */
-
-	/*
-	 * Setup a value.
-	 */
+	/* Publishes the allocated dictionary into the caller's value slot. */
 	val->type = NOCT_VALUE_DICT;
 	val->val.dict = dict;
 
+	/* Succeeded: the empty dictionary is stored in val. */
 	return true;
-
 }
 
 /*
- * Get the dictionary allocation size.
+ * Gets the backing slot capacity of a dictionary.
  */
 bool
 om_get_dict_alloc_size(
@@ -2635,21 +2023,16 @@ om_get_dict_alloc_size(
 {
 	struct rt_dict *dict;
 
-	/*
-	 * Start a dictionary read.
-	 */
+	/* Resolves the current dictionary generation and reads its capacity. */
 	dict = start_dict_read(env, val);
-
-	/*
-	 * Get the allocated size.
-	 */
 	*size = dict->alloc_size;
 
+	/* Succeeded: the backing capacity is stored in *size. */
 	return true;
 }
 
 /*
- * Get the dictionary element size.
+ * Gets the number of active entries in a dictionary.
  */
 bool
 om_get_dict_size(
@@ -2659,21 +2042,16 @@ om_get_dict_size(
 {
 	struct rt_dict *dict;
 
-	/*
-	 * Start a dictionary read.
-	 */
+	/* Resolves the current dictionary generation and reads its entry count. */
 	dict = start_dict_read(env, val);
-
-	/*
-	 * Get the allocated size.
-	 */
 	*size = dict->size;
 
+	/* Succeeded: the active entry count is stored in *size. */
 	return true;
 }
 
 /*
- * Check if a key exists in a dictionary.
+ * Checks whether a key exists in a dictionary.
  */
 bool
 om_check_dict_key(
@@ -2683,84 +2061,61 @@ om_check_dict_key(
 	bool *ret)
 {
 	struct rt_dict *dict;
-	size_t size, index, i, n;
+	struct rt_string *rts;
+	size_t size;
+	size_t index;
+	size_t i;
+	size_t n;
+	int type;
 
-	/*
-	 * Start a dictionary read.
-	 */
-	/*
-	 * Make sure the key has a cached hash. (A string made by the C API
-	 * has a lazy, uncomputed hash.)
-	 */
+	/* Ensures the key has a cached hash before probing. */
 	rt_cache_string_hash(key->val.str);
 
+	/* Resolves the current dictionary generation for reading. */
 	dict = start_dict_read(env, dict_val);
-
 	size = dict->alloc_size;
 
-	/*
-	 * Search for the key. Probe every slot at most once.
-	 */
+	/* Probes open-addressed slots starting from the key's hash index. */
 	index = key->val.str->hash & (uint32_t)(size - 1);
 	*ret = false;
 	i = index;
-	for (n = 0; n < size; n++, i = (i + 1) & ((uint32_t)size - 1)) {
-		int type;
-		struct rt_string *rts;
-
-		/*
-		 * Get the key type. We avoid reading the entire value of the
-		 * key due to tear. A key consists of two machine words. The
-		 * first word is the type, and the second word is the rt_string
-		 * pointer. Readers must read the type first. Writers must write
-		 * the string pointer first when inserting a key. Writing a type
-		 * for a key means a publish for insertion.
-		 */
-		if (!dict->shared)
+	for (n = 0;
+	     n < size;
+	     n++, i = (i + 1) & ((uint32_t)size - 1)) {
+		if (!dict->shared) {
 			type = dict->key[i].type;
-		else
+		} else {
 			type = atomic_load_acquire_int(&dict->key[i].type);
+		}
 
-		/*
-		 * Skip if a removed slot. (tombstone)
-		 */
+		/* Skips tombstones and stops at the first empty slot. */
 		if (type == NOCT_VALUE_FLOAT)
 			continue;
 
-		/*
-		 * Stop if an empty slot.
-		 */
-		if (type == NOCT_VALUE_INT) {
-			/*
-			 * Failed: Key not found.
-			 */
+		if (type == NOCT_VALUE_INT)
 			break;
-		}
 
-		/*
-		 * Get the key string pointer at the second word.
-		 */
-		if (!dict->shared)
+		/* Reads the key pointer after observing type == NOCT_VALUE_STRING. */
+		if (!dict->shared) {
 			rts = dict->key[i].val.str;
-		else
+		} else {
 			rts = atomic_load_acquire_ptr((void **)&dict->key[i].val.str);
+		}
 
 		if (rts->len == key->val.str->len &&
 		    rts->hash == key->val.str->hash &&
 		    strcmp(rts->data, key->val.str->data) == 0) {
-			/*
-			 * Found the key.
-			 */
 			*ret = true;
 			break;
 		}
 	}
 
+	/* Succeeded: the membership result is stored in *ret. */
 	return true;
 }
 
 /*
- * Read a dictionary element.
+ * Reads the value associated with a string key in a dictionary.
  */
 bool
 om_read_dict(
@@ -2769,22 +2124,27 @@ om_read_dict(
 	struct rt_value *key,
 	struct rt_value *val)
 {
-	/* Make sure the key has a cached hash. */
+	bool ok;
+
+	/* Ensures the key has a cached hash before delegating. */
 	rt_cache_string_hash(key->val.str);
 
-	if (!om_read_dict_with_hash(env,
+	/* Delegates to the pre-hashed dictionary lookup. */
+	ok = om_read_dict_with_hash(env,
 				    dict_val,
 				    key->val.str->data,
 				    key->val.str->len,
 				    key->val.str->hash,
-				    val))
+				    val);
+	if (!ok)
 		return false;
 
+	/* Succeeded: the value is stored in val. */
 	return true;
 }
 
 /*
- * Read a dictionary element.
+ * Reads the value associated with a pre-hashed key in a dictionary.
  */
 bool
 om_read_dict_with_hash(
@@ -2796,128 +2156,82 @@ om_read_dict_with_hash(
 	struct rt_value *val)
 {
 	struct rt_dict *dict;
-	size_t index, i, n;
-	int seq1, seq2;
+	struct rt_string *rts;
+	size_t index;
+	size_t i;
+	size_t n;
+	int seq1;
+	int seq2;
+	int type;
 	bool found;
 
-	/*
-	 * Start a dictionary read.
-	 */
+	/* Resolves the current dictionary generation for reading. */
 	dict = start_dict_read(env, dict_val);
 
-	/*
-	 * Search for the key. Probe every slot at most once.
-	 */
+	/* Probes open-addressed slots starting from the key's hash index. */
 	index = key_hash & (uint32_t)(dict->alloc_size - 1);
 	found = false;
 	i = index;
 	for (n = 0;
 	     n < dict->alloc_size;
 	     n++, i = (i + 1) & ((uint32_t)dict->alloc_size - 1)) {
-		int type;
-		struct rt_string *rts;
-
-		/*
-		 * Get the key type. We avoid reading the entire value of the
-		 * key due to tear. A key consists of two machine words. The
-		 * first word is the type, and the second word is the rt_string
-		 * pointer. Readers must read the type first. Writers must write
-		 * the string pointer first when inserting a key. Writing a type
-		 * for a key means a publish for insertion.
-		 */
-		if (!dict->shared)
+		if (!dict->shared) {
 			type = dict->key[i].type;
-		else
+		} else {
 			type = atomic_load_acquire_int(&dict->key[i].type);
+		}
 
-		/*
-		 * Dictionary slot state invariant:
-		 *
-		 *  - EMPTY slots terminate lookup.
-		 *  - TOMBSTONE slots do not terminate lookup.
-		 *  - OCCUPIED slots have a valid string key and value.
-		 *  - EMPTY and TOMBSTONE are represented by reserved rt_value
-		 *    tags and must never be used as real dictionary keys.
-		 */
-
-		/*
-		 * Skip if a removed slot. (tombstone)
-		 */
+		/* Skips tombstones and stops at the first empty slot. */
 		if (type == NOCT_VALUE_FLOAT)
 			continue;
 
-		/*
-		 * Stop if an empty slot.
-		 */
-		if (type == NOCT_VALUE_INT) {
-			/*
-			 * Key not found.
-			 */
+		if (type == NOCT_VALUE_INT)
 			break;
-		}
 
-		/*
-		 * Get the key string pointer at the second word.
-		 */
-		if (!dict->shared)
+		/* Reads the key pointer after observing type == NOCT_VALUE_STRING. */
+		if (!dict->shared) {
 			rts = dict->key[i].val.str;
-		else
+		} else {
 			rts = atomic_load_acquire_ptr((void **)&dict->key[i].val.str);
+		}
 
 		if (rts->len == key_len &&
 		    rts->hash == key_hash &&
 		    strcmp(rts->data, key) == 0) {
-			/*
-			 * Found the key.
-			 */
 			found = true;
 
-			/*
-			 * Check whether the dictionary is shared or not.
-			 */
+			/* Reads directly when thread-local, or under SeqLock when shared. */
 			if (!dict->shared) {
-				/*
-				 * Thread-local, not shared.
-				 * Read without SeqLock.
-				 */
 				*val = dict->value[i];
 			} else {
-				/*
-				 * Shared.
-				 * Read with SeqLock.
-				 */
 				do {
 					seq1 = get_dict_seqlock(env, dict);
-					if (seq1 & 1)
+					if (seq1 & 1) {
+						seq2 = seq1;
 						continue;
+					}
 
 					*val = dict->value[i];
-
 					seq2 = get_dict_seqlock(env, dict);
-
-				} while ((seq1 != seq2)   ||    /* Race write has occurred, or */
-					 (seq2 & 1) != 0);      /* Read an unstable value. */
+				} while ((seq1 != seq2) || (seq2 & 1) != 0);
 			}
+
 			break;
 		}
 	}
 
+	/* Reports an error when the requested key is absent. */
 	if (!found) {
-		/*
-		 * Failed: Key not found.
-		 */
 		rt_error(env, N_TR("Dictionary key \"%s\" not found."), key);
 		return false;
 	}
 
-	/*
-	 * Succeeded.
-	 */
+	/* Succeeded: the value is stored in val. */
 	return true;
 }
 
 /*
- * Read a dictionary element by a slot index. (for traverse)
+ * Reads the key and value at the given logical entry index in a dictionary.
  */
 bool
 om_read_dict_index(
@@ -2928,97 +2242,71 @@ om_read_dict_index(
 	struct rt_value *val)
 {
 	struct rt_dict *dict;
-	int seq1, seq2;
-	size_t count, i;
+	int seq1;
+	int seq2;
+	int type;
+	size_t count;
+	size_t i;
 
-	/*
-	 * Start a dictionary read.
-	 */
+	/* Resolves the current dictionary generation and validates the index. */
 	dict = start_dict_read(env, dict_val);
-
-	/*
-	 * Check for the size.
-	 */
 	if (index >= dict->size) {
-		/*
-		 * Index is out-of-bound.
-		 */
 		rt_error(env, N_TR("Dictionary index %ld is out-of-range."), index);
 		return false;
 	}
 
-	/*
-	 * Check whether the dictionary is shared or not.
-	 */
+	/* Walks occupied slots until the requested logical entry is reached. */
 	if (!dict->shared) {
-		/*
-		 * Thread-local, not shared.
-		 * Read without SeqLock.
-		 */
 		count = 0;
 		for (i = 0; i < dict->alloc_size; i++) {
 			if (dict->key[i].type != NOCT_VALUE_STRING)
 				continue;
+
 			if (count++ == index) {
 				*val = dict->value[i];
 				*key = dict->key[i];
 				break;
 			}
 		}
+
 		if (i == dict->alloc_size)
 			return false;
 	} else {
-		/*
-		 * Shared.
-		 */
 		count = 0;
 		for (i = 0; i < dict->alloc_size; i++) {
-			int type;
-
-			/*
-			 * Skip if a removed or empty slot.
-			 */
 			type = atomic_load_acquire_int(&dict->key[i].type);
 			if (type != NOCT_VALUE_STRING)
 				continue;
 
 			if (count++ == index) {
-				/*
-				 * Get the key. The string pointer is stable
-				 * once the type is published.
-				 */
 				key->type = NOCT_VALUE_STRING;
 				key->val.str = atomic_load_acquire_ptr((void **)&dict->key[i].val.str);
 
-				/*
-				 * Read the value with SeqLock.
-				 */
 				do {
 					seq1 = get_dict_seqlock(env, dict);
-					if (seq1 & 1)
+					if (seq1 & 1) {
+						seq2 = seq1;
 						continue;
+					}
 
 					*val = dict->value[i];
-
 					seq2 = get_dict_seqlock(env, dict);
+				} while ((seq1 != seq2) || (seq2 & 1) != 0);
 
-				} while ((seq1 != seq2)   ||    /* Race write has occurred, or */
-					 (seq2 & 1) != 0);      /* Read an unstable value. */
 				break;
 			}
 		}
+
 		if (i == dict->alloc_size)
 			return false;
 	}
 
-	/*
-	 * Successfully read the key and the value at the index.
-	 */
+	/* Succeeded: the key and value are stored in *key and *val. */
 	return true;
 }
 
 /*
- * Write a dictionary element.
+ * Writes or inserts a key-value pair into a dictionary.
  */
 bool
 om_write_dict(
@@ -3028,307 +2316,172 @@ om_write_dict(
 	struct rt_value *val)
 {
 	struct rt_dict *dict;
+	struct rt_dict *frz;
+	struct rt_dict *frz_next;
+	struct rt_dict *newer;
 	size_t new_size;
-	size_t index, i, n;
+	size_t index;
+	size_t i;
+	size_t n;
+	size_t first_tombstone_index;
 	bool is_insertion;
 	bool found_tombstone;
 	bool found_slot;
 	bool locked;
-	size_t first_tombstone_index;
+	bool ok;
 
-	/* Reject writes to a frozen dictionary. (Unlocked read: a
-	   compiler-emitted freeze happens before sharing; a scripted
-	   freeze of a shared dict may be observed late by design.) */
-	{
-		struct rt_dict *frz, *frz_next;
-		frz = atomic_load_acquire_ptr((void **)&dict_val->val.dict);
-		while ((frz_next = atomic_load_acquire_ptr((void **)&frz->newer)) != NULL)
-			frz = frz_next;
-		if (frz->is_frozen) {
-			rt_error(env, N_TR("Dictionary is frozen."));
-			return false;
-		}
+	/* Rejects writes to a frozen dictionary. */
+	frz = atomic_load_acquire_ptr((void **)&dict_val->val.dict);
+	frz_next = atomic_load_acquire_ptr((void **)&frz->newer);
+	while (frz_next != NULL) {
+		frz = frz_next;
+		frz_next = atomic_load_acquire_ptr((void **)&frz->newer);
 	}
 
-	/* Make sure the key has a cached hash. */
+	if (frz->is_frozen) {
+		rt_error(env, N_TR("Dictionary is frozen."));
+		return false;
+	}
+
+	/* Ensures the key has a cached hash before probing. */
 	rt_cache_string_hash(key->val.str);
 
 retry:
-	/*
-	 * Start a dictionary read.
-	 */
+	/* Resolves the current dictionary generation. */
 	dict = start_dict_read(env, dict_val);
 
-	/*
-	 * In case the dictionary is thread-local.
-	 */
+	/* Selects the thread-local fast path or acquires the shared write lock. */
 	if (!dict->shared) {
-		/*
-		 * In case this thread is not the creator of the dictionary.
-		 */
 		if (env != dict->creator) {
-			/*
-			 * Promote the dictionary to shared.
-			 */
 			promote_dict_to_shared(env, dict_val);
-
-			/*
-			 * Restart from the beginning.
-			 */
 			goto retry;
 		}
 
-		/*
-		 * We don't need a lock because the dictionary is thread-local.
-		 */
 		locked = false;
-
-		/*
-		 * Proceed to the in-place write phase.
-		 */
 		goto in_place_write_phase;
 	}
 
-	/*
-	 * The dictionary is shared. Try the dictionary-level lock.
-	 */
-	if (!add_try_dict_write_lock(env, dict)) {
-		/*
-		 * Failed to lock the dictionary. Go back to the beginning.
-		 */
+	ok = add_try_dict_write_lock(env, dict);
+	if (!ok)
 		goto retry;
-	}
+
 	locked = true;
 
-	/*
-	 * The dictionary may have been superseded by a copy-publish between
-	 * the follow in start_dict_read() and the lock above: an expander
-	 * releases the old generation's lock only after linking newer. A
-	 * write to a stale generation would be invisible to readers.
-	 * Restart instead.
-	 */
-	if (atomic_load_acquire_ptr((void **)&dict->newer) != NULL) {
+	/* Restarts if a concurrent expander superseded this generation. */
+	newer = atomic_load_acquire_ptr((void **)&dict->newer);
+	if (newer != NULL) {
 		sub_dict_write_unlock(env, dict);
 		goto retry;
 	}
 
-	/*
-	 * In-place write phase.
-	 *
-	 * Dictionary entry publication invariant:
-	 *
-	 *  - An empty key slot means the entry is not visible to readers.
-	 *  - For insertion, the value must be initialized before the key becomes
-	 *    visible.
-	 *  - The key is the publication point of a dictionary entry.
-	 *  - Readers must not observe a visible key with an uninitialized value.
-	 *
-	 * Updating an existing key may update only the value under SeqLock.
-	 * Inserting a new key must publish the key only after the value and write
-	 * barriers are complete.
-	 */
 in_place_write_phase:
-	/*
-	 * If 75% of the space is used, go to the expand phase.
-	 */
+	/* Expands the dictionary when occupancy reaches 75 percent. */
 	if (dict->size >= dict->alloc_size / 4 * 3)
 		goto expand_phase;
 
-	/*
-	 * Make sure we have at least one space.
-	 */
 	if (dict->size == dict->alloc_size) {
-		/*
-		 * No space. This is strange because we expand a dictionary at
-		 * the 75% usage of the allocation. Make an assertion error for
-		 * a debug build, and expand the dictionary for a release build.
-		 */
 		assert(NO_SPACE_FOR_DICTIONARY);
 		goto expand_phase;
 	}
 
-	/*
-	 * Search an index for in-place write. Probe every slot at most once.
-	 */
+	/* Probes open-addressed slots for an existing key or insertion slot. */
 	index = key->val.str->hash & (uint32_t)(dict->alloc_size - 1);
 	found_tombstone = false;
 	found_slot = false;
 	is_insertion = false;
+	first_tombstone_index = 0;
 	i = index;
 	for (n = 0;
 	     n < dict->alloc_size;
 	     n++, i = (i + 1) & ((uint32_t)dict->alloc_size - 1)) {
-		/*
-		 * Found a tombstone for a removed slot, skip for now with a
-		 * mark.
-		 */
 		if (dict->key[i].type == NOCT_VALUE_FLOAT) {
 			if (!found_tombstone) {
 				found_tombstone = true;
 				first_tombstone_index = i;
 			}
+
 			continue;
 		}
 
-		/*
-		 * Found an empty slot. Proceed to write.
-		 */
 		if (dict->key[i].type == NOCT_VALUE_INT) {
-			/*
-			 *  Proceed to write. (insertion)
-			 */
 			is_insertion = true;
 			found_slot = true;
 			break;
 		}
 
-		/*
-		 * Found the same key. Proceed to write.
-		 */
 		if (dict->key[i].val.str->len == key->val.str->len &&
 		    dict->key[i].val.str->hash == key->val.str->hash &&
 		    strcmp(dict->key[i].val.str->data, key->val.str->data) == 0) {
-			/*
-			 * Proceed to write. (non-insertion)
-			 */
 			is_insertion = false;
 			found_slot = true;
 			break;
 		}
 	}
+
+	/* Reuses the first tombstone for insertions, or expands if full. */
 	if (found_slot && is_insertion && found_tombstone) {
-		/*
-		 * Insert into the first tombstone slot instead of the empty
-		 * slot. (An update of an existing key must not be redirected
-		 * to a tombstone; that would duplicate the key.)
-		 */
 		i = first_tombstone_index;
 	} else if (!found_slot) {
 		if (found_tombstone) {
-			/*
-			 * No empty slot and no existing key, but a tombstone
-			 * is reusable for insertion.
-			 */
 			i = first_tombstone_index;
 			is_insertion = true;
 		} else {
-			/*
-			 * The table is completely full. Expand and retry.
-			 */
 			goto expand_phase;
 		}
 	}
 
-	/*
-	 * Execute an in-place write. Check whether the dictionary is shared or
-	 * not.
-	 */
+	/* Writes the entry directly when thread-local, or publishes when shared. */
 	if (!dict->shared) {
-		/*
-		 * Thread-local, not shared. Write without SeqLock.
-		 */
 		dict->value[i] = *val;
 		if (is_insertion) {
 			dict->key[i] = *key;
 			dict->size++;
 		}
 
-		/*
-		 * Write barrier for the remember set.
-		 */
 		rt_gc_dict_write_barrier(env, dict, key);
 		rt_gc_dict_write_barrier(env, dict, val);
 	} else {
-		/*
-		 * Shared.
-		 */
-
-		/*
-		 * For the value, write with SeqLock to protect from tear.
-		 */
+		/* Writes the value under SeqLock before publishing the key. */
 		increment_dict_seqlock(env, dict);
 		dict->value[i] = *val;
 		increment_dict_seqlock(env, dict);
 
-		/*
-		 * Value write barrier for the remember set.
-		 */
 		rt_gc_dict_write_barrier(env, dict, val);
 
-		/*
-		 * For the key, write the key's string pointer first, then write
-		 * the key's type last.
-		 */
 		if (is_insertion) {
 			dict->size++;
-
-			/*
-			 * Key write barrier for the remember set.
-			 */
 			rt_gc_dict_write_barrier(env, dict, key);
-
-			/*
-			 * Write two words. The second word first.
-			 */
 			atomic_store_release_ptr((void **)&dict->key[i].val.str, key->val.str);
 			atomic_store_release_int(&dict->key[i].type, NOCT_VALUE_STRING);
 		}
 
-		/*
-		 * Unlock.
-		 */
 		sub_dict_write_unlock(env, dict);
 	}
 
-	/*
-	 * Write barrier for the remember set.
-	 */
+	/* Ensures remember-set barriers are recorded for both key and value. */
 	rt_gc_dict_write_barrier(env, dict, key);
 	rt_gc_dict_write_barrier(env, dict, val);
 
-	/*
-	 * Succeeded, return here. Note that this is the only successful
-	 * exit of this function.
-	 */
+	/* Succeeded: the entry was written or inserted. */
 	return true;
 
-	/*
-	 * Expand phase.
-	 */
 expand_phase:
-	/*
-	 * Determine the new size.
-	 */
+	/* Releases the write lock before expand_dict() reacquires it and may GC. */
 	new_size = dict->alloc_size * 2;
-
-	/*
-	 * Release our lock first: expand_dict() takes the dictionary
-	 * write lock itself, and it may also run a GC that moves the
-	 * dictionary, which would invalidate our raw pointer.
-	 */
 	if (locked) {
 		sub_dict_write_unlock(env, dict);
 		locked = false;
 	}
 
-	/*
-	 * Try expanding.
-	 */
-	if (!expand_dict(env, dict_val, dict, new_size)) {
-		/*
-		 * Out-of-memory error.
-		 */
+	ok = expand_dict(env, dict_val, dict, new_size);
+	if (!ok)
 		return false;
-	}
 
-	/*
-	 * Succeeded to expand. Restart from the beginning.
-	 */
 	goto retry;
 }
 
 /*
- * Write a dictionary element.
+ * Writes or inserts a key-value pair using a pre-hashed C string key.
  */
 bool
 om_write_dict_with_hash(
@@ -3340,28 +2493,35 @@ om_write_dict_with_hash(
 	struct rt_value *val)
 {
 	struct rt_value s;
+	bool ok;
 
+	/* Pins a local slot while constructing the runtime string key. */
 	s.type = NOCT_VALUE_INT;
 	s.val.i = 0;
 	rt_pin_local(env, &s);
 
-	if (!rt_make_string_with_hash(env, &s, key, len, hash)) {
+	/* Allocates the runtime string key. */
+	ok = rt_make_string_with_hash(env, &s, key, len, hash);
+	if (!ok) {
 		rt_unpin_local(env, &s);
 		return false;
 	}
 
-	if (!om_write_dict(env, dict_val, &s, val)) {
+	/* Inserts or updates the dictionary entry. */
+	ok = om_write_dict(env, dict_val, &s, val);
+	if (!ok) {
 		rt_unpin_local(env, &s);
 		return false;
 	}
 
 	rt_unpin_local(env, &s);
 
+	/* Succeeded: the pre-hashed entry was stored. */
 	return true;
 }
 
 /*
- * Write a dictionary element.
+ * Erases an entry from a dictionary by replacing its key with a tombstone.
  */
 bool
 om_erase_dict_entry(
@@ -3370,188 +2530,116 @@ om_erase_dict_entry(
 	struct rt_value *key)
 {
 	struct rt_dict *dict;
-	size_t index, i, n;
+	struct rt_dict *frz;
+	struct rt_dict *frz_next;
+	struct rt_dict *newer;
+	struct rt_value zero;
+	size_t index;
+	size_t i;
+	size_t n;
 	bool is_not_found;
 	bool locked;
+	bool ok;
 
-	/* Reject removal from a frozen dictionary. */
-	{
-		struct rt_dict *frz, *frz_next;
-		frz = atomic_load_acquire_ptr((void **)&dict_val->val.dict);
-		while ((frz_next = atomic_load_acquire_ptr((void **)&frz->newer)) != NULL)
-			frz = frz_next;
-		if (frz->is_frozen) {
-			rt_error(env, N_TR("Dictionary is frozen."));
-			return false;
-		}
+	/* Rejects removal from a frozen dictionary. */
+	frz = atomic_load_acquire_ptr((void **)&dict_val->val.dict);
+	frz_next = atomic_load_acquire_ptr((void **)&frz->newer);
+	while (frz_next != NULL) {
+		frz = frz_next;
+		frz_next = atomic_load_acquire_ptr((void **)&frz->newer);
 	}
 
-	/* Make sure the key has a cached hash. */
+	if (frz->is_frozen) {
+		rt_error(env, N_TR("Dictionary is frozen."));
+		return false;
+	}
+
+	/* Ensures the key has a cached hash before probing. */
 	rt_cache_string_hash(key->val.str);
 
 retry:
-	/*
-	 * Start a dictionary read.
-	 */
+	/* Resolves the current dictionary generation. */
 	dict = start_dict_read(env, dict_val);
 
-	/*
-	 * In case the dictionary is thread-local.
-	 */
+	/* Selects the thread-local fast path or acquires the shared write lock. */
 	if (!dict->shared) {
-		/*
-		 * In case this thread is not the creator of the dictionary.
-		 */
 		if (env != dict->creator) {
-			/*
-			 * Promote the dictionary to shared.
-			 */
 			promote_dict_to_shared(env, dict_val);
-
-			/*
-			 * Restart from the beginning.
-			 */
 			goto retry;
 		}
 
-		/*
-		 * We don't need a lock because the dictionary is thread-local.
-		 */
 		locked = false;
-
-		/*
-		 * Proceed to the in-place write phase.
-		 */
 		goto in_place_write_phase;
 	}
 
-	/*
-	 * The dictionary is shared. Try the dictionary-level lock.
-	 */
-	if (!add_try_dict_write_lock(env, dict)) {
-		/*
-		 * Failed to lock the dictionary. Go back to the beginning.
-		 */
+	ok = add_try_dict_write_lock(env, dict);
+	if (!ok)
 		goto retry;
-	}
+
 	locked = true;
 
-	/*
-	 * The dictionary may have been superseded by a copy-publish between
-	 * the follow in start_dict_read() and the lock above. A removal on
-	 * a stale generation would be invisible to readers. Restart instead.
-	 */
-	if (atomic_load_acquire_ptr((void **)&dict->newer) != NULL) {
+	/* Restarts if a concurrent expander superseded this generation. */
+	newer = atomic_load_acquire_ptr((void **)&dict->newer);
+	if (newer != NULL) {
 		sub_dict_write_unlock(env, dict);
 		goto retry;
 	}
 
-	/*
-	 * We first try the in-place write phase, then move to the expand phase
-	 * if required. After that, we move to the in-place write phase. This is
-	 * looped.
-	 */
-
-	/*
-	 * In-place write phase.
-	 */
 in_place_write_phase:
-	/*
-	 * Search an index for in-place write. Probe every slot at most once.
-	 */
+	/* Probes open-addressed slots for the matching key. */
 	index = key->val.str->hash & (uint32_t)(dict->alloc_size - 1);
 	is_not_found = true;
 	i = index;
 	for (n = 0;
 	     n < dict->alloc_size;
 	     n++, i = (i + 1) & ((uint32_t)dict->alloc_size - 1)) {
-		/*
-		 * Found a tombstone for a removed slot, skip for now with a
-		 * mark.
-		 */
 		if (dict->key[i].type == NOCT_VALUE_FLOAT)
 			continue;
 
-		/*
-		 * Stop if an empty slot.
-		 */
 		if (dict->key[i].type == NOCT_VALUE_INT)
 			break;
 
-		/*
-		 * Found the same key. Proceed to write.
-		 */
 		if (dict->key[i].val.str->len == key->val.str->len &&
 		    dict->key[i].val.str->hash == key->val.str->hash &&
 		    strcmp(dict->key[i].val.str->data, key->val.str->data) == 0) {
-			/*
-			 * Proceed to write. (non-insertion)
-			 */
 			is_not_found = false;
 			break;
 		}
 	}
+
+	/* Unlocks and reports failure if the key was not present. */
 	if (is_not_found) {
-		/*
-		 * Unlock.
-		 */
 		if (locked)
 			sub_dict_write_unlock(env, dict);
 
-		/*
-		 * Failed: Key not found.
-		 */
 		return false;
 	}
 
-	/*
-	 * Execute an in-place write. Check whether the dictionary is shared or
-	 * not.
-	 */
+	/* Marks the slot as a tombstone, using SeqLock when shared. */
 	if (!dict->shared) {
-		/*
-		 * Thread-local, not shared. Write a tombstone.
-		 */
 		dict->key[i].type = NOCT_VALUE_FLOAT;
 		dict->key[i].val.f = 0.0f;
 		dict->value[i].type = NOCT_VALUE_INT;
 		dict->value[i].val.i = 0;
 		dict->size--;
 	} else {
-		/*
-		 * Shared.
-		 */
-		struct rt_value zero;
 		memset(&zero, 0, sizeof(zero));
-
-		/*
-		 * For the value, write with SeqLock to protect from tear.
-		 */
 		increment_dict_seqlock(env, dict);
 		dict->value[i] = zero;
 		increment_dict_seqlock(env, dict);
 
-		/*
-		 * For the key, write the key's type only. Float is a tombstone
-		 * marker.
-		 */
 		atomic_store_release_int(&dict->key[i].type, NOCT_VALUE_FLOAT);
 		dict->size--;
 
-		/*
-		 * Unlock.
-		 */
 		sub_dict_write_unlock(env, dict);
 	}
 
-	/*
-	 * Succeeded.
-	 */
+	/* Succeeded: the dictionary entry was erased. */
 	return true;
 }
 
 /*
- * Make a shallow copy of a dictionary.
+ * Makes a shallow copy of a dictionary.
  */
 bool
 om_copy_dict(
@@ -3559,85 +2647,46 @@ om_copy_dict(
 	struct rt_value *dst,
 	struct rt_value *src)
 {
-	struct rt_dict *d, *s;
-	size_t size, i;
+	struct rt_dict *d;
+	struct rt_dict *s;
+	size_t size;
+	size_t i;
 
-	/*
-	 * Start a source dictionary read.
-	 */
+	/* Samples the source capacity and allocates the destination dictionary. */
 	s = start_dict_read(env, src);
-
-	/*
-	 * Get the source dictionary allocation size.
-	 * Finish the read.
-	 */
 	size = s->alloc_size;
 
-	/*
-	 * Make a dictionary.
-	 */
 	d = rt_gc_alloc_dict(env, size);
-	if (d == NULL) {
-		/*
-		 * Out-of-memory error.
-		 */
+	if (d == NULL)
 		return false;
-	}
 
 	/*
-	 * "s" may be invalid after a GC in rt_gc_alloc_dict() and we need to
-	 * call start_dict_read() again to obtain a valid pointer.
-	 *
-	 * Before that, we need to pin d to the destination rt_value. This is
-	 * required to avoid d to be collected by GC in the call of
-	 * start_dict_read().
+	 * Roots the destination before re-reading src because allocation
+	 * may have moved s during a GC cycle.
 	 */
 	dst->type = NOCT_VALUE_DICT;
 	dst->val.dict = d;
 
-	/*
-	 * Start a source dictionary read again.
-	 */
+	/* Re-resolves the source dictionary and copies its active entries. */
 	s = start_dict_read(env, src);
-
-	/*
-	 * Copy the dictionary with write-barrier.
-	 *
-	 * Invariant:
-	 *
-	 *  - dst usually points to a thread-local stack entry.
-	 *  - Even if d points to a global variable in a native code, the
-	 *    access is mutually excluded.
-	 *  - Thus, storing d to dst is not a immediate publish to other
-	 *    threads.
-	 *  - In conclusion, we don't need a write lock here.
-	 */
 	for (i = 0; i < size; i++) {
-		/*
-		 * Skip an empty or removed entry.
-		 */
 		if (s->key[i].type != NOCT_VALUE_STRING)
 			continue;
 
-		/*
-		 * Copy an item.
-		 */
 		d->key[i] = s->key[i];
 		d->value[i] = s->value[i];
 		d->size++;
 
-		/*
-		 * Write barrier.
-		 */
 		rt_gc_dict_write_barrier(env, d, &d->key[i]);
 		rt_gc_dict_write_barrier(env, d, &d->value[i]);
 	}
 
+	/* Succeeded: the copied dictionary is stored in dst. */
 	return true;
 }
 
 /*
- * Merges a dictionary.
+ * Merges two dictionaries into a newly allocated destination dictionary.
  */
 bool
 om_merge_dict(
@@ -3646,107 +2695,66 @@ om_merge_dict(
 	struct rt_value *src1,
 	struct rt_value *src2)
 {
-	struct rt_dict *d, *s1, *s2;
-	size_t src1_size, src2_size, dst_size;
-	size_t i, j, k, index;
+	struct rt_dict *d;
+	struct rt_dict *s1;
+	struct rt_dict *s2;
+	struct rt_dict *sn;
+	size_t src1_size;
+	size_t src2_size;
+	size_t dst_size;
+	size_t i;
+	size_t j;
+	size_t k;
+	size_t index;
 	bool is_insert;
 
-	/*
-	 * Start a source dictionary read.
-	 */
+	/* Samples both source dictionaries to size the merged table. */
 	start_dict_read2(env, src1, src2, &s1, &s2);
-
-	/*
-	 * Get the source dictionary item sizes. (not allocation sizes)
-	 * Finish the read.
-	 */
 	src1_size = s1->size;
 	src2_size = s2->size;
 
-	/*
-	 * Determine the destination size;
-	 * All entries may be distinct, so reserve for src1_size + src2_size
-	 * entries and keep the load factor under 75%.
-	 */
+	/* Reserves a power-of-two capacity keeping load factor under 75 percent. */
 	dst_size = 1;
 	while (dst_size - dst_size / 4 < src1_size + src2_size) {
 		if (dst_size > SIZE_MAX / 2) {
 			rt_out_of_memory(env);
 			return false;
 		}
+
 		dst_size *= 2;
 	}
 
-	/*
-	 * Make a dictionary.
-	 */
+	/* Allocates the destination dictionary. */
 	d = rt_gc_alloc_dict(env, dst_size);
-	if (d == NULL) {
-		/*
-		 * Out-of-memory error.
-		 */
+	if (d == NULL)
 		return false;
-	}
 
-	/*
-	 * s1 and s2 may be invalid after a GC in rt_gc_alloc_dict() and we need
-	 * to call start_dict_read() again to obtain a valid pointer.
-	 *
-	 * Before that, we need to pin d to the destination rt_value. This is
-	 * required to avoid d to be collected by GC in the call of
-	 * start_dict_read().
-	 */
+	/* Roots the destination before re-reading both sources after allocation. */
 	dst->type = NOCT_VALUE_DICT;
 	dst->val.dict = d;
 
-	/*
-	 * Start a source dictionary read again.
-	 */
 	start_dict_read2(env, src1, src2, &s1, &s2);
 
-	/*
-	 * Copy the dictionary with write-barrier.
-	 *
-	 * Invariant:
-	 *
-	 *  - dst usually points to a thread-local stack entry.
-	 *  - Even if d points to a global variable in a native code, the
-	 *    access is mutually excluded.
-	 *  - Thus, storing d to dst is not a immediate publish to other
-	 *    threads.
-	 *  - In conclusion, we don't need a write lock here.
-	 */
+	/* Inserts entries from src1 followed by src2, overwriting duplicates. */
 	for (i = 0; i < 2; i++) {
-		struct rt_dict *sn;
-		if (i == 0)
+		if (i == 0) {
 			sn = s1;
-		else
+		} else {
 			sn = s2;
-			
+		}
+
 		for (j = 0; j < sn->alloc_size; j++) {
-			/*
-			 * Skip an empty or removed entry.
-			 */
 			if (sn->key[j].type != NOCT_VALUE_STRING)
 				continue;
 
-			/*
-			 * In-place write.
-			 */
 			is_insert = true;
 			index = sn->key[j].val.str->hash & (uint32_t)(d->alloc_size - 1);
 			for (k = index;
 			     k != ((index - 1 + d->alloc_size) & (d->alloc_size - 1));
 			     k = (k + 1) & ((uint32_t)d->alloc_size - 1)) {
-				/*
-				 * Skip an empty slot
-				 */
 				if (d->key[k].type != NOCT_VALUE_STRING)
 					break;
 
-				/*
-				 * Found the same key.
-				 */
 				if (d->key[k].val.str->len == sn->key[j].val.str->len &&
 				    d->key[k].val.str->hash == sn->key[j].val.str->hash &&
 				    strcmp(d->key[k].val.str->data, sn->key[j].val.str->data) == 0) {
@@ -3755,23 +2763,18 @@ om_merge_dict(
 				}
 			}
 
-			/*
-			 * Copy an item.
-			 */
 			d->value[k] = sn->value[j];
 			if (is_insert) {
 				d->key[k] = sn->key[j];
 				d->size++;
 			}
 
-			/*
-			 * Write barrier.
-			 */
 			rt_gc_dict_write_barrier(env, d, &d->key[k]);
 			rt_gc_dict_write_barrier(env, d, &d->value[k]);
 		}
 	}
 
+	/* Succeeded: the merged dictionary is stored in dst. */
 	return true;
 }
 
@@ -3782,105 +2785,53 @@ om_merge_dict(
  */
 
 /*
- * Enter a GC execution.
+ * Enters a stop-the-world GC section or joins a nested collection.
  */
 bool
 om_enter_gc(
 	struct rt_env *env,
 	int gc_level)
 {
+	bool nested;
+
 	/*
-	 * Check whether this is a nested GC, or not.
-	 *
-	 * Note that nesting is required in case:
-	 *  - We are doing a young copying GC, and,
-	 *  - We need to promote a young object to the old region, and,
-	 *  - We don't have enough space in the old region, then,
-	 *  - We need to run an old GC inside the current young GC.
+	 * Enters STW on a top-level collection, or skips redundant lower-level
+	 * collections when already executing inside an outer GC.
 	 */
-	if (!check_if_nested_gc(env)) {
-		/*
-		 * Not nested. Enter a safepoint.
-		 */
+	nested = check_if_nested_gc(env);
+	if (!nested) {
 		enter_safepoint(env);
-
-		/*
-		 * Promote to the STW-executor.
-		 */
 		promote_to_stw_executor(env);
-
-		/*
-		 * Wait for all threads to enter safepoints.
-		 */
 		ensure_all_threads_reach_safepoints(env);
 	} else {
-		/*
-		 * Nested. This thread is already the STW-executor.
-		 */
-
-		/*
-		 * Check for the GC level. Lower level GC must be skipped.
-		 */
-		if (gc_level <= env->vm->gc_level) {
-			/*
-			 * False means no need for GC execution.
-			 */
+		if (gc_level <= env->vm->gc_level)
 			return false;
-		}
 	}
 
-	/*
-	 * Remember the level so that a nested collection of the same or
-	 * a lower level is recognized as redundant.
-	 */
+	/* Records the active collection level and increments the nesting count. */
 	env->vm->gc_level = gc_level;
-
-	/*
-	 * Count-up for nesting.
-	 */
 	increment_gc_in_progress_count(env);
 
-	/*
-	 * True means need for GC execution.
-	 */
+	/* Succeeded: caller should execute the requested GC pass. */
 	return true;
 }
 
 /*
- * Leave a GC execution.
+ * Leaves a GC section and exits stop-the-world when at the top level.
  */
 void
 om_leave_gc(
 	struct rt_env *env)
 {
-	/*
-	 * Count-down for nesting.
-	 */
+	bool nested;
+
+	/* Decrements the nesting count and exits STW when returning to top level. */
 	decrement_gc_in_progress_count(env);
-
-	/*
-	 * Check if this call is the toplevel of the nesting.
-	 */
-	if (!check_if_nested_gc(env)) {
-		/*
-		 * Clear the level so the next collection is not mistaken
-		 * for a redundant nested one.
-		 */
+	nested = check_if_nested_gc(env);
+	if (!nested) {
 		env->vm->gc_level = 0;
-
-		/*
-		 * Demote from the STW-executor.
-		 */
 		demote_from_stw_executor(env);
-
-		/*
-		 * Leave the safepoint.
-		 */
 		leave_safepoint(env);
-
-		/*
-		 * Do a safepoint synchronization.
-		 */
 		synchronize_safepoints(env);
 	}
 }
@@ -3892,7 +2843,7 @@ om_leave_gc(
  */
 
 /*
- * Make a safepoint.
+ * Polls for any pending stop-the-world safepoint request.
  */
 void
 om_safepoint(
@@ -3908,7 +2859,7 @@ om_safepoint(
  */
 
 /*
- * Make thread in-flight for thread creation.
+ * Registers a newly attached thread environment as in-flight.
  */
 void
 om_init_env(
@@ -3919,7 +2870,7 @@ om_init_env(
 }
 
 /*
- * Enter a blocking native region.
+ * Marks the current thread as parked in a blocking native region.
  */
 void
 om_enter_blocking(
@@ -3929,7 +2880,7 @@ om_enter_blocking(
 }
 
 /*
- * Leave a blocking native region.
+ * Returns the current thread from a blocking native region to execution.
  */
 void
 om_leave_blocking(
@@ -3938,6 +2889,7 @@ om_leave_blocking(
 	leave_safepoint(env);
 	synchronize_safepoints(env);
 }
+
 /*
  * ============================================================================
  *  Memory Ordering Memo
@@ -3979,46 +2931,56 @@ om_leave_blocking(
  */
 
 /*
- * Freeze a dictionary (make it read-only).
+ * Freezes a dictionary so subsequent writes and erasures are rejected.
  */
 bool
 om_freeze_dict(
 	struct rt_env *env,
 	struct rt_value *dict_val)
 {
-	struct rt_dict *dict, *next;
+	struct rt_dict *dict;
+	struct rt_dict *next;
+	struct rt_dict *newer;
+	uint64_t cpu_relax_base;
+	bool locked;
 
+	/* Follows forwarding pointers to the latest dictionary generation. */
 	dict = atomic_load_acquire_ptr((void **)&dict_val->val.dict);
-	while ((next = atomic_load_acquire_ptr((void **)&dict->newer)) != NULL)
+	next = atomic_load_acquire_ptr((void **)&dict->newer);
+	while (next != NULL) {
 		dict = next;
+		next = atomic_load_acquire_ptr((void **)&dict->newer);
+	}
 
+	/* Marks the dictionary frozen, synchronizing with writers when shared. */
 	if (dict->shared) {
-		uint64_t cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
-
-		/* Serialize with concurrent writers. */
+		cpu_relax_base = CPU_RELAX_BASE_INITIALIZER;
 		for (;;) {
-			if (!add_try_dict_write_lock(env, dict)) {
+			locked = add_try_dict_write_lock(env, dict);
+			if (!locked) {
 				cpu_relax(&cpu_relax_base);
 				continue;
 			}
 
-			/*
-			 * The dictionary may have been superseded by a
-			 * copy-publish before the lock. Freezing a stale
-			 * generation would be invisible to readers, so
-			 * re-follow and retry.
-			 */
-			if (atomic_load_acquire_ptr((void **)&dict->newer) == NULL)
+			/* Re-follows if a concurrent copy-publish superseded dict. */
+			newer = atomic_load_acquire_ptr((void **)&dict->newer);
+			if (newer == NULL)
 				break;
+
 			sub_dict_write_unlock(env, dict);
-			while ((next = atomic_load_acquire_ptr((void **)&dict->newer)) != NULL)
+			next = atomic_load_acquire_ptr((void **)&dict->newer);
+			while (next != NULL) {
 				dict = next;
+				next = atomic_load_acquire_ptr((void **)&dict->newer);
+			}
 		}
+
 		dict->is_frozen = true;
 		sub_dict_write_unlock(env, dict);
 	} else {
 		dict->is_frozen = true;
 	}
 
+	/* Succeeded: the dictionary is now frozen. */
 	return true;
 }

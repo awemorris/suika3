@@ -312,12 +312,11 @@ hir_opt_index_interval(
 	if (binding == NULL && binding_count != 0)
 		return false;
 
-	return analysis_expr_interval(
-		expr,
-		binding,
-		binding_count,
-		interval,
-		0);
+	return analysis_expr_interval(expr,
+				      binding,
+				      binding_count,
+				      interval,
+				      0);
 }
 
 /*
@@ -335,11 +334,10 @@ hir_opt_prove_index_bounds(
 	if (extent <= 0)
 		return HIR_OPT_BOUNDS_UNKNOWN;
 
-	if (!hir_opt_index_interval(
-		expr,
-		binding,
-		binding_count,
-		&interval)) {
+	if (!hir_opt_index_interval(expr,
+				    binding,
+				    binding_count,
+				    &interval)) {
 		return HIR_OPT_BOUNDS_UNKNOWN;
 	}
 
@@ -438,9 +436,8 @@ analysis_expr_scalar_type(
 			if (query->resolve_symbol == NULL)
 				return HIR_OPT_SCALAR_UNKNOWN;
 
-			type = query->resolve_symbol(
-				query->data,
-				expr->val.term.term->val.symbol);
+			type = query->resolve_symbol(query->data,
+						     expr->val.term.term->val.symbol);
 			break;
 		default:
 			return HIR_OPT_SCALAR_UNKNOWN;
@@ -453,34 +450,29 @@ analysis_expr_scalar_type(
 	case HIR_EXPR_PAR:
 	case HIR_EXPR_CAPTURE:
 		if (expr->type == HIR_EXPR_PAR) {
-			return analysis_expr_scalar_type(
-				expr->val.unary.expr,
-				query,
-				depth + 1);
+			return analysis_expr_scalar_type(expr->val.unary.expr,
+							 query,
+							 depth + 1);
 		}
 
-		return analysis_expr_scalar_type(
-			expr->val.capture.expr,
-			query,
-			depth + 1);
+		return analysis_expr_scalar_type(expr->val.capture.expr,
+						 query,
+						 depth + 1);
 	case HIR_EXPR_NEG:
-		first = analysis_expr_scalar_type(
-			expr->val.unary.expr,
-			query,
-			depth + 1);
+		first = analysis_expr_scalar_type(expr->val.unary.expr,
+						  query,
+						  depth + 1);
 		if (!analysis_type_allowed(first, arithmetic_mask))
 			return HIR_OPT_SCALAR_UNKNOWN;
 
 		return first;
 	case HIR_EXPR_SELECT:
-		first = analysis_expr_scalar_type(
-			expr->val.select.if_true,
-			query,
-			depth + 1);
-		second = analysis_expr_scalar_type(
-			expr->val.select.if_false,
-			query,
-			depth + 1);
+		first = analysis_expr_scalar_type(expr->val.select.if_true,
+						  query,
+						  depth + 1);
+		second = analysis_expr_scalar_type(expr->val.select.if_false,
+						   query,
+						   depth + 1);
 		if (first != second)
 			return HIR_OPT_SCALAR_UNKNOWN;
 
@@ -489,18 +481,15 @@ analysis_expr_scalar_type(
 	case HIR_EXPR_MINUS:
 	case HIR_EXPR_MUL:
 	case HIR_EXPR_DIV:
-		first = analysis_expr_scalar_type(
-			expr->val.binary.expr[0],
-			query,
-			depth + 1);
-		second = analysis_expr_scalar_type(
-			expr->val.binary.expr[1],
-			query,
-			depth + 1);
-		type = hir_opt_scalar_type_promote(
-			first,
-			second,
-			arithmetic_mask);
+		first = analysis_expr_scalar_type(expr->val.binary.expr[0],
+						  query,
+						  depth + 1);
+		second = analysis_expr_scalar_type(expr->val.binary.expr[1],
+						   query,
+						   depth + 1);
+		type = hir_opt_scalar_type_promote(first,
+						   second,
+						   arithmetic_mask);
 		if (!analysis_type_allowed(type, value_mask))
 			return HIR_OPT_SCALAR_UNKNOWN;
 
@@ -511,14 +500,12 @@ analysis_expr_scalar_type(
 	case HIR_EXPR_XOR:
 	case HIR_EXPR_SHL:
 	case HIR_EXPR_SHR:
-		first = analysis_expr_scalar_type(
-			expr->val.binary.expr[0],
-			query,
-			depth + 1);
-		second = analysis_expr_scalar_type(
-			expr->val.binary.expr[1],
-			query,
-			depth + 1);
+		first = analysis_expr_scalar_type(expr->val.binary.expr[0],
+						  query,
+						  depth + 1);
+		second = analysis_expr_scalar_type(expr->val.binary.expr[1],
+						   query,
+						   depth + 1);
 		if ((first != NOCT_VALUE_INT &&
 		     first != NOCT_VALUE_LONG) ||
 		    (second != NOCT_VALUE_INT &&
@@ -725,31 +712,27 @@ analysis_expr_constant_i64(
 
 		return false;
 	case HIR_EXPR_PAR:
-		return analysis_expr_constant_i64(
-			expr->val.unary.expr,
-			value,
-			depth + 1);
+		return analysis_expr_constant_i64(expr->val.unary.expr,
+						  value,
+						  depth + 1);
 	case HIR_EXPR_NEG:
-		if (!analysis_expr_constant_i64(
-			expr->val.unary.expr,
-			&first,
-			depth + 1)) {
+		if (!analysis_expr_constant_i64(expr->val.unary.expr,
+						&first,
+						depth + 1)) {
 			return false;
 		}
 
 		return analysis_neg_i64(first, value);
 	case HIR_EXPR_PLUS:
 	case HIR_EXPR_MINUS:
-		if (!analysis_expr_constant_i64(
-			expr->val.binary.expr[0],
-			&first,
-			depth + 1)) {
+		if (!analysis_expr_constant_i64(expr->val.binary.expr[0],
+						&first,
+						depth + 1)) {
 			return false;
 		}
-		if (!analysis_expr_constant_i64(
-			expr->val.binary.expr[1],
-			&second,
-			depth + 1)) {
+		if (!analysis_expr_constant_i64(expr->val.binary.expr[1],
+						&second,
+						depth + 1)) {
 			return false;
 		}
 		if (expr->type == HIR_EXPR_PLUS)
@@ -818,20 +801,18 @@ analysis_expr_interval(
 
 	symbol = analysis_term_symbol(expr);
 	if (symbol != NULL) {
-		return analysis_find_interval(
-			binding,
-			binding_count,
-			symbol,
-			interval);
+		return analysis_find_interval(binding,
+					      binding_count,
+					      symbol,
+					      interval);
 	}
 
 	if (expr->type == HIR_EXPR_PAR) {
-		return analysis_expr_interval(
-			expr->val.unary.expr,
-			binding,
-			binding_count,
-			interval,
-			depth + 1);
+		return analysis_expr_interval(expr->val.unary.expr,
+					      binding,
+					      binding_count,
+					      interval,
+					      depth + 1);
 	}
 
 	if (expr->type != HIR_EXPR_PLUS &&
@@ -839,40 +820,34 @@ analysis_expr_interval(
 		return false;
 	}
 
-	if (analysis_expr_interval(
-		expr->val.binary.expr[0],
-		binding,
-		binding_count,
-		&variable,
-		depth + 1)) {
-		if (analysis_expr_constant_i64(
-			expr->val.binary.expr[1],
-			&constant,
-			depth + 1)) {
+	if (analysis_expr_interval(expr->val.binary.expr[0],
+				   binding,
+				   binding_count,
+				   &variable,
+				   depth + 1)) {
+		if (analysis_expr_constant_i64(expr->val.binary.expr[1],
+					       &constant,
+					       depth + 1)) {
 			if (expr->type == HIR_EXPR_PLUS) {
-				if (!analysis_add_i64(
-					variable.lower,
-					constant,
-					&lower)) {
+				if (!analysis_add_i64(variable.lower,
+						      constant,
+						      &lower)) {
 					return false;
 				}
-				if (!analysis_add_i64(
-					variable.upper,
-					constant,
-					&upper)) {
+				if (!analysis_add_i64(variable.upper,
+						      constant,
+						      &upper)) {
 					return false;
 				}
 			} else {
-				if (!analysis_sub_i64(
-					variable.lower,
-					constant,
-					&lower)) {
+				if (!analysis_sub_i64(variable.lower,
+						      constant,
+						      &lower)) {
 					return false;
 				}
-				if (!analysis_sub_i64(
-					variable.upper,
-					constant,
-					&upper)) {
+				if (!analysis_sub_i64(variable.upper,
+						      constant,
+						      &upper)) {
 					return false;
 				}
 			}
@@ -883,18 +858,16 @@ analysis_expr_interval(
 		}
 	}
 
-	if (!analysis_expr_constant_i64(
-		expr->val.binary.expr[0],
-		&constant,
-		depth + 1)) {
+	if (!analysis_expr_constant_i64(expr->val.binary.expr[0],
+					&constant,
+					depth + 1)) {
 		return false;
 	}
-	if (!analysis_expr_interval(
-		expr->val.binary.expr[1],
-		binding,
-		binding_count,
-		&variable,
-		depth + 1)) {
+	if (!analysis_expr_interval(expr->val.binary.expr[1],
+				    binding,
+				    binding_count,
+				    &variable,
+				    depth + 1)) {
 		return false;
 	}
 

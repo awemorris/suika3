@@ -161,25 +161,19 @@ accel_vulkan_shader_compile(
 
 	/* Report an instruction outside the validated Vulkan subset. */
 	if (build_status == ACCEL_SHADER_BUILD_INVALID_IR) {
-		hir_error(
-			builder.kernel->source_line,
-			N_TR("Unsupported instruction reached the Vulkan shader generator."));
+		hir_error(builder.kernel->source_line,
+			  N_TR("Unsupported instruction reached the Vulkan shader generator."));
 		accel_shader_work_cleanup(&builder, &assembly);
 		return ACCEL_COMPILE_ERROR;
 	}
 
 	/* Assemble the completed text with shaderc. */
-	compiled = shaderc_assemble_into_spv(
-		compiler,
-		assembly.data,
-		assembly.length,
-		options);
+	compiled = shaderc_assemble_into_spv(compiler, assembly.data, assembly.length, options);
 
 	/* Reject a missing shaderc result. */
 	if (compiled == NULL) {
-		hir_error(
-			builder.kernel->source_line,
-			N_TR("Vulkan shader assembler returned no result."));
+		hir_error(builder.kernel->source_line,
+			  N_TR("Vulkan shader assembler returned no result."));
 		accel_shader_work_cleanup(&builder, &assembly);
 		return ACCEL_COMPILE_ERROR;
 	}
@@ -195,10 +189,9 @@ accel_vulkan_shader_compile(
 		if (message == NULL)
 			message = N_TR("unknown assembler failure");
 
-		accel_shader_hir_error(
-			builder.kernel->source_line,
-			N_TR("Vulkan shader assembly failed: "),
-			message);
+		accel_shader_hir_error(builder.kernel->source_line,
+				       N_TR("Vulkan shader assembly failed: "),
+				       message);
 		shaderc_result_release(compiled);
 		accel_shader_work_cleanup(&builder, &assembly);
 		return ACCEL_COMPILE_ERROR;
@@ -212,9 +205,8 @@ accel_vulkan_shader_compile(
 	if (byte == NULL ||
 	    byte_count < 5 * sizeof(uint32_t) ||
 	    byte_count % sizeof(uint32_t) != 0) {
-		hir_error(
-			builder.kernel->source_line,
-			N_TR("Vulkan shader assembler returned malformed SPIR-V."));
+		hir_error(builder.kernel->source_line,
+			  N_TR("Vulkan shader assembler returned malformed SPIR-V."));
 		shaderc_result_release(compiled);
 		accel_shader_work_cleanup(&builder, &assembly);
 		return ACCEL_COMPILE_ERROR;
@@ -239,19 +231,17 @@ accel_vulkan_shader_compile(
 	result->word[1] = ACCEL_SPIRV_VERSION_1_5;
 
 	/* Validate the generated module before publishing it. */
-	valid = accel_spirv_validate(
-		result->word,
-		result->word_count,
-		builder.uses_f32,
-		validation_error,
-		sizeof(validation_error));
+	valid = accel_spirv_validate(result->word,
+				     result->word_count,
+				     builder.uses_f32,
+				     validation_error,
+				     sizeof(validation_error));
 
 	/* Reject a generated module outside the backend contract. */
 	if (!valid) {
-		accel_shader_hir_error(
-			builder.kernel->source_line,
-			N_TR("Generated Vulkan SPIR-V is invalid: "),
-			validation_error);
+		accel_shader_hir_error(builder.kernel->source_line,
+				       N_TR("Generated Vulkan SPIR-V is invalid: "),
+				       validation_error);
 		accel_vulkan_shader_cleanup(result);
 		accel_shader_work_cleanup(&builder, &assembly);
 		return ACCEL_COMPILE_ERROR;
@@ -360,6 +350,7 @@ accel_text_reserve(
 			capacity = required;
 			break;
 		}
+
 		capacity *= 2;
 	}
 
@@ -400,11 +391,10 @@ accel_text_append(
 		return false;
 	}
 
-	(void)vsnprintf(
-		text->data + text->length,
-		text->capacity - text->length,
-		format,
-		arguments);
+	(void)vsnprintf(text->data + text->length,
+			text->capacity - text->length,
+			format,
+			arguments);
 	va_end(arguments);
 	text->length += (size_t)length;
 
@@ -556,6 +546,7 @@ accel_shader_build_annotations(
 		    instruction->opcode != ACCEL_IR_MUL) {
 			continue;
 		}
+
 		if (!accel_text_append(&builder->annotation, "OpDecorate %%v%u NoContraction\n", instruction->result))
 			return false;
 	}
@@ -605,6 +596,7 @@ accel_shader_build_declarations(
 		if (!accel_text_append(&builder->declaration, "%%buffer_%u = OpVariable %%ptr_storage_block StorageBuffer\n", i))
 			return false;
 	}
+
 	if (!accel_text_append(&builder->declaration, "%%scalar = OpVariable %%ptr_storage_block StorageBuffer\n"))
 		return false;
 
@@ -660,15 +652,16 @@ accel_shader_build_declarations(
 					return false;
 			}
 		}
+
 		if (instruction->opcode == ACCEL_IR_CONST_I32) {
 			if (!accel_text_append(&builder->declaration, "%%v%u = OpConstant %%i32 %d\n", instruction->result, (int32_t)instruction->literal_bits))
 				return false;
 		}
+
 		if (instruction->opcode == ACCEL_IR_CONST_F32) {
-			if (!accel_shader_append_f32_constant(
-				builder,
-				instruction->result,
-				instruction->literal_bits)) {
+			if (!accel_shader_append_f32_constant(builder,
+							      instruction->result,
+							      instruction->literal_bits)) {
 				return false;
 			}
 		}
@@ -696,30 +689,27 @@ accel_shader_append_f32_constant(
 		return false;
 	if (exponent == 0) {
 		if (fraction == 0) {
-			return accel_text_append(
-				&builder->declaration,
-				"%%v%u = OpConstant %%f32 %s0x0p+0\n",
-				result,
-				sign);
+			return accel_text_append(&builder->declaration,
+						 "%%v%u = OpConstant %%f32 %s0x0p+0\n",
+						 result,
+						 sign);
 		}
 
-		return accel_text_append(
-			&builder->declaration,
-			"%%v%u = OpConstant %%f32 %s0x0.%06xp-126\n",
-			result,
-			sign,
-			fraction << 1);
+		return accel_text_append(&builder->declaration,
+					 "%%v%u = OpConstant %%f32 %s0x0.%06xp-126\n",
+					 result,
+					 sign,
+					 fraction << 1);
 	}
 
 	power = (int)exponent - 127;
 
-	return accel_text_append(
-		&builder->declaration,
-		"%%v%u = OpConstant %%f32 %s0x1.%06xp%+d\n",
-		result,
-		sign,
-		fraction << 1,
-		power);
+	return accel_text_append(&builder->declaration,
+				 "%%v%u = OpConstant %%f32 %s0x1.%06xp%+d\n",
+				 result,
+				 sign,
+				 fraction << 1,
+				 power);
 }
 
 /* Build the guarded one-dimensional compute entry point. */
@@ -756,10 +746,9 @@ accel_shader_build_body(
 
 	/* Emit target instructions in validated SSA definition order. */
 	for (i = 0; i < builder->kernel->ir->instruction_count; i++) {
-		if (!accel_shader_build_instruction(
-			builder,
-			&builder->kernel->ir->instruction[i],
-			i)) {
+		if (!accel_shader_build_instruction(builder,
+						    &builder->kernel->ir->instruction[i],
+						    i)) {
 			return false;
 		}
 	}
@@ -797,25 +786,18 @@ accel_shader_build_instruction(
 		built = accel_shader_build_constant(builder, instruction);
 		break;
 	case ACCEL_IR_GLOBAL_INDEX:
-		built = accel_text_append(
-			&builder->body,
-			"%%v%u = OpCopyObject %%u32 %%lane\n",
-			instruction->result);
+		built = accel_text_append(&builder->body,
+					  "%%v%u = OpCopyObject %%u32 %%lane\n",
+					  instruction->result);
 		break;
 	case ACCEL_IR_BUFFER_LOAD:
 		built = accel_shader_build_load(builder, instruction);
 		break;
 	case ACCEL_IR_BUFFER_STORE:
-		built = accel_shader_build_store(
-			builder,
-			instruction,
-			instruction_index);
+		built = accel_shader_build_store(builder, instruction, instruction_index);
 		break;
 	case ACCEL_IR_ATOMIC_ADD_I32:
-		built = accel_shader_build_atomic_add(
-			builder,
-			instruction,
-			instruction_index);
+		built = accel_shader_build_atomic_add(builder, instruction, instruction_index);
 		break;
 	case ACCEL_IR_LOAD_RESULT_I32:
 		built = accel_shader_build_result_load(builder, instruction);
@@ -841,14 +823,13 @@ accel_shader_build_instruction(
 		built = accel_shader_build_comparison(builder, instruction);
 		break;
 	case ACCEL_IR_SELECT:
-		built = accel_text_append(
-			&builder->body,
-			"%%v%u = OpSelect %s %%v%u %%v%u %%v%u\n",
-			instruction->result,
-			accel_shader_type_name(instruction->result_type),
-			instruction->operand[0],
-			instruction->operand[1],
-			instruction->operand[2]);
+		built = accel_text_append(&builder->body,
+					  "%%v%u = OpSelect %s %%v%u %%v%u %%v%u\n",
+					  instruction->result,
+					  accel_shader_type_name(instruction->result_type),
+					  instruction->operand[0],
+					  instruction->operand[1],
+					  instruction->operand[2]);
 		break;
 	default:
 		built = false;
@@ -883,27 +864,25 @@ accel_shader_build_uniform(
 	struct accel_shader_builder *builder,
 	const struct accel_ir_instruction *instruction)
 {
-	if (!accel_text_append(
-		&builder->body,
-		"%%p%u = OpAccessChain %%ptr_storage_u32 %%scalar %%u32_0 %%u32_%u\n",
-		instruction->result,
-		instruction->reference)) {
-		return false;
-	}
-	if (!accel_text_append(
-		&builder->body,
-		"%%r%u = OpLoad %%u32 %%p%u\n",
-		instruction->result,
-		instruction->result)) {
+	if (!accel_text_append(&builder->body,
+			       "%%p%u = OpAccessChain %%ptr_storage_u32 %%scalar %%u32_0 %%u32_%u\n",
+			       instruction->result,
+			       instruction->reference)) {
 		return false;
 	}
 
-	return accel_text_append(
-		&builder->body,
-		"%%v%u = OpBitcast %s %%r%u\n",
-		instruction->result,
-		accel_shader_type_name(instruction->result_type),
-		instruction->result);
+	if (!accel_text_append(&builder->body,
+			       "%%r%u = OpLoad %%u32 %%p%u\n",
+			       instruction->result,
+			       instruction->result)) {
+		return false;
+	}
+
+	return accel_text_append(&builder->body,
+				 "%%v%u = OpBitcast %s %%r%u\n",
+				 instruction->result,
+				 accel_shader_type_name(instruction->result_type),
+				 instruction->result);
 }
 
 /* Lower one typed storage-buffer load. */
@@ -912,28 +891,26 @@ accel_shader_build_load(
 	struct accel_shader_builder *builder,
 	const struct accel_ir_instruction *instruction)
 {
-	if (!accel_text_append(
-		&builder->body,
-		"%%p%u = OpAccessChain %%ptr_storage_u32 %%buffer_%u %%u32_0 %%v%u\n",
-		instruction->result,
-		instruction->reference,
-		instruction->operand[0])) {
-		return false;
-	}
-	if (!accel_text_append(
-		&builder->body,
-		"%%r%u = OpLoad %%u32 %%p%u\n",
-		instruction->result,
-		instruction->result)) {
+	if (!accel_text_append(&builder->body,
+			       "%%p%u = OpAccessChain %%ptr_storage_u32 %%buffer_%u %%u32_0 %%v%u\n",
+			       instruction->result,
+			       instruction->reference,
+			       instruction->operand[0])) {
 		return false;
 	}
 
-	return accel_text_append(
-		&builder->body,
-		"%%v%u = OpBitcast %s %%r%u\n",
-		instruction->result,
-		accel_shader_type_name(instruction->result_type),
-		instruction->result);
+	if (!accel_text_append(&builder->body,
+			       "%%r%u = OpLoad %%u32 %%p%u\n",
+			       instruction->result,
+			       instruction->result)) {
+		return false;
+	}
+
+	return accel_text_append(&builder->body,
+				 "%%v%u = OpBitcast %s %%r%u\n",
+				 instruction->result,
+				 accel_shader_type_name(instruction->result_type),
+				 instruction->result);
 }
 
 /* Lower one typed storage-buffer store. */
@@ -943,27 +920,25 @@ accel_shader_build_store(
 	const struct accel_ir_instruction *instruction,
 	uint32_t instruction_index)
 {
-	if (!accel_text_append(
-		&builder->body,
-		"%%store_value_%u = OpBitcast %%u32 %%v%u\n",
-		instruction_index,
-		instruction->operand[1])) {
-		return false;
-	}
-	if (!accel_text_append(
-		&builder->body,
-		"%%store_pointer_%u = OpAccessChain %%ptr_storage_u32 %%buffer_%u %%u32_0 %%v%u\n",
-		instruction_index,
-		instruction->reference,
-		instruction->operand[0])) {
+	if (!accel_text_append(&builder->body,
+			       "%%store_value_%u = OpBitcast %%u32 %%v%u\n",
+			       instruction_index,
+			       instruction->operand[1])) {
 		return false;
 	}
 
-	return accel_text_append(
-		&builder->body,
-		"OpStore %%store_pointer_%u %%store_value_%u\n",
-		instruction_index,
-		instruction_index);
+	if (!accel_text_append(&builder->body,
+			       "%%store_pointer_%u = OpAccessChain %%ptr_storage_u32 %%buffer_%u %%u32_0 %%v%u\n",
+			       instruction_index,
+			       instruction->reference,
+			       instruction->operand[0])) {
+		return false;
+	}
+
+	return accel_text_append(&builder->body,
+				 "OpStore %%store_pointer_%u %%store_value_%u\n",
+				 instruction_index,
+				 instruction_index);
 }
 
 /* Lower one wrapping I32 contribution into a scalar-result word. */
@@ -976,30 +951,27 @@ accel_shader_build_atomic_add(
 	bool appended;
 
 	/* Convert the signed contribution to its wrapping word form. */
-	appended = accel_text_append(
-		&builder->body,
-		"%%result_add_value_%u = OpBitcast %%u32 %%v%u\n",
-		instruction_index,
-		instruction->operand[0]);
+	appended = accel_text_append(&builder->body,
+				     "%%result_add_value_%u = OpBitcast %%u32 %%v%u\n",
+				     instruction_index,
+				     instruction->operand[0]);
 	if (!appended)
 		return false;
 
 	/* Address the selected scalar-result word. */
-	appended = accel_text_append(
-		&builder->body,
-		"%%result_add_pointer_%u = OpAccessChain %%ptr_storage_u32 %%result %%u32_0 %%u32_%u\n",
-		instruction_index,
-		instruction->reference);
+	appended = accel_text_append(&builder->body,
+				     "%%result_add_pointer_%u = OpAccessChain %%ptr_storage_u32 %%result %%u32_0 %%u32_%u\n",
+				     instruction_index,
+				     instruction->reference);
 	if (!appended)
 		return false;
 
 	/* Add the contribution with device-wide unordered atomicity. */
-	appended = accel_text_append(
-		&builder->body,
-		"%%result_add_old_%u = OpAtomicIAdd %%u32 %%result_add_pointer_%u %%scope_device %%semantics_none %%result_add_value_%u\n",
-		instruction_index,
-		instruction_index,
-		instruction_index);
+	appended = accel_text_append(&builder->body,
+				     "%%result_add_old_%u = OpAtomicIAdd %%u32 %%result_add_pointer_%u %%scope_device %%semantics_none %%result_add_value_%u\n",
+				     instruction_index,
+				     instruction_index,
+				     instruction_index);
 	if (!appended)
 		return false;
 
@@ -1016,29 +988,26 @@ accel_shader_build_result_load(
 	bool appended;
 
 	/* Address the selected scalar-result word. */
-	appended = accel_text_append(
-		&builder->body,
-		"%%result_pointer_%u = OpAccessChain %%ptr_storage_u32 %%result %%u32_0 %%u32_%u\n",
-		instruction->result,
-		instruction->reference);
+	appended = accel_text_append(&builder->body,
+				     "%%result_pointer_%u = OpAccessChain %%ptr_storage_u32 %%result %%u32_0 %%u32_%u\n",
+				     instruction->result,
+				     instruction->reference);
 	if (!appended)
 		return false;
 
 	/* Load the wrapping result word. */
-	appended = accel_text_append(
-		&builder->body,
-		"%%result_word_%u = OpLoad %%u32 %%result_pointer_%u\n",
-		instruction->result,
-		instruction->result);
+	appended = accel_text_append(&builder->body,
+				     "%%result_word_%u = OpLoad %%u32 %%result_pointer_%u\n",
+				     instruction->result,
+				     instruction->result);
 	if (!appended)
 		return false;
 
 	/* Restore the signed I32 SSA representation. */
-	appended = accel_text_append(
-		&builder->body,
-		"%%v%u = OpBitcast %%i32 %%result_word_%u\n",
-		instruction->result,
-		instruction->result);
+	appended = accel_text_append(&builder->body,
+				     "%%v%u = OpBitcast %%i32 %%result_word_%u\n",
+				     instruction->result,
+				     instruction->result);
 	if (!appended)
 		return false;
 
@@ -1063,31 +1032,28 @@ accel_shader_build_arithmetic(
 		return false;
 
 	if (instruction->result_type == ACCEL_IR_INDEX_U32) {
-		if (!accel_text_append(
-			&builder->body,
-			"%%index_adjust_%u = OpBitcast %%u32 %%v%u\n",
-			instruction->result,
-			instruction->operand[1])) {
+		if (!accel_text_append(&builder->body,
+				       "%%index_adjust_%u = OpBitcast %%u32 %%v%u\n",
+				       instruction->result,
+				       instruction->operand[1])) {
 			return false;
 		}
 
-		return accel_text_append(
-			&builder->body,
-			"%%v%u = %s %%u32 %%v%u %%index_adjust_%u\n",
-			instruction->result,
-			operation,
-			instruction->operand[0],
-			instruction->result);
+		return accel_text_append(&builder->body,
+					 "%%v%u = %s %%u32 %%v%u %%index_adjust_%u\n",
+					 instruction->result,
+					 operation,
+					 instruction->operand[0],
+					 instruction->result);
 	}
 
-	return accel_text_append(
-		&builder->body,
-		"%%v%u = %s %s %%v%u %%v%u\n",
-		instruction->result,
-		operation,
-		type,
-		instruction->operand[0],
-		instruction->operand[1]);
+	return accel_text_append(&builder->body,
+				 "%%v%u = %s %s %%v%u %%v%u\n",
+				 instruction->result,
+				 operation,
+				 type,
+				 instruction->operand[0],
+				 instruction->operand[1]);
 }
 
 /* Lower one signed, ordered, or Boolean comparison. */
@@ -1099,20 +1065,17 @@ accel_shader_build_comparison(
 	const char *operation;
 	int operand_type;
 
-	operand_type = accel_shader_value_type(
-		builder->kernel->ir,
-		instruction->operand[0]);
+	operand_type = accel_shader_value_type(builder->kernel->ir, instruction->operand[0]);
 	operation = accel_shader_comparison_name(instruction, operand_type);
 	if (operation == NULL)
 		return false;
 
-	return accel_text_append(
-		&builder->body,
-		"%%v%u = %s %%bool %%v%u %%v%u\n",
-		instruction->result,
-		operation,
-		instruction->operand[0],
-		instruction->operand[1]);
+	return accel_text_append(&builder->body,
+				 "%%v%u = %s %%bool %%v%u %%v%u\n",
+				 instruction->result,
+				 operation,
+				 instruction->operand[0],
+				 instruction->operand[1]);
 }
 
 /* Find one prior SSA value's exact private IR type. */
@@ -1162,16 +1125,19 @@ accel_shader_arithmetic_name(
 			return "OpFAdd";
 		return "OpIAdd";
 	}
+
 	if (instruction->opcode == ACCEL_IR_SUB) {
 		if (instruction->result_type == ACCEL_IR_F32)
 			return "OpFSub";
 		return "OpISub";
 	}
+
 	if (instruction->opcode == ACCEL_IR_MUL) {
 		if (instruction->result_type == ACCEL_IR_F32)
 			return "OpFMul";
 		return "OpIMul";
 	}
+
 	if (instruction->opcode == ACCEL_IR_DIV_I32)
 		return "OpSDiv";
 	if (instruction->opcode == ACCEL_IR_MOD_I32)
@@ -1204,6 +1170,7 @@ accel_shader_comparison_name(
 
 		return NULL;
 	}
+
 	if (operand_type == ACCEL_IR_I32) {
 		if (instruction->opcode == ACCEL_IR_COMPARE_EQ)
 			return "OpIEqual";
@@ -1220,6 +1187,7 @@ accel_shader_comparison_name(
 
 		return NULL;
 	}
+
 	if (operand_type == ACCEL_IR_F32) {
 		if (instruction->opcode == ACCEL_IR_COMPARE_EQ)
 			return "OpFOrdEqual";
@@ -1339,11 +1307,10 @@ accel_spirv_validate(
 		if (opcode == ACCEL_SPIRV_OP_ENTRY_POINT &&
 		    instruction_word_count >= 5 &&
 		    word[offset + 1] == ACCEL_SPIRV_EXEC_GL_COMPUTE &&
-		    accel_spirv_entry_is_main(
-			&word[offset],
-			instruction_word_count)) {
+		    accel_spirv_entry_is_main(&word[offset], instruction_word_count)) {
 			has_main = true;
 		}
+
 		if (opcode == ACCEL_SPIRV_OP_EXECUTION_MODE &&
 		    instruction_word_count >= 3) {
 			value = word[offset + 2];
@@ -1354,22 +1321,26 @@ accel_spirv_validate(
 			    word[offset + 5] == 1) {
 				has_local_size = true;
 			}
+
 			if (value == ACCEL_SPIRV_MODE_DENORM_PRESERVE &&
 			    instruction_word_count >= 4 &&
 			    word[offset + 3] == 32) {
 				has_denorm_mode = true;
 			}
+
 			if (value == ACCEL_SPIRV_MODE_SIGNED_ZERO &&
 			    instruction_word_count >= 4 &&
 			    word[offset + 3] == 32) {
 				has_signed_zero_mode = true;
 			}
+
 			if (value == ACCEL_SPIRV_MODE_ROUND_RTE &&
 			    instruction_word_count >= 4 &&
 			    word[offset + 3] == 32) {
 				has_round_mode = true;
 			}
 		}
+
 		if (opcode == ACCEL_SPIRV_OP_CAPABILITY &&
 		    instruction_word_count >= 2) {
 			value = word[offset + 1];
@@ -1380,6 +1351,7 @@ accel_spirv_validate(
 			if (value == ACCEL_SPIRV_CAP_ROUND_RTE)
 				has_round_capability = true;
 		}
+
 		if (opcode == ACCEL_SPIRV_OP_DECORATE &&
 		    instruction_word_count >= 3) {
 			target = word[offset + 1];
@@ -1389,9 +1361,11 @@ accel_spirv_validate(
 				noct_free(no_contraction);
 				return accel_spirv_error(error, error_size, N_TR("RelaxedPrecision present"));
 			}
+
 			if (value == ACCEL_SPIRV_DEC_NO_CONTRACTION && target < bound)
 				no_contraction[target] = true;
 		}
+
 		if ((opcode == ACCEL_SPIRV_OP_FADD ||
 		     opcode == ACCEL_SPIRV_OP_FSUB ||
 		     opcode == ACCEL_SPIRV_OP_FMUL) &&
@@ -1402,6 +1376,7 @@ accel_spirv_validate(
 				noct_free(no_contraction);
 				return accel_spirv_error(error, error_size, N_TR("float result exceeds bound"));
 			}
+
 			float_result[target] = true;
 		}
 
@@ -1413,6 +1388,7 @@ accel_spirv_validate(
 		noct_free(no_contraction);
 		return accel_spirv_error(error, error_size, N_TR("missing compute entry contract"));
 	}
+
 	if (strict_f32 &&
 	    (!has_denorm_mode ||
 	     !has_signed_zero_mode ||

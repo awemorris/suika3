@@ -842,6 +842,7 @@ rt_make_packed(
 	void *native_pointer,
 	void (*native_finalizer)(void *native_pointer));
 
+/* Get the native pointer and finalizer from a packed object. */
 bool
 rt_get_packed_native_pointer(
 	struct rt_env *env,
@@ -849,6 +850,7 @@ rt_get_packed_native_pointer(
 	void **native_pointer,
 	void (**native_finalizer)(void *native_pointer));
 
+/* Run the native finalizer of a packed object. */
 bool
 rt_finalize_packed(
 	struct rt_env *env,

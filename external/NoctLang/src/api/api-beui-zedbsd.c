@@ -13,8 +13,8 @@
 
 #include <noct/noct.h>
 
-#include <zedbsd/graphics.h>
-#include <zedbsd/input.h>
+#include <uapi/graphics.h>
+#include <uapi/input.h>
 
 #include <limits.h>
 #include <stddef.h>
@@ -381,6 +381,8 @@ static bool cfunc_BeUI_close(NoctEnv *env);
 static bool cfunc_BeUI_isOpen(NoctEnv *env);
 static bool cfunc_BeUI_getWidth(NoctEnv *env);
 static bool cfunc_BeUI_getHeight(NoctEnv *env);
+static bool cfunc_BeUI_getBitsPerPixel(NoctEnv *env);
+static bool cfunc_BeUI_hasInput(NoctEnv *env);
 static bool cfunc_BeUI_poll(NoctEnv *env);
 static bool cfunc_BeUI_flush(NoctEnv *env);
 static bool cfunc_BeUI_fill(NoctEnv *env);
@@ -693,8 +695,10 @@ apply_relative(
 		/* Reports the apply_relative result. */
 		return coordinate + (unsigned)delta;
 	}
-	/* -(INT64_MIN) is not representable, so form the magnitude without
-	 * negating that value directly. */
+	/*
+	 * -(INT64_MIN) is not representable, so form the magnitude without
+	 * negating that value directly.
+	 */
 	magnitude = (uint64_t)(-(delta + 1)) + 1U;
 
 	/* Handles the next apply_relative decision. */
@@ -855,10 +859,7 @@ input_classify(
 			/* Selects only key codes exposed through the BeUI API. */
 			if (is_keyboard_code(code)) {
 				/* Detects support for the selected key code. */
-				if (bit_is_set(
-					capabilities->key_bits,
-					KEY_MAX,
-					code)) {
+				if (bit_is_set(capabilities->key_bits, KEY_MAX, code)) {
 					roles |=
 						INPUT_ROLE_KEYBOARD;
 					break;
@@ -872,10 +873,7 @@ input_classify(
 		/* Requires the relative X axis. */
 		if (bit_is_set(capabilities->relative_bits, REL_MAX, REL_X)) {
 			/* Requires the relative Y axis. */
-			if (bit_is_set(
-				capabilities->relative_bits,
-				REL_MAX,
-				REL_Y)) {
+			if (bit_is_set(capabilities->relative_bits, REL_MAX, REL_Y)) {
 				roles |=
 					INPUT_ROLE_RELATIVE_POINTER;
 			}
@@ -887,10 +885,7 @@ input_classify(
 		/* Requires the absolute X axis. */
 		if (bit_is_set(capabilities->absolute_bits, ABS_MAX, ABS_X)) {
 			/* Requires the absolute Y axis. */
-			if (bit_is_set(
-				capabilities->absolute_bits,
-				ABS_MAX,
-				ABS_Y)) {
+			if (bit_is_set(capabilities->absolute_bits, ABS_MAX, ABS_Y)) {
 				roles |=
 					INPUT_ROLE_ABSOLUTE_POINTER;
 			}
@@ -1013,14 +1008,8 @@ input_attach(
 		source->absolute_y = capabilities->absolute_y.value;
 		source->staged_absolute_x = source->absolute_x;
 		source->staged_absolute_y = source->absolute_y;
-		input->pointer_x = scale_absolute(
-			source->absolute_x,
-			&capabilities->absolute_x,
-			input->display_width);
-		input->pointer_y = scale_absolute(
-			source->absolute_y,
-			&capabilities->absolute_y,
-			input->display_height);
+		input->pointer_x = scale_absolute(source->absolute_x, &capabilities->absolute_x, input->display_width);
+		input->pointer_y = scale_absolute(source->absolute_y, &capabilities->absolute_y, input->display_height);
 	}
 
 	/* Handles the next input_attach decision. */
@@ -1151,30 +1140,18 @@ commit_source(
 		if (source->staged_absolute_x_valid ||
 		    source->staged_absolute_y_valid) {
 			input->pointer_x =
-			    scale_absolute(
-				source->absolute_x,
-				&source->capabilities.absolute_x,
-				input->display_width);
+			    scale_absolute(source->absolute_x, &source->capabilities.absolute_x, input->display_width);
 			input->pointer_y =
-			    scale_absolute(
-				source->absolute_y,
-				&source->capabilities.absolute_y,
-				input->display_height);
+			    scale_absolute(source->absolute_y, &source->capabilities.absolute_y, input->display_height);
 		}
 	}
 
 	/* Handles the next commit_source decision. */
 	if ((source->roles & INPUT_ROLE_RELATIVE_POINTER) !=
 	    0U) {
-		input->pointer_x = apply_relative(
-			input->pointer_x,
-			source->relative_x,
-			input->display_width);
+		input->pointer_x = apply_relative(input->pointer_x, source->relative_x, input->display_width);
 		input->pointer_y =
-		    apply_relative(
-			input->pointer_y,
-			source->relative_y,
-			input->display_height);
+		    apply_relative(input->pointer_y, source->relative_y, input->display_height);
 	}
 	source->relative_x = 0;
 	source->relative_y = 0;
@@ -1240,15 +1217,9 @@ process_event(
 	matches_event = 0;
 	if (event->type == EV_KEY && event->code <= KEY_MAX) {
 		/* Requires key-event support from the source. */
-		if (bit_is_set(
-			source->capabilities.event_bits,
-			EV_MAX,
-			EV_KEY)) {
+		if (bit_is_set(source->capabilities.event_bits, EV_MAX, EV_KEY)) {
 			/* Requires support for the specific key code. */
-			if (bit_is_set(
-				source->capabilities.key_bits,
-				KEY_MAX,
-				event->code))
+			if (bit_is_set(source->capabilities.key_bits, KEY_MAX, event->code))
 				matches_event = 1;
 		}
 	}
@@ -1269,15 +1240,9 @@ process_event(
 	matches_event = 0;
 	if (event->type == EV_REL && event->code <= REL_MAX) {
 		/* Requires relative-event support from the source. */
-		if (bit_is_set(
-			source->capabilities.event_bits,
-			EV_MAX,
-			EV_REL)) {
+		if (bit_is_set(source->capabilities.event_bits, EV_MAX, EV_REL)) {
 			/* Requires support for the specific relative axis. */
-			if (bit_is_set(
-				source->capabilities.relative_bits,
-				REL_MAX,
-				event->code))
+			if (bit_is_set(source->capabilities.relative_bits, REL_MAX, event->code))
 				matches_event = 1;
 		}
 	}
@@ -1301,15 +1266,9 @@ process_event(
 	matches_event = 0;
 	if (event->type == EV_ABS && event->code <= ABS_MAX) {
 		/* Requires absolute-event support from the source. */
-		if (bit_is_set(
-			source->capabilities.event_bits,
-			EV_MAX,
-			EV_ABS)) {
+		if (bit_is_set(source->capabilities.event_bits, EV_MAX, EV_ABS)) {
 			/* Requires support for the specific absolute axis. */
-			if (bit_is_set(
-				source->capabilities.absolute_bits,
-				ABS_MAX,
-				event->code))
+			if (bit_is_set(source->capabilities.absolute_bits, ABS_MAX, event->code))
 				matches_event = 1;
 		}
 	}
@@ -1365,10 +1324,7 @@ input_feed(
 		/* Handles the next input_feed decision. */
 		if (copy_size > byte_count)
 			copy_size = byte_count;
-		memcpy(
-			source->partial_event + source->partial_event_size,
-			cursor,
-			copy_size);
+		memcpy(source->partial_event + source->partial_event_size, cursor, copy_size);
 		source->partial_event_size += copy_size;
 		cursor += copy_size;
 		byte_count -= copy_size;
@@ -1428,10 +1384,7 @@ input_resync(
 		/* Intersects queried state with the source capabilities. */
 		down = bit_is_set(queried, KEY_MAX, code);
 		if (down) {
-			down = bit_is_set(
-				source->capabilities.key_bits,
-				KEY_MAX,
-				code);
+			down = bit_is_set(source->capabilities.key_bits, KEY_MAX, code);
 		}
 
 		/* Handles the next input_resync decision. */
@@ -1451,10 +1404,7 @@ input_resync(
 	/* Refreshes a supported absolute X axis. */
 	if (absolute_x != NULL) {
 		/* Requires the source to expose the absolute X axis. */
-		if (bit_is_set(
-			source->capabilities.absolute_bits,
-			ABS_MAX,
-			ABS_X)) {
+		if (bit_is_set(source->capabilities.absolute_bits, ABS_MAX, ABS_X)) {
 			source->capabilities.absolute_x = *absolute_x;
 			source->absolute_x = absolute_x->value;
 		}
@@ -1463,10 +1413,7 @@ input_resync(
 	/* Refreshes a supported absolute Y axis. */
 	if (absolute_y != NULL) {
 		/* Requires the source to expose the absolute Y axis. */
-		if (bit_is_set(
-			source->capabilities.absolute_bits,
-			ABS_MAX,
-			ABS_Y)) {
+		if (bit_is_set(source->capabilities.absolute_bits, ABS_MAX, ABS_Y)) {
 			source->capabilities.absolute_y = *absolute_y;
 			source->absolute_y = absolute_y->value;
 		}
@@ -1476,14 +1423,12 @@ input_resync(
 	if ((source->roles & INPUT_ROLE_ABSOLUTE_POINTER) !=
 		0U &&
 	    (absolute_x != NULL || absolute_y != NULL)) {
-		input->pointer_x = scale_absolute(
-			source->absolute_x,
-			&source->capabilities.absolute_x,
-			input->display_width);
-		input->pointer_y = scale_absolute(
-			source->absolute_y,
-			&source->capabilities.absolute_y,
-			input->display_height);
+		input->pointer_x = scale_absolute(source->absolute_x,
+						  &source->capabilities.absolute_x,
+						  input->display_width);
+		input->pointer_y = scale_absolute(source->absolute_y,
+						  &source->capabilities.absolute_y,
+						  input->display_height);
 	}
 	source->relative_x = 0;
 	source->relative_y = 0;
@@ -1717,10 +1662,7 @@ source_key_state(
 		/* Checks the optional alternate key code. */
 		if (alternate_code >= 0) {
 			/* Requires source support for the alternate code. */
-			if (bit_is_set(
-				source->capabilities.key_bits,
-				KEY_MAX,
-				(unsigned)alternate_code)) {
+			if (bit_is_set(source->capabilities.key_bits, KEY_MAX, (unsigned)alternate_code)) {
 				supported = 1;
 
 				/* Reports a pressed alternate key. */
@@ -2276,11 +2218,7 @@ measure_text(
 		}
 
 		/* Measures the next printable glyph. */
-		if (!zedbsd_glyph_measure(
-			&backend,
-			codepoint,
-			&glyph_width,
-			&glyph_height))
+		if (!zedbsd_glyph_measure(&backend, codepoint, &glyph_width, &glyph_height))
 			return 0;
 
 		/* Rejects unsupported height or an overflowing line width. */
@@ -2561,32 +2499,20 @@ image_load_bmp(
 		return 0;
 
 	/* Measures the source bitmap. */
-	if (!bmp_measure(
-		data,
-		size,
-		&format,
-		&width,
-		&height,
-		&pixel_size))
+	if (!bmp_measure(data, size, &format, &width, &height, &pixel_size))
 		return 0;
 
 	/* Requires a bounded decoded pixel buffer. */
 	if (pixel_size == 0 || pixel_size > IMAGE_PIXELS_MAX)
 		return 0;
-	entry = malloc(
-		offsetof(struct image_entry, pixels) + pixel_size);
+	entry = malloc(offsetof(struct image_entry, pixels) + pixel_size);
 
 	/* Handles the next image_load_bmp decision. */
 	if (entry == NULL)
 		return 0;
 
 	/* Handles the next image_load_bmp decision. */
-	if (!bmp_decode(
-		data,
-		size,
-		entry->pixels,
-		pixel_size,
-		&entry->image)) {
+	if (!bmp_decode(data, size, entry->pixels, pixel_size, &entry->image)) {
 		free(entry);
 
 		/* Reports the image_load_bmp result. */
@@ -2805,9 +2731,7 @@ parse_layout(
 			return 0;
 
 		/* Rejects a palette end that cannot be represented. */
-		if (add_overflows(
-			layout->palette_offset,
-			(size_t)layout->palette_size * 4U))
+		if (add_overflows(layout->palette_offset, (size_t)layout->palette_size * 4U))
 			return 0;
 
 		/* Computes the validated palette end. */
@@ -3069,9 +2993,7 @@ cfunc_BeUI_initWithHint(
 
 	/* Reads the requested display depth. */
 	if (!get_int_arg(env, 0, &bits_per_pixel)) {
-		noct_error(
-			env,
-			N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
+		noct_error(env, N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
 
 		/* Reports an invalid display depth argument. */
 		return false;
@@ -3079,9 +3001,7 @@ cfunc_BeUI_initWithHint(
 
 	/* Accepts only display depths supported by the public contract. */
 	if (bits_per_pixel != 8 && bits_per_pixel != 24) {
-		noct_error(
-			env,
-			N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
+		noct_error(env, N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
 
 		/* Reports the cfunc_BeUI_initWithHint result. */
 		return false;
@@ -3175,6 +3095,55 @@ cfunc_BeUI_getHeight(
 
 	/* Reports the cfunc_BeUI_getHeight result. */
 	return call_result;
+}
+
+/* Returns actual framebuffer storage depth rather than the initialization hint. */
+static bool
+cfunc_BeUI_getBitsPerPixel(
+	NoctEnv *env)
+{
+	bool call_result;
+	struct display_info info;
+
+	/* Handles the next cfunc_BeUI_getBitsPerPixel decision. */
+	if (!get_display_info(&info)) {
+		noct_error(env, N_TR("BeUI is not open."));
+
+		/* Reports the cfunc_BeUI_getBitsPerPixel result. */
+		return false;
+	}
+
+	/* Reports the cfunc_BeUI_getBitsPerPixel result. */
+	call_result = return_int(env, (int)info.bits_per_pixel);
+
+	/* Reports the cfunc_BeUI_getBitsPerPixel result. */
+	return call_result;
+}
+
+/* Reports whether at least one usable input source remains attached. */
+static bool
+cfunc_BeUI_hasInput(
+	NoctEnv *env)
+{
+	int present;
+	bool returned;
+	unsigned index;
+
+	/* Rescans and detaches failed evdev descriptors before counting inputs. */
+	present = 0;
+	if (state.display_open && backend.input_initialized) {
+		zedbsd_input_service(&backend);
+		for (index = 0; index < INPUT_MAX_SOURCES; index++) {
+			if (backend.sources[index].fd >= 0) {
+				present = 1;
+				break;
+			}
+		}
+	}
+
+	/* Succeeded: returns a current attachment observation, not a key state. */
+	returned = return_int(env, present);
+	return returned;
 }
 
 /*
@@ -3618,7 +3587,7 @@ cfunc_BeUI_drawText(
 	    y < 0 ||
 	    foreground < 0 ||
 	    foreground > 0xffffff ||
-	    background < 0 ||
+	    background < -1 ||
 	    background > 0xffffff) {
 		noct_error(env, N_TR("BeUI.drawText received an invalid argument."));
 
@@ -4116,14 +4085,13 @@ cfunc_BeUI_drawImageRegion(
 	}
 
 	/* Draws the requested source region. */
-	if (!draw_image_region(
-		image,
-		(unsigned)source_x,
-		(unsigned)source_y,
-		(unsigned)width,
-		(unsigned)height,
-		(unsigned)x,
-		(unsigned)y)) {
+	if (!draw_image_region(image,
+			       (unsigned)source_x,
+			       (unsigned)source_y,
+			       (unsigned)width,
+			       (unsigned)height,
+			       (unsigned)x,
+			       (unsigned)y)) {
 		noct_error(env, N_TR("BeUI.drawImageRegion failed."));
 
 		/* Reports the cfunc_BeUI_drawImageRegion result. */
@@ -4332,6 +4300,8 @@ register_api(
 		{"BeUI.isOpen", "isOpen", 0, {NULL}, cfunc_BeUI_isOpen},
 		{"BeUI.getWidth", "getWidth", 0, {NULL}, cfunc_BeUI_getWidth},
 		{"BeUI.getHeight", "getHeight", 0, {NULL}, cfunc_BeUI_getHeight},
+		{"BeUI.getBitsPerPixel", "getBitsPerPixel", 0, {NULL}, cfunc_BeUI_getBitsPerPixel},
+		{"BeUI.hasInput", "hasInput", 0, {NULL}, cfunc_BeUI_hasInput},
 		{"BeUI.poll", "poll", 0, {NULL}, cfunc_BeUI_poll},
 		{"BeUI.flush", "flush", 0, {NULL}, cfunc_BeUI_flush},
 		{"BeUI.fill", "fill", 5, {"x", "y", "width", "height", "color"}, cfunc_BeUI_fill},
@@ -4510,7 +4480,7 @@ zedbsd_display_enter(
 
 	/* Enters the requested graphics mode. */
 	ioctl_result = ioctl(context->graphics_fd,
-			     ZEDBSD_GRAPHICS_ENTER,
+			     KERN_GRAPHICS_ENTER,
 			     &request);
 	if (ioctl_result != 0) {
 		(void)close(context->graphics_fd);
@@ -4575,7 +4545,7 @@ zedbsd_display_fill(
 		return 0;
 
 	/* Requires driver support for solid fills. */
-	if (!graphics_has(context, ZEDBSD_GRAPHICS_CAP_FILL))
+	if (!graphics_has(context, KERN_GRAPHICS_CAP_FILL))
 		return 0;
 
 	memset(&request, 0, sizeof(request));
@@ -4585,10 +4555,7 @@ zedbsd_display_fill(
 	request.color = color;
 
 	/* Reports the zedbsd_display_fill result. */
-	call_result = ioctl(
-		context->graphics_fd,
-		ZEDBSD_GRAPHICS_FILL_RECT,
-		&request) == 0;
+	call_result = ioctl(context->graphics_fd, KERN_GRAPHICS_FILL_RECT, &request) == 0;
 
 	/* Reports the zedbsd_display_fill result. */
 	return call_result;
@@ -4608,7 +4575,7 @@ zedbsd_display_line(
 	struct graphics_line request;
 
 	/* Handles the next zedbsd_display_line decision. */
-	if (!graphics_has(context, ZEDBSD_GRAPHICS_CAP_LINE))
+	if (!graphics_has(context, KERN_GRAPHICS_CAP_LINE))
 		return 0;
 
 	memset(&request, 0, sizeof(request));
@@ -4620,7 +4587,7 @@ zedbsd_display_line(
 
 	/* Reports the zedbsd_display_line result. */
 	call_result = ioctl(context->graphics_fd,
-			    ZEDBSD_GRAPHICS_DRAW_LINE,
+			    KERN_GRAPHICS_DRAW_LINE,
 			    &request) == 0;
 
 	/* Reports the zedbsd_display_line result. */
@@ -4643,7 +4610,7 @@ zedbsd_display_pattern(
 		return 0;
 
 	/* Requires driver support for patterned fills. */
-	if (!graphics_has(context, ZEDBSD_GRAPHICS_CAP_PATTERN))
+	if (!graphics_has(context, KERN_GRAPHICS_CAP_PATTERN))
 		return 0;
 
 	memset(&request, 0, sizeof(request));
@@ -4653,7 +4620,7 @@ zedbsd_display_pattern(
 
 	/* Reports the zedbsd_display_pattern result. */
 	call_result = ioctl(context->graphics_fd,
-			    ZEDBSD_GRAPHICS_PATTERN_FILL,
+			    KERN_GRAPHICS_PATTERN_FILL,
 			    &request) == 0;
 
 	/* Reports the zedbsd_display_pattern result. */
@@ -4690,14 +4657,14 @@ zedbsd_display_image_common(
 
 	/* Handles the next zedbsd_display_image_common decision. */
 	if (image->format == IMAGE_RGB24) {
-		request.format = ZEDBSD_GRAPHICS_FORMAT_RGB24;
-		capability = ZEDBSD_GRAPHICS_CAP_BLIT_RGB24;
+		request.format = KERN_GRAPHICS_FORMAT_RGB24;
+		capability = KERN_GRAPHICS_CAP_BLIT_RGB24;
 	} else if (image->format == IMAGE_INDEX8 &&
 		   image->palette_size <= 256U) {
-		request.format = ZEDBSD_GRAPHICS_FORMAT_INDEX8;
+		request.format = KERN_GRAPHICS_FORMAT_INDEX8;
 		request.palette = (uapi_ptr_t)(uintptr_t)image->palette;
 		request.palette_count = image->palette_size;
-		capability = ZEDBSD_GRAPHICS_CAP_BLIT_INDEX8;
+		capability = KERN_GRAPHICS_CAP_BLIT_INDEX8;
 	} else {
 		/* Reports the zedbsd_display_image_common result. */
 		return 0;
@@ -4711,7 +4678,7 @@ zedbsd_display_image_common(
 
 	/* Reports the zedbsd_display_image_common result. */
 	call_result = ioctl(context->graphics_fd,
-			    patterned ? ZEDBSD_GRAPHICS_BLIT_PATTERN : ZEDBSD_GRAPHICS_BLIT,
+			    patterned ? KERN_GRAPHICS_BLIT_PATTERN : KERN_GRAPHICS_BLIT,
 			    &request) == 0;
 
 	/* Reports the zedbsd_display_image_common result. */
@@ -4778,7 +4745,7 @@ zedbsd_display_flush(
 		return 0;
 
 	/* A non-buffered driver has nothing to flush. */
-	if (!graphics_has(context, ZEDBSD_GRAPHICS_CAP_FLUSH))
+	if (!graphics_has(context, KERN_GRAPHICS_CAP_FLUSH))
 		return 1;
 
 	/* Converts every dirty rectangle to the graphics ABI. */
@@ -4792,7 +4759,7 @@ zedbsd_display_flush(
 	request.rectangle_count = (uint32_t)rectangle_count;
 
 	/* Reports the zedbsd_display_flush result. */
-	call_result = ioctl(context->graphics_fd, ZEDBSD_GRAPHICS_FLUSH, &request) == 0;
+	call_result = ioctl(context->graphics_fd, KERN_GRAPHICS_FLUSH, &request) == 0;
 
 	/* Reports the zedbsd_display_flush result. */
 	return call_result;
@@ -4814,7 +4781,7 @@ zedbsd_glyph_get(
 		return 0;
 
 	/* Requires driver support for glyph retrieval. */
-	if (!graphics_has(context, ZEDBSD_GRAPHICS_CAP_GLYPH))
+	if (!graphics_has(context, KERN_GRAPHICS_CAP_GLYPH))
 		return 0;
 
 	/* Requires a bitmap capacity representable by the graphics ABI. */
@@ -4828,7 +4795,7 @@ zedbsd_glyph_get(
 
 	/* Retrieves the requested glyph. */
 	call_result = ioctl(context->graphics_fd,
-			    ZEDBSD_GRAPHICS_GET_GLYPH,
+			    KERN_GRAPHICS_GET_GLYPH,
 			    glyph) == 0;
 	if (!call_result)
 		return 0;
@@ -4884,9 +4851,15 @@ zedbsd_glyph_draw(
 	struct graphics_glyph glyph;
 	struct graphics_blit blit;
 	uint8_t bitmap[GLYPH_BYTES];
+	struct rect span;
+	unsigned row;
+	unsigned column;
+	unsigned first;
+	unsigned minimum_stride;
+	int filled;
 
 	/* Requires driver support for monochrome glyph blits. */
-	if (!graphics_has(context, ZEDBSD_GRAPHICS_CAP_BLIT_MONO1))
+	if (!graphics_has(context, KERN_GRAPHICS_CAP_BLIT_MONO1))
 		return 0;
 
 	/* Retrieves the glyph bitmap. */
@@ -4897,19 +4870,64 @@ zedbsd_glyph_draw(
 			      sizeof(bitmap)))
 		return 0;
 
+	/* Transparent text paints only foreground runs over the existing image. */
+	if (background == UINT32_MAX) {
+		/* Bounds bitmap indexing independently of the driver's output. */
+		if (glyph.width == 0 || glyph.height == 0 || glyph.width > GLYPH_BYTES * 8U)
+			return 0;
+
+		minimum_stride = (glyph.width + 7U) / 8U;
+		if (glyph.stride < minimum_stride || glyph.stride > GLYPH_BYTES)
+			return 0;
+
+		if (glyph.height > glyph.bitmap_size / glyph.stride)
+			return 0;
+
+		/* Coalesces adjacent ink pixels without overwriting transparent gaps. */
+		span.height = 1;
+		for (row = 0; row < glyph.height; row++) {
+			column = 0;
+			while (column < glyph.width) {
+				/* Finds the next set bit in the MSB-first glyph row. */
+				while (column < glyph.width &&
+				    (bitmap[row * glyph.stride + column / 8U] & (0x80U >> (column % 8U))) == 0)
+					column++;
+
+				first = column;
+				while (column < glyph.width &&
+				    (bitmap[row * glyph.stride + column / 8U] & (0x80U >> (column % 8U))) != 0)
+					column++;
+
+				/* Empty trailing space has no pixels to submit. */
+				if (column == first)
+					continue;
+
+				span.x = x + first;
+				span.y = y + row;
+				span.width = column - first;
+				filled = zedbsd_display_fill(context, &span, foreground);
+				if (!filled)
+					return 0;
+			}
+		}
+
+		/* Succeeded: untouched pixels retain their original background. */
+		return 1;
+	}
+
 	memset(&blit, 0, sizeof(blit));
 	blit.x = x;
 	blit.y = y;
 	blit.width = glyph.width;
 	blit.height = glyph.height;
-	blit.format = ZEDBSD_GRAPHICS_FORMAT_MONO1;
+	blit.format = KERN_GRAPHICS_FORMAT_MONO1;
 	blit.stride = glyph.stride;
 	blit.pixels = (uapi_ptr_t)(uintptr_t)bitmap;
 	blit.foreground = foreground;
 	blit.background = background;
 
 	/* Reports the zedbsd_glyph_draw result. */
-	call_result = ioctl(context->graphics_fd, ZEDBSD_GRAPHICS_BLIT, &blit) == 0;
+	call_result = ioctl(context->graphics_fd, KERN_GRAPHICS_BLIT, &blit) == 0;
 
 	/* Reports the zedbsd_glyph_draw result. */
 	return call_result;
@@ -4973,9 +4991,7 @@ zedbsd_input_query_capabilities(
 	for (code = 0; code <= EV_MAX; code++) {
 		/* Handles the next zedbsd_input_query_capabilities decision. */
 			if (uapi_bit_is_set(event_bits, code)) {
-				input_capabilities_set_event(
-					capabilities,
-					code);
+				input_capabilities_set_event(capabilities, code);
 			}
 	}
 
@@ -4991,9 +5007,7 @@ zedbsd_input_query_capabilities(
 		for (code = 0; code <= KEY_MAX; code++) {
 			/* Handles the next zedbsd_input_query_capabilities decision. */
 			if (uapi_bit_is_set(key_bits, code)) {
-				input_capabilities_set_key(
-					capabilities,
-					code);
+				input_capabilities_set_key(capabilities, code);
 			}
 		}
 	}
@@ -5012,9 +5026,7 @@ zedbsd_input_query_capabilities(
 		for (code = 0; code <= REL_MAX; code++) {
 			/* Handles the next zedbsd_input_query_capabilities decision. */
 			if (uapi_bit_is_set(relative_bits, code)) {
-				input_capabilities_set_relative(
-					capabilities,
-					code);
+				input_capabilities_set_relative(capabilities, code);
 			}
 		}
 	}
@@ -5039,10 +5051,7 @@ zedbsd_input_query_capabilities(
 
 			/* Handles the next zedbsd_input_query_capabilities decision. */
 			if (ioctl(fd, EVIOCGABS(code), &absolute) == 0) {
-				input_capabilities_set_absolute(
-					capabilities,
-					code,
-					&absolute);
+				input_capabilities_set_absolute(capabilities, code, &absolute);
 			}
 		}
 	}
@@ -5203,11 +5212,7 @@ zedbsd_input_discover(
 		if (zedbsd_input_has_event_name(context, entry->d_name))
 			continue;
 
-		length = snprintf(
-			path,
-			sizeof(path),
-			"/dev/input/%s",
-			entry->d_name);
+		length = snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
 
 		/* Handles the next zedbsd_input_discover decision. */
 		if (length < 0 || (size_t)length >= sizeof(path))
@@ -5400,10 +5405,7 @@ zedbsd_pointer_start(
 	    !context->input_initialized)
 		return 0;
 
-	input_set_display(
-		&context->input,
-		display->width,
-		display->height);
+	input_set_display(&context->input, display->width, display->height);
 
 	zedbsd_input_discover(context, 1);
 

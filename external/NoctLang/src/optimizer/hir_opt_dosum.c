@@ -164,9 +164,8 @@ hir_dosum_classify(
 		result->reason = HIR_PAR_REASON_REDUCTION_TYPE;
 		return true;
 	}
-	if (!hir_dosum_zero(
-		candidate->initializer,
-		candidate->declared_scalar_kind)) {
+	if (!hir_dosum_zero(candidate->initializer,
+			    candidate->declared_scalar_kind)) {
 		result->classification = HIR_PAR_CLASS_DEPENDENT;
 		result->reason = HIR_PAR_REASON_REDUCTION_IDENTITY;
 		return true;
@@ -174,12 +173,11 @@ hir_dosum_classify(
 
 	visited_count = 0;
 
-	if (!hir_dosum_preceded_by_decl(
-		summary->func->val.func.inner,
-		summary->loop,
-		candidate->declaration_stmt,
-		visited,
-		&visited_count)) {
+	if (!hir_dosum_preceded_by_decl(summary->func->val.func.inner,
+					summary->loop,
+					candidate->declaration_stmt,
+					visited,
+					&visited_count)) {
 		result->classification = HIR_PAR_CLASS_DEPENDENT;
 		result->reason = HIR_PAR_REASON_REDUCTION_SHAPE;
 		return true;
@@ -580,39 +578,35 @@ hir_dosum_preceded_by_decl(
 
 		/* Search every arm of the conditional chain. */
 		while (chain != NULL) {
-			if (hir_dosum_preceded_by_decl(
-				chain->val.if_.inner,
-				loop,
-				decl,
-				visited,
-				visited_count))
+			if (hir_dosum_preceded_by_decl(chain->val.if_.inner,
+						       loop,
+						       decl,
+						       visited,
+						       visited_count))
 				return true;
 			chain = chain->val.if_.chain_next;
 		}
 	} else if (block->type == HIR_BLOCK_FOR) {
-		if (hir_dosum_preceded_by_decl(
-			block->val.for_.inner,
-			loop,
-			decl,
-			visited,
-			visited_count))
+		if (hir_dosum_preceded_by_decl(block->val.for_.inner,
+					       loop,
+					       decl,
+					       visited,
+					       visited_count))
 			return true;
 	} else if (block->type == HIR_BLOCK_WHILE) {
-		if (hir_dosum_preceded_by_decl(
-			block->val.while_.inner,
-			loop,
-			decl,
-			visited,
-			visited_count))
+		if (hir_dosum_preceded_by_decl(block->val.while_.inner,
+					       loop,
+					       decl,
+					       visited,
+					       visited_count))
 			return true;
 	}
 
-	return hir_dosum_preceded_by_decl(
-		block->succ,
-		loop,
-		decl,
-		visited,
-		visited_count);
+	return hir_dosum_preceded_by_decl(block->succ,
+					  loop,
+					  decl,
+					  visited,
+					  visited_count);
 }
 
 static const struct hir_expr *

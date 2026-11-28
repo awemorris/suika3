@@ -87,19 +87,17 @@ accel_ir_kernel_clone(
 	if (kernel->instruction_count != 0 && kernel->instruction == NULL)
 		return NULL;
 
-	result = accel_ir_kernel_create(
-		kernel->name,
-		kernel->source_line,
-		kernel->loop_block_id,
-		kernel->scalar_binding_count,
-		kernel->buffer_binding_count);
+	result = accel_ir_kernel_create(kernel->name,
+					kernel->source_line,
+					kernel->loop_block_id,
+					kernel->scalar_binding_count,
+					kernel->buffer_binding_count);
 	if (result == NULL)
 		return NULL;
 
-	memcpy(
-		result->buffer_value_type,
-		kernel->buffer_value_type,
-		sizeof(result->buffer_value_type));
+	memcpy(result->buffer_value_type,
+	       kernel->buffer_value_type,
+	       sizeof(result->buffer_value_type));
 	result->value_count = kernel->value_count;
 
 	if (kernel->instruction_count == 0)
@@ -221,6 +219,7 @@ accel_ir_builder_append(
 	} else {
 		destination->result = ACCEL_IR_VALUE_NONE;
 	}
+
 	kernel->instruction_count++;
 
 	return true;
@@ -262,10 +261,7 @@ accel_ir_kernel_validate(
 	for (i = 0; i < kernel->buffer_binding_count; i++) {
 		if (kernel->buffer_value_type[i] != ACCEL_IR_I32 &&
 		    kernel->buffer_value_type[i] != ACCEL_IR_F32) {
-			return accel_ir_error(
-				error,
-				error_size,
-				N_TR("invalid buffer value type"));
+			return accel_ir_error(error, error_size, N_TR("invalid buffer value type"));
 		}
 	}
 
@@ -276,49 +272,46 @@ accel_ir_kernel_validate(
 	for (i = 0; i < kernel->instruction_count; i++) {
 		instruction = &kernel->instruction[i];
 		if (!accel_ir_value_type_valid(instruction->result_type)) {
-			return accel_ir_error(
-				error,
-				error_size,
-				N_TR("invalid instruction result type"));
+			return accel_ir_error(error,
+					      error_size,
+					      N_TR("invalid instruction result type"));
 		}
 
-		valid = accel_ir_validate_input(
-			kernel,
-			instruction,
-			defined_value_count,
-			value_type);
+		valid = accel_ir_validate_input(kernel,
+						instruction,
+						defined_value_count,
+						value_type);
 		if (!valid)
 			return accel_ir_error(error, error_size, N_TR("invalid instruction"));
 
 		if (instruction->opcode == ACCEL_IR_DIV_I32 ||
 		    instruction->opcode == ACCEL_IR_MOD_I32) {
 			if (!constant_i32[instruction->operand[1]]) {
-				return accel_ir_error(
-					error,
-					error_size,
-					N_TR("nonconstant integer divisor"));
+				return accel_ir_error(error,
+						      error_size,
+						      N_TR("nonconstant integer divisor"));
 			}
+
 			if (constant_value[instruction->operand[1]] <= 0) {
-				return accel_ir_error(
-					error,
-					error_size,
-					N_TR("nonpositive integer divisor"));
+				return accel_ir_error(error,
+						      error_size,
+						      N_TR("nonpositive integer divisor"));
 			}
 		}
+
 		if (instruction->opcode == ACCEL_IR_SHIFT_LEFT ||
 		    instruction->opcode == ACCEL_IR_SHIFT_RIGHT_LOGICAL) {
 			if (!constant_i32[instruction->operand[1]]) {
-				return accel_ir_error(
-					error,
-					error_size,
-					N_TR("nonconstant shift count"));
+				return accel_ir_error(error,
+						      error_size,
+						      N_TR("nonconstant shift count"));
 			}
+
 			if (constant_value[instruction->operand[1]] < 0 ||
 			    constant_value[instruction->operand[1]] > 31) {
-				return accel_ir_error(
-					error,
-					error_size,
-					N_TR("shift count out of range"));
+				return accel_ir_error(error,
+						      error_size,
+						      N_TR("shift count out of range"));
 			}
 		}
 
@@ -331,6 +324,7 @@ accel_ir_kernel_validate(
 			constant_value[defined_value_count] =
 				(int32_t)instruction->literal_bits;
 		}
+
 		defined_value_count++;
 	}
 
@@ -478,6 +472,7 @@ accel_ir_validate_input(
 		    instruction->result_type != ACCEL_IR_F32) {
 			return false;
 		}
+
 		if (instruction->reference >= kernel->scalar_binding_count)
 			return false;
 
@@ -528,12 +523,11 @@ accel_ir_validate_input(
 		buffer_type = kernel->buffer_value_type[instruction->reference];
 		if (instruction->result_type != buffer_type)
 			return false;
-		if (!accel_ir_operand(
-			instruction,
-			0,
-			defined_value_count,
-			value_type,
-			ACCEL_IR_INDEX_U32)) {
+		if (!accel_ir_operand(instruction,
+				      0,
+				      defined_value_count,
+				      value_type,
+				      ACCEL_IR_INDEX_U32)) {
 			return false;
 		}
 
@@ -544,20 +538,19 @@ accel_ir_validate_input(
 		if (instruction->reference >= kernel->buffer_binding_count)
 			return false;
 		buffer_type = kernel->buffer_value_type[instruction->reference];
-		if (!accel_ir_operand(
-			instruction,
-			0,
-			defined_value_count,
-			value_type,
-			ACCEL_IR_INDEX_U32)) {
+		if (!accel_ir_operand(instruction,
+				      0,
+				      defined_value_count,
+				      value_type,
+				      ACCEL_IR_INDEX_U32)) {
 			return false;
 		}
-		if (!accel_ir_operand(
-			instruction,
-			1,
-			defined_value_count,
-			value_type,
-			buffer_type)) {
+
+		if (!accel_ir_operand(instruction,
+				      1,
+				      defined_value_count,
+				      value_type,
+				      buffer_type)) {
 			return false;
 		}
 
@@ -567,12 +560,11 @@ accel_ir_validate_input(
 			return false;
 		if (instruction->reference == ACCEL_IR_REFERENCE_NONE)
 			return false;
-		if (!accel_ir_operand(
-			instruction,
-			0,
-			defined_value_count,
-			value_type,
-			ACCEL_IR_I32)) {
+		if (!accel_ir_operand(instruction,
+				      0,
+				      defined_value_count,
+				      value_type,
+				      ACCEL_IR_I32)) {
 			return false;
 		}
 
@@ -596,49 +588,43 @@ accel_ir_validate_input(
 	case ACCEL_IR_BIT_XOR:
 	case ACCEL_IR_SHIFT_LEFT:
 	case ACCEL_IR_SHIFT_RIGHT_LOGICAL:
-		return accel_ir_validate_arithmetic(
-			instruction,
-			defined_value_count,
-			value_type);
+		return accel_ir_validate_arithmetic(instruction, defined_value_count, value_type);
 	case ACCEL_IR_COMPARE_EQ:
 	case ACCEL_IR_COMPARE_NE:
 	case ACCEL_IR_COMPARE_LT:
 	case ACCEL_IR_COMPARE_LTE:
 	case ACCEL_IR_COMPARE_GT:
 	case ACCEL_IR_COMPARE_GTE:
-		return accel_ir_validate_comparison(
-			instruction,
-			defined_value_count,
-			value_type);
+		return accel_ir_validate_comparison(instruction, defined_value_count, value_type);
 	case ACCEL_IR_SELECT:
 		if (!accel_ir_result(instruction, defined_value_count, true))
 			return false;
 		if (!accel_ir_scalar_type_valid(instruction->result_type))
 			return false;
-		if (!accel_ir_operand(
-			instruction,
-			0,
-			defined_value_count,
-			value_type,
-			ACCEL_IR_BOOL)) {
+		if (!accel_ir_operand(instruction,
+				      0,
+				      defined_value_count,
+				      value_type,
+				      ACCEL_IR_BOOL)) {
 			return false;
 		}
-		if (!accel_ir_operand(
-			instruction,
-			1,
-			defined_value_count,
-			value_type,
-			instruction->result_type)) {
+
+		if (!accel_ir_operand(instruction,
+				      1,
+				      defined_value_count,
+				      value_type,
+				      instruction->result_type)) {
 			return false;
 		}
-		if (!accel_ir_operand(
-			instruction,
-			2,
-			defined_value_count,
-			value_type,
-			instruction->result_type)) {
+
+		if (!accel_ir_operand(instruction,
+				      2,
+				      defined_value_count,
+				      value_type,
+				      instruction->result_type)) {
 			return false;
 		}
+
 		if (instruction->reference != ACCEL_IR_REFERENCE_NONE)
 			return false;
 
@@ -660,22 +646,22 @@ accel_ir_validate_arithmetic(
 
 	if (!accel_ir_result(instruction, defined_value_count, true))
 		return false;
-	if (!accel_ir_operand(
-		instruction,
-		0,
-		defined_value_count,
-		value_type,
-		ACCEL_IR_VOID)) {
+	if (!accel_ir_operand(instruction,
+			      0,
+			      defined_value_count,
+			      value_type,
+			      ACCEL_IR_VOID)) {
 		return false;
 	}
-	if (!accel_ir_operand(
-		instruction,
-		1,
-		defined_value_count,
-		value_type,
-		ACCEL_IR_VOID)) {
+
+	if (!accel_ir_operand(instruction,
+			      1,
+			      defined_value_count,
+			      value_type,
+			      ACCEL_IR_VOID)) {
 		return false;
 	}
+
 	if (!accel_ir_unused_operand(instruction, 2))
 		return false;
 	if (instruction->reference != ACCEL_IR_REFERENCE_NONE)
@@ -689,6 +675,7 @@ accel_ir_validate_arithmetic(
 		    instruction->opcode != ACCEL_IR_SUB) {
 			return false;
 		}
+
 		if (first_type != ACCEL_IR_INDEX_U32)
 			return false;
 		if (second_type != ACCEL_IR_I32)
@@ -733,22 +720,22 @@ accel_ir_validate_comparison(
 		return false;
 	if (instruction->result_type != ACCEL_IR_BOOL)
 		return false;
-	if (!accel_ir_operand(
-		instruction,
-		0,
-		defined_value_count,
-		value_type,
-		ACCEL_IR_VOID)) {
+	if (!accel_ir_operand(instruction,
+			      0,
+			      defined_value_count,
+			      value_type,
+			      ACCEL_IR_VOID)) {
 		return false;
 	}
-	if (!accel_ir_operand(
-		instruction,
-		1,
-		defined_value_count,
-		value_type,
-		ACCEL_IR_VOID)) {
+
+	if (!accel_ir_operand(instruction,
+			      1,
+			      defined_value_count,
+			      value_type,
+			      ACCEL_IR_VOID)) {
 		return false;
 	}
+
 	if (!accel_ir_unused_operand(instruction, 2))
 		return false;
 	if (instruction->reference != ACCEL_IR_REFERENCE_NONE)

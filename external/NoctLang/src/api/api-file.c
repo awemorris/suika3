@@ -933,13 +933,12 @@ noct_register_api_file(
 		}
 
 		/* Registers the native function as a global value. */
-		if (!noct_register_cfunc(
-			env,
-			ffi_items[i].global_name,
-			ffi_items[i].param_count,
-			ffi_items[i].param,
-			cfunc,
-			NULL)) {
+		if (!noct_register_cfunc(env,
+					 ffi_items[i].global_name,
+					 ffi_items[i].param_count,
+					 ffi_items[i].param,
+					 cfunc,
+					 NULL)) {
 			return false;
 		}
 
@@ -948,11 +947,7 @@ noct_register_api_file(
 			return false;
 
 		/* Publishes the function in its package dictionary. */
-		if (!noct_set_dict_elem_cstr(
-			env,
-			package,
-			ffi_items[i].field_name,
-			&funcval)) {
+		if (!noct_set_dict_elem_cstr(env, package, ffi_items[i].field_name, &funcval)) {
 			return false;
 		}
 	}
@@ -1119,58 +1114,33 @@ fileutil_try_read_pinned(
 	/* Opens the requested path. */
 	file = fopen(path_s, "rb");
 	if (file == NULL) {
-		result = fileutil_try_read_finish(
-			env,
-			ret,
-			file,
-			NULL,
-			false);
+		result = fileutil_try_read_finish(env, ret, file, NULL, false);
 		return result;
 	}
 
 	/* Seeks to the end of the file. */
 	if (fseek(file, 0, SEEK_END) != 0) {
-		result = fileutil_try_read_finish(
-			env,
-			ret,
-			file,
-			NULL,
-			false);
+		result = fileutil_try_read_finish(env, ret, file, NULL, false);
 		return result;
 	}
 
 	/* Reads the file extent. */
 	size = ftell(file);
 	if (size < 0) {
-		result = fileutil_try_read_finish(
-			env,
-			ret,
-			file,
-			NULL,
-			false);
+		result = fileutil_try_read_finish(env, ret, file, NULL, false);
 		return result;
 	}
 
 	/* Returns to the start of the file. */
 	if (fseek(file, 0, SEEK_SET) != 0) {
-		result = fileutil_try_read_finish(
-			env,
-			ret,
-			file,
-			NULL,
-			false);
+		result = fileutil_try_read_finish(env, ret, file, NULL, false);
 		return result;
 	}
 
 	/* Allocates the text buffer. */
 	buf = noct_malloc((size_t)size + 1);
 	if (buf == NULL) {
-		result = fileutil_try_read_finish(
-			env,
-			ret,
-			file,
-			buf,
-			false);
+		result = fileutil_try_read_finish(env, ret, file, buf, false);
 		return result;
 	}
 
@@ -1178,12 +1148,7 @@ fileutil_try_read_pinned(
 	if (size > 0) {
 		actual = fread(buf, 1, (size_t)size, file);
 		if (actual != (size_t)size) {
-			result = fileutil_try_read_finish(
-				env,
-				ret,
-				file,
-				buf,
-				false);
+			result = fileutil_try_read_finish(env, ret, file, buf, false);
 			return result;
 		}
 	}
@@ -1192,12 +1157,7 @@ fileutil_try_read_pinned(
 	buf[size] = '\0';
 
 	/* Publishes and releases the successfully read text. */
-	result = fileutil_try_read_finish(
-		env,
-		ret,
-		file,
-		buf,
-		true);
+	result = fileutil_try_read_finish(env, ret, file, buf, true);
 
 	/* Reports the return-value publication result. */
 	return result;
@@ -1378,11 +1338,7 @@ fileutil_get_mapping(
 		return false;
 
 	/* Reads its native ownership metadata. */
-	if (!noct_get_packed_native_pointer(
-		env,
-		value,
-		&native_pointer,
-		&native_finalizer)) {
+	if (!noct_get_packed_native_pointer(env, value, &native_pointer, &native_finalizer)) {
 		return false;
 	}
 
@@ -1474,40 +1430,37 @@ cfunc_FileUtil_mmap_impl(
 	bool result;
 
 	/* Roots all arguments and the return value during mapping. */
-	if (!noct_pin_local(
-		env,
-		6,
-		&path,
-		&offset_value,
-		&size_value,
-		&read_value,
-		&write_value,
-		&ret)) {
+	if (!noct_pin_local(env,
+			    6,
+			    &path,
+			    &offset_value,
+			    &size_value,
+			    &read_value,
+			    &write_value,
+			    &ret)) {
 		return false;
 	}
 
 	/* Creates the mapping while all Noct values remain rooted. */
-	result = fileutil_mmap_pinned(
-		env,
-		packed_type,
-		element_width,
-		&path,
-		&offset_value,
-		&size_value,
-		&read_value,
-		&write_value,
-		&ret);
+	result = fileutil_mmap_pinned(env,
+				      packed_type,
+				      element_width,
+				      &path,
+				      &offset_value,
+				      &size_value,
+				      &read_value,
+				      &write_value,
+				      &ret);
 
 	/* Releases the temporary roots. */
-	(void)noct_unpin_local(
-		env,
-		6,
-		&path,
-		&offset_value,
-		&size_value,
-		&read_value,
-		&write_value,
-		&ret);
+	(void)noct_unpin_local(env,
+			       6,
+			       &path,
+			       &offset_value,
+			       &size_value,
+			       &read_value,
+			       &write_value,
+			       &ret);
 
 	/* Reports the mapping result. */
 	return result;
@@ -1591,11 +1544,7 @@ fileutil_mmap_pinned(
 		return false;
 
 	/* Reads the requested mapping size. */
-	if (!fileutil_get_nonnegative_u64(
-		env,
-		2,
-		size_value,
-		&requested_size)) {
+	if (!fileutil_get_nonnegative_u64(env, 2, size_value, &requested_size)) {
 		return false;
 	}
 
@@ -1680,20 +1629,13 @@ fileutil_mmap_pinned(
 	/* Opens the source file with the requested access. */
 	work.fd = open(path_s, allow_write ? O_RDWR : O_RDONLY);
 	if (work.fd < 0) {
-		noct_error(
-			env,
-			N_TR("Cannot open file %s for mapping: %s"),
-			path_s,
-			strerror(errno));
+		noct_error(env, N_TR("Cannot open file %s for mapping: %s"), path_s, strerror(errno));
 		return false;
 	}
 
 	/* Reads the source file metadata. */
 	if (fstat(work.fd, &st) != 0) {
-		noct_error(
-			env,
-			N_TR("Cannot determine mapped file size: %s"),
-			strerror(errno));
+		noct_error(env, N_TR("Cannot determine mapped file size: %s"), strerror(errno));
 		file_mapping_work_cleanup(&work);
 		return false;
 	}
@@ -1716,20 +1658,10 @@ fileutil_mmap_pinned(
 
 	/* Maps the requested file range. */
 	prot = PROT_READ | (allow_write ? PROT_WRITE : 0);
-	work.mapping->mapped_base = mmap(
-		NULL,
-		map_length,
-		prot,
-		MAP_SHARED,
-		work.fd,
-		os_offset);
+	work.mapping->mapped_base = mmap(NULL, map_length, prot, MAP_SHARED, work.fd, os_offset);
 	if (work.mapping->mapped_base == MAP_FAILED) {
 		work.mapping->mapped_base = NULL;
-		noct_error(
-			env,
-			N_TR("Cannot map file %s: %s"),
-			path_s,
-			strerror(errno));
+		noct_error(env, N_TR("Cannot map file %s: %s"), path_s, strerror(errno));
 		file_mapping_work_cleanup(&work);
 		return false;
 	}
@@ -1761,29 +1693,26 @@ fileutil_mmap_pinned(
 
 	/* Opens the source file with the requested access. */
 	file_access = GENERIC_READ | (allow_write ? GENERIC_WRITE : 0);
-	work.mapping->file_handle = CreateFileA(
-		path_s,
-		file_access,
-		FILE_SHARE_READ | FILE_SHARE_WRITE,
-		NULL,
-		OPEN_EXISTING,
-		FILE_ATTRIBUTE_NORMAL,
-		NULL);
+	work.mapping->file_handle = CreateFileA(path_s,
+						file_access,
+						FILE_SHARE_READ | FILE_SHARE_WRITE,
+						NULL,
+						OPEN_EXISTING,
+						FILE_ATTRIBUTE_NORMAL,
+						NULL);
 	if (work.mapping->file_handle == INVALID_HANDLE_VALUE) {
-		noct_error(
-			env,
-			N_TR("Cannot open file for mapping (Windows error %lu)."),
-			(unsigned long)GetLastError());
+		noct_error(env,
+			   N_TR("Cannot open file for mapping (Windows error %lu)."),
+			   (unsigned long)GetLastError());
 		file_mapping_work_cleanup(&work);
 		return false;
 	}
 
 	/* Reads the source file extent. */
 	if (!GetFileSizeEx(work.mapping->file_handle, &file_size)) {
-		noct_error(
-			env,
-			N_TR("Cannot determine mapped file size (Windows error %lu)."),
-			(unsigned long)GetLastError());
+		noct_error(env,
+			   N_TR("Cannot determine mapped file size (Windows error %lu)."),
+			   (unsigned long)GetLastError());
 		file_mapping_work_cleanup(&work);
 		return false;
 	}
@@ -1798,18 +1727,14 @@ fileutil_mmap_pinned(
 
 	/* Creates the Windows mapping object. */
 	protect = allow_write ? PAGE_READWRITE : PAGE_READONLY;
-	work.mapping->mapping_handle = CreateFileMappingA(
-		work.mapping->file_handle,
-		NULL,
-		protect,
-		0,
-		0,
-		NULL);
+	work.mapping->mapping_handle = CreateFileMappingA(work.mapping->file_handle,
+							  NULL,
+							  protect,
+							  0,
+							  0,
+							  NULL);
 	if (work.mapping->mapping_handle == NULL) {
-		noct_error(
-			env,
-			N_TR("Cannot create file mapping (Windows error %lu)."),
-			(unsigned long)GetLastError());
+		noct_error(env, N_TR("Cannot create file mapping (Windows error %lu)."), (unsigned long)GetLastError());
 		file_mapping_work_cleanup(&work);
 		return false;
 	}
@@ -1817,17 +1742,13 @@ fileutil_mmap_pinned(
 	/* Maps the requested Windows file view. */
 	os_offset.QuadPart = map_offset;
 	view_access = allow_write ? FILE_MAP_WRITE : FILE_MAP_READ;
-	work.mapping->mapped_base = MapViewOfFile(
-		work.mapping->mapping_handle,
-		view_access,
-		os_offset.HighPart,
-		os_offset.LowPart,
-		map_length);
+	work.mapping->mapped_base = MapViewOfFile(work.mapping->mapping_handle,
+						  view_access,
+						  os_offset.HighPart,
+						  os_offset.LowPart,
+						  map_length);
 	if (work.mapping->mapped_base == NULL) {
-		noct_error(
-			env,
-			N_TR("Cannot map file view (Windows error %lu)."),
-			(unsigned long)GetLastError());
+		noct_error(env, N_TR("Cannot map file view (Windows error %lu)."), (unsigned long)GetLastError());
 		file_mapping_work_cleanup(&work);
 		return false;
 	}
@@ -1842,15 +1763,14 @@ fileutil_mmap_pinned(
 	work.mapping->allow_write = allow_write;
 
 	/* Wraps the native mapping in the requested Packed type. */
-	if (!noct_make_packed(
-		env,
-		ret,
-		packed_type,
-		(size_t)requested_size,
-		elem_count,
-		(char *)work.mapping->mapped_base + work.mapping->delta,
-		work.mapping,
-		file_mapping_finalizer)) {
+	if (!noct_make_packed(env,
+			      ret,
+			      packed_type,
+			      (size_t)requested_size,
+			      elem_count,
+			      (char *)work.mapping->mapped_base + work.mapping->delta,
+			      work.mapping,
+			      file_mapping_finalizer)) {
 		file_mapping_work_cleanup(&work);
 		return false;
 	}
@@ -1953,20 +1873,14 @@ cfunc_FileUtil_mflush(
 #if defined(NOCT_TARGET_POSIX)
 	/* Flushes the complete POSIX mapping. */
 	if (msync(mapping->mapped_base, mapping->mapped_length, MS_SYNC) != 0) {
-		noct_error(
-			env,
-			N_TR("Cannot flush file mapping: %s"),
-			strerror(errno));
+		noct_error(env, N_TR("Cannot flush file mapping: %s"), strerror(errno));
 		(void)noct_unpin_local(env, 2, &value, &ret);
 		return false;
 	}
 #elif defined(NOCT_TARGET_WINDOWS)
 	/* Flushes the complete Windows mapping view. */
 	if (!FlushViewOfFile(mapping->mapped_base, mapping->mapped_length)) {
-		noct_error(
-			env,
-			N_TR("Cannot flush file mapping (Windows error %lu)."),
-			(unsigned long)GetLastError());
+		noct_error(env, N_TR("Cannot flush file mapping (Windows error %lu)."), (unsigned long)GetLastError());
 		(void)noct_unpin_local(env, 2, &value, &ret);
 		return false;
 	}
@@ -1975,10 +1889,9 @@ cfunc_FileUtil_mflush(
 	if (mapping->allow_write) {
 		/* Flushes the backing handle after flushing the view. */
 		if (!FlushFileBuffers(mapping->file_handle)) {
-			noct_error(
-				env,
-				N_TR("Cannot flush mapped file (Windows error %lu)."),
-				(unsigned long)GetLastError());
+			noct_error(env,
+				   N_TR("Cannot flush mapped file (Windows error %lu)."),
+				   (unsigned long)GetLastError());
 			(void)noct_unpin_local(env, 2, &value, &ret);
 			return false;
 		}
@@ -2026,10 +1939,7 @@ cfunc_FileUtil_munmap(
 #if defined(NOCT_TARGET_POSIX)
 	/* Releases the POSIX mapping view. */
 	if (munmap(mapping->mapped_base, mapping->mapped_length) != 0) {
-		noct_error(
-			env,
-			N_TR("Cannot unmap file mapping: %s"),
-			strerror(errno));
+		noct_error(env, N_TR("Cannot unmap file mapping: %s"), strerror(errno));
 		(void)noct_unpin_local(env, 2, &value, &ret);
 		return false;
 	}
@@ -2037,10 +1947,7 @@ cfunc_FileUtil_munmap(
 #elif defined(NOCT_TARGET_WINDOWS)
 	/* Releases the Windows mapping view. */
 	if (!UnmapViewOfFile(mapping->mapped_base)) {
-		noct_error(
-			env,
-			N_TR("Cannot unmap file view (Windows error %lu)."),
-			(unsigned long)GetLastError());
+		noct_error(env, N_TR("Cannot unmap file view (Windows error %lu)."), (unsigned long)GetLastError());
 		(void)noct_unpin_local(env, 2, &value, &ret);
 		return false;
 	}
@@ -2089,11 +1996,7 @@ get_file(
 	void (*finalizer)(void *);
 
 	/* Reads the dictionary native ownership record. */
-	if (!noct_get_dict_native_pointer(
-		env,
-		value,
-		&native_pointer,
-		&finalizer)) {
+	if (!noct_get_dict_native_pointer(env, value, &native_pointer, &finalizer)) {
 		return false;
 	}
 
@@ -2171,11 +2074,7 @@ file_open_failure(
 	/* Preserves finalizer ownership when clearing the native pointer fails. */
 	may_close = !state->installed;
 	if (state->installed) {
-		may_close = noct_set_dict_native_pointer(
-			env,
-			ret,
-			NULL,
-			NULL);
+		may_close = noct_set_dict_native_pointer(env, ret, NULL, NULL);
 	}
 
 	/* Releases ownership only when the dictionary no longer retains it. */
@@ -2261,11 +2160,7 @@ cfunc_File_open(
 	}
 
 	/* Transfers native ownership to the File dictionary. */
-	if (!noct_set_dict_native_pointer(
-		env,
-		&ret,
-		state.handle,
-		file_finalizer)) {
+	if (!noct_set_dict_native_pointer(env, &ret, state.handle, file_finalizer)) {
 		file_open_failure(env, &ret, &state);
 		(void)noct_unpin_local(env, 3, &path, &mode, &ret);
 		return false;
@@ -2317,11 +2212,7 @@ cfunc_File_close(
 	}
 
 	/* Reads the native ownership record. */
-	if (!noct_get_dict_native_pointer(
-		env,
-		&file_value,
-		&native_pointer,
-		&finalizer)) {
+	if (!noct_get_dict_native_pointer(env, &file_value, &native_pointer, &finalizer)) {
 		(void)noct_unpin_local(env, 2, &file_value, &ret);
 		return false;
 	}
@@ -2405,15 +2296,7 @@ cfunc_File_readExact(
 	}
 
 	/* Allocates the exact-size Packed return value. */
-	if (!noct_make_packed(
-		env,
-		&ret,
-		NOCT_PACKED_UINT8,
-		count,
-		count,
-		NULL,
-		NULL,
-		NULL)) {
+	if (!noct_make_packed(env, &ret, NOCT_PACKED_UINT8, count, count, NULL, NULL, NULL)) {
 		(void)noct_unpin_local(env, 3, &file_value, &count_value, &ret);
 		return false;
 	}
@@ -2467,109 +2350,91 @@ cfunc_File_writeAll(
 	bool result;
 
 	/* Roots the arguments and return value during the write. */
-	if (!noct_pin_local(
-		env,
-		5,
-		&file_value,
-		&bytes_value,
-		&offset_value,
-		&count_value,
-		&ret)) {
+	if (!noct_pin_local(env, 5, &file_value, &bytes_value, &offset_value, &count_value, &ret)) {
 		return false;
 	}
 
 	/* Reads the File dictionary argument. */
 	if (!noct_get_arg_check_dict(env, 0, &file_value)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
 	/* Reads the byte-buffer argument. */
-	if (!noct_get_arg_check_packed(
-		env,
-		1,
-		&bytes_value,
-		NOCT_PACKED_UINT8)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+	if (!noct_get_arg_check_packed(env, 1, &bytes_value, NOCT_PACKED_UINT8)) {
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
 	/* Reads the byte offset. */
 	if (!noct_get_arg_check_int_long(env, 2, &offset_value, &offset)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
 	/* Reads the byte count. */
 	if (!noct_get_arg_check_int_long(env, 3, &count_value, &count)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
 	/* Resolves the validated native stream. */
 	if (!get_file(env, &file_value, &file)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
 	/* Reads the Packed byte extent. */
 	if (!noct_get_packed_size(env, &bytes_value, &size)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
 	/* Resolves the Packed byte payload. */
 	if (!noct_get_packed_pointer(env, &bytes_value, &pointer)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
@@ -2585,37 +2450,31 @@ cfunc_File_writeAll(
 	    offset > size ||
 	    count > size - offset) {
 		noct_error(env, N_TR("File.writeAll range is out-of-bounds."));
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&bytes_value,
-			&offset_value,
-			&count_value,
-			&ret);
+		(void)noct_unpin_local(env,
+				       5,
+				       &file_value,
+				       &bytes_value,
+				       &offset_value,
+				       &count_value,
+				       &ret);
 		return false;
 	}
 
 	/* Writes the complete range across partial writes. */
 	written = 0;
 	while (written < count) {
-		actual = fwrite(
-			(const uint8_t *)pointer + offset + written,
-			1,
-			count - written,
-			file);
+		actual = fwrite((const uint8_t *)pointer + offset + written, 1, count - written, file);
 
 		/* Rejects a write that made no progress. */
 		if (actual == 0) {
 			noct_error(env, N_TR("File write error."));
-			(void)noct_unpin_local(
-				env,
-				5,
-				&file_value,
-				&bytes_value,
-				&offset_value,
-				&count_value,
-				&ret);
+			(void)noct_unpin_local(env,
+					       5,
+					       &file_value,
+					       &bytes_value,
+					       &offset_value,
+					       &count_value,
+					       &ret);
 			return false;
 		}
 		written += actual;
@@ -2625,14 +2484,7 @@ cfunc_File_writeAll(
 	result = noct_set_return_make_int(env, &ret, 0);
 
 	/* Releases the temporary roots. */
-	(void)noct_unpin_local(
-		env,
-		5,
-		&file_value,
-		&bytes_value,
-		&offset_value,
-		&count_value,
-		&ret);
+	(void)noct_unpin_local(env, 5, &file_value, &bytes_value, &offset_value, &count_value, &ret);
 
 	/* Reports the return-value publication result. */
 	return result;
@@ -2776,12 +2628,14 @@ cfunc_File_seek(
 		return false;
 	}
 
+#if LONG_MAX == 0x7fffffff
 	/* Rejects offsets outside the historical 32-bit range. */
 	if (offset > 0x7fffffffU) {
 		noct_error(env, N_TR("File seek error."));
 		(void)noct_unpin_local(env, 3, &file_value, &offset_value, &ret);
 		return false;
 	}
+#endif
 
 	/* Seeks to the requested absolute byte offset. */
 	if (fseek(file, (long)offset, SEEK_SET) != 0) {
@@ -2872,15 +2726,7 @@ cfunc_File_read(
 	}
 
 	/* Transfers the native buffer to a Packed value. */
-	if (!noct_make_packed(
-		env,
-		&ret,
-		NOCT_PACKED_UINT8,
-		actual,
-		actual,
-		buffer,
-		buffer,
-		noct_free)) {
+	if (!noct_make_packed(env, &ret, NOCT_PACKED_UINT8, actual, actual, buffer, buffer, noct_free)) {
 		noct_free(buffer);
 		(void)noct_unpin_local(env, 3, &file_value, &length_value, &ret);
 		return false;
@@ -2920,123 +2766,56 @@ cfunc_File_write(
 	bool result;
 
 	/* Roots the arguments and return value during the write. */
-	if (!noct_pin_local(
-		env,
-		5,
-		&file_value,
-		&data,
-		&offset_value,
-		&length_value,
-		&ret)) {
+	if (!noct_pin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret)) {
 		return false;
 	}
 
 	/* Reads the File dictionary argument. */
 	if (!noct_get_arg_check_dict(env, 0, &file_value)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
 	/* Reads the Packed byte-buffer argument. */
-	if (!noct_get_arg_check_packed(
-		env,
-		1,
-		&data,
-		NOCT_PACKED_UINT8)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+	if (!noct_get_arg_check_packed(env, 1, &data, NOCT_PACKED_UINT8)) {
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
 	/* Reads the Packed byte offset. */
 	if (!noct_get_arg_check_int_long(env, 2, &offset_value, &offset)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
 	/* Reads the requested byte count. */
 	if (!noct_get_arg_check_int_long(env, 3, &length_value, &length)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
 	/* Resolves the validated native stream. */
 	if (!get_file(env, &file_value, &file)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
 	/* Reads the Packed byte extent. */
 	if (!noct_get_packed_size(env, &data, &packed_size)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
 	/* Keeps the requested range within the Packed payload. */
 	if (offset > packed_size || length > packed_size - offset) {
 		noct_error(env, N_TR("Offset is out-of-range."));
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
 	/* Resolves the Packed byte payload. */
 	if (!noct_get_packed_pointer(env, &data, &buffer)) {
-		(void)noct_unpin_local(
-			env,
-			5,
-			&file_value,
-			&data,
-			&offset_value,
-			&length_value,
-			&ret);
+		(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 		return false;
 	}
 
@@ -3045,14 +2824,13 @@ cfunc_File_write(
 		actual = fwrite((char *)buffer + offset, 1, length, file);
 		if (actual != length) {
 			noct_error(env, N_TR("File write error."));
-			(void)noct_unpin_local(
-				env,
-				5,
-				&file_value,
-				&data,
-				&offset_value,
-				&length_value,
-				&ret);
+			(void)noct_unpin_local(env,
+					       5,
+					       &file_value,
+					       &data,
+					       &offset_value,
+					       &length_value,
+					       &ret);
 			return false;
 		}
 	}
@@ -3061,14 +2839,7 @@ cfunc_File_write(
 	result = noct_set_return_make_int(env, &ret, 1);
 
 	/* Releases the temporary roots. */
-	(void)noct_unpin_local(
-		env,
-		5,
-		&file_value,
-		&data,
-		&offset_value,
-		&length_value,
-		&ret);
+	(void)noct_unpin_local(env, 5, &file_value, &data, &offset_value, &length_value, &ret);
 
 	/* Reports the return-value publication result. */
 	return result;
@@ -3204,12 +2975,7 @@ cfunc_FileUtil_listDirectory(
 			}
 
 			/* Allocates the entry name with room for a directory suffix. */
-			(void)snprintf(
-				full_path,
-				sizeof(full_path),
-				"%s/%s",
-				path_s,
-				entry->d_name);
+			(void)snprintf(full_path, sizeof(full_path), "%s/%s", path_s, entry->d_name);
 			name_length = strlen(entry->d_name);
 			temporary_name = noct_malloc(name_length + 2);
 			if (temporary_name == NULL)
@@ -3227,9 +2993,7 @@ cfunc_FileUtil_listDirectory(
 			/* Grows the pointer array using the historical best-effort rule. */
 			if (list.count >= allocation) {
 				allocation = allocation == 0 ? 64 : allocation * 2;
-				resized_name = noct_realloc(
-					list.name,
-					sizeof(char *) * allocation);
+				resized_name = noct_realloc(list.name, sizeof(char *) * allocation);
 				if (resized_name == NULL) {
 					noct_free(temporary_name);
 					continue;
@@ -3419,9 +3183,7 @@ cfunc_FileUtil_readTextEucJp(
 			/* Emits a valid half-width katakana codepoint. */
 			if (second >= 0xA1 && second <= 0xDF) {
 				codepoint = 0xFF61 + (uint32_t)(second - 0xA1);
-				encoded_length = fileutil_utf8_encode(
-					codepoint,
-					out + output_index);
+				encoded_length = fileutil_utf8_encode(codepoint, out + output_index);
 				output_index += (size_t)encoded_length;
 				input_index += 2;
 				continue;
@@ -3445,9 +3207,7 @@ cfunc_FileUtil_readTextEucJp(
 				/* Substitutes the replacement character for an empty cell. */
 				if (codepoint == 0)
 					codepoint = 0xFFFD;
-				encoded_length = fileutil_utf8_encode(
-					codepoint,
-					out + output_index);
+				encoded_length = fileutil_utf8_encode(codepoint, out + output_index);
 				output_index += (size_t)encoded_length;
 				input_index += 2;
 				continue;
@@ -3455,9 +3215,7 @@ cfunc_FileUtil_readTextEucJp(
 		}
 
 		/* Replaces one undecodable byte. */
-		encoded_length = fileutil_utf8_encode(
-			0xFFFD,
-			out + output_index);
+		encoded_length = fileutil_utf8_encode(0xFFFD, out + output_index);
 		output_index += (size_t)encoded_length;
 		input_index++;
 	}
@@ -3869,26 +3627,14 @@ cfunc_FileUtil_readForEachLine(
 		/* Creates the callback argument string. */
 		if (!noct_make_string(env, &line, buffer)) {
 			(void)fclose(file);
-			(void)noct_unpin_local(
-				env,
-				4,
-				&path,
-				&function_value,
-				&line,
-				&ret);
+			(void)noct_unpin_local(env, 4, &path, &function_value, &line, &ret);
 			return false;
 		}
 
 		/* Invokes the callback with the line value. */
 		if (!noct_call(env, function, 1, &line, &ret)) {
 			(void)fclose(file);
-			(void)noct_unpin_local(
-				env,
-				4,
-				&path,
-				&function_value,
-				&line,
-				&ret);
+			(void)noct_unpin_local(env, 4, &path, &function_value, &line, &ret);
 			return false;
 		}
 	}

@@ -18,6 +18,9 @@
 #include <stdarg.h>
 #include <assert.h>
 
+/*
+ * Result of parsing a CLI optimization-level flag.
+ */
 enum cli_optimize_level_result {
 	CLI_OPTIMIZE_LEVEL_NOT_MATCHED,
 	CLI_OPTIMIZE_LEVEL_VALID,

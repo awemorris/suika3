@@ -14,6 +14,10 @@
 
 #include "lir.h"
 
+/*
+ * Serialized module unit holding its source name, required module names,
+ * and compiled LIR functions produced by the bytecode backend.
+ */
 struct bcback_module {
 	char *source;
 	uint32_t require_count;

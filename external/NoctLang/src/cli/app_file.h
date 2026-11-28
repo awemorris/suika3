@@ -14,6 +14,9 @@
 
 #include <noct/c89compat.h>
 
+/*
+ * One module entry to embed in an application container.
+ */
 struct bcback_app_module {
 	const char *logical_source;
 	const char *source_text;
@@ -21,6 +24,10 @@ struct bcback_app_module {
 	uint32_t bytecode_size;
 };
 
+/*
+ * Mapping from a required module name to its index in the container's
+ * module table.
+ */
 struct bcback_app_binding {
 	const char *module_name;
 	uint32_t module_index;

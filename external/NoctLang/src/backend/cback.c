@@ -25,29 +25,22 @@
 #include <assert.h>
 
 /*
- * False assertion
+ * False assertion sentinel.
  */
+#define NEVER_COME_HERE		0
 
-#define NEVER_COME_HERE	0
-
-/*
- * Constant
- */
-
+/* Maximum number of arguments supported by a translated call. */
 #define CBACK_ARG_MAX		32
 
-/*
- * Message
- */
-
-static const char BROKEN_BYTECODE[] = "Broken bytecode.";
+/* Maximum number of functions retained for AOT registration. */
+#define FUNC_MAX		4096
 
 /*
- * Translated function names.
+ * One translated Noct function recorded for AOT registration.
+ *
+ * Entries are appended as functions are translated and released together
+ * when the backend finalizes or restarts.
  */
-
-#define FUNC_MAX	4096
-
 struct c_func {
 	char *name;
 	char *c_name;
@@ -58,51 +51,48 @@ struct c_func {
 	void *fast_info;
 };
 
+/* Error message printed when bytecode decoding encounters a truncated stream. */
+static const char BROKEN_BYTECODE[] = "Broken bytecode.";
+
+/*
+ * Table of translated functions waiting to be emitted in init_aot_code().
+ *
+ * func_count tracks the number of valid entries in func_table and is reset to
+ * zero by cback_cleanup_func_table().
+ */
 static struct c_func func_table[FUNC_MAX];
 static uint32_t func_count;
 
 /*
- * Translation context.
+ * Output C source file stream.
+ *
+ * Opened by noct_cback_start() and closed by noct_cback_finalize(); NULL when
+ * no translation is active.
  */
-
 static FILE *fp;
 
-/* Optimization level for translated output. */
+/*
+ * Compiler optimization level applied to subsequent translations.
+ *
+ * Defaults to 1; also controls whether line-number comments are emitted.
+ */
 static int cback_optimize_level = 1;
+
+/* Whether OP_LINEINFO comments are emitted into the generated C output. */
 static bool cback_lineinfo = true;
+
+/* Whether SIMD diagnostic information is requested from the HIR optimizer. */
 static bool cback_simd_info;
 
 /*
- * Set the optimization level for subsequent translations.
- */
-void
-noct_cback_set_optimize_level(int level)
-{
-	cback_optimize_level = level;
-	cback_lineinfo = level == 0;
-}
-
-void
-noct_cback_set_lineinfo(bool enable)
-{
-	cback_lineinfo = enable;
-}
-
-void
-noct_cback_set_simd_info(bool enable)
-{
-	cback_simd_info = enable;
-}
-
-/*
- * Forward declaration
+ * Forward declarations.
  */
 static bool cback_translate_func(struct lir_func *func);
 static bool cback_visit_bytecode(struct lir_func *func);
 static char *cback_make_c_name(const char *name);
 static void cback_free_func_entry(struct c_func *func);
 static void cback_cleanup_func_table(void);
-
+static bool cback_visit_jmpiftrue_op(struct lir_func *func, uint32_t *pc);
 static bool cback_visit_op(struct lir_func *func, uint32_t *pc);
 static bool cback_write_aot_init(void);
 #if defined(NOCT_USE_OPTIMIZER)
@@ -111,14 +101,54 @@ static void cback_write_fast_signature_arrays(const struct fast_signature *signa
 #endif
 
 /*
- * Start the C backend.
+ * Set the optimization level for subsequent translations.
+ *
+ * Line information comments are enabled automatically at level 0.
+ */
+void
+noct_cback_set_optimize_level(
+	int level)
+{
+	/* Record the requested optimization level and update lineinfo default. */
+	cback_optimize_level = level;
+	cback_lineinfo = level == 0;
+}
+
+/*
+ * Enable or disable line-number comments in generated C output.
+ */
+void
+noct_cback_set_lineinfo(
+	bool enable)
+{
+	/* Store the caller's lineinfo preference. */
+	cback_lineinfo = enable;
+}
+
+/*
+ * Enable or disable SIMD diagnostic output during HIR optimization.
+ */
+void
+noct_cback_set_simd_info(
+	bool enable)
+{
+	/* Store the caller's SIMD diagnostic preference. */
+	cback_simd_info = enable;
+}
+
+/*
+ * Start the C backend and open the output C source file.
+ *
+ * Clears any leftover function entries and writes the runtime header include.
  */
 bool
 noct_cback_start(
 	const char *fname)
 {
+	/* Discard any entries left from an earlier translation session. */
 	cback_cleanup_func_table();
 
+	/* Open the destination C file for writing. */
 	fp = fopen(fname, "wb");
 	if (fp == NULL) {
 		printf(N_TR("Failed to open file \"%s\".\n"), fname);
@@ -130,130 +160,145 @@ noct_cback_start(
 	fprintf(fp, "#include <noct/executor.h>\n");
 	fprintf(fp, "\n");
 
+	/* Succeeded: output stream is ready for translated functions. */
 	return true;
 }
 
 /*
- * Add file to the C backend.
+ * Translate a Noct source buffer into C functions in the active output file.
+ *
+ * Parses the source, builds and optimizes HIR, lowers each function to LIR,
+ * and emits its C implementation.
  */
 bool
 noct_cback_translate(
 	const char *fname,
 	const char *data)
 {
-	uint32_t func_count, i;
+	uint32_t hfunc_count;
+	uint32_t i;
+	struct hir_block *hfunc;
+	struct lir_func *lfunc;
+	int require_count;
+	bool ok;
 
 	/* Propagate the optimization level to the compiler. */
 	lir_set_optimize_level(cback_optimize_level);
 	lir_set_lineinfo(cback_lineinfo);
 
-	/* Do parse, build AST. */
-	if (!ast_build(fname, data)) {
-		printf(N_TR("Error: %s:%d: %s\n"),
-		       ast_get_file_name(),
-		       ast_get_error_line(),
-		       ast_get_error_message());
+	/* Parse the source buffer into an AST. */
+	ok = ast_build(fname, data);
+	if (!ok) {
+		printf(N_TR("Error: %s:%d: %s\n"), ast_get_file_name(), ast_get_error_line(), ast_get_error_message());
 		return false;
 	}
-	if (ast_get_require_count() != 0) {
+
+	/* Reject require directives because AOT C translation links statically. */
+	require_count = ast_get_require_count();
+	if (require_count != 0) {
 		printf(N_TR("%s"), N_TR("Error: require is not supported by the C transpiler.\n"));
 		ast_cleanup();
 		return false;
 	}
 
-	/* Transform AST to HIR. */
-	if (!hir_build()) {
-		printf(N_TR("Error: %s:%d: %s\n"),
-		       hir_get_file_name(),
-		       hir_get_error_line(),
-		       hir_get_error_message());
+	/* Transform the AST into HIR. */
+	ok = hir_build();
+	if (!ok) {
+		printf(N_TR("Error: %s:%d: %s\n"), hir_get_file_name(), hir_get_error_line(), hir_get_error_message());
 		return false;
 	}
 
-	/* For each HIR function. */
-	func_count = hir_get_function_count();
-	for (i = 0; i < func_count; i++) {
-		struct hir_block *hfunc;
-		struct lir_func *lfunc;
-
+	/* Translate every HIR function into a C function. */
+	hfunc_count = hir_get_function_count();
+	for (i = 0; i < hfunc_count; i++) {
 		/* Run the HIR optimizer (ABCE; no-op below level 2). */
 		hfunc = hir_get_function(i);
-		if (!hir_optimize_func(
-			hfunc,
-			cback_optimize_level,
-			cback_simd_info,
-			NULL,
-			NULL)) {
+		ok = hir_optimize_func(hfunc, cback_optimize_level, cback_simd_info, NULL, NULL);
+		if (!ok) {
 			printf(N_TR("Error: %s\n"), hir_get_error_message());
 			return false;
 		}
 
 		/* Transform HIR to LIR (bytecode). */
-		if (!lir_build(hfunc, &lfunc)) {
-			printf(N_TR("Error: %s:%d: %s\n"),
-			       lir_get_file_name(),
-			       lir_get_error_line(),
-			       lir_get_error_message());
-			return false;;
+		ok = lir_build(hfunc, &lfunc);
+		if (!ok) {
+			printf(N_TR("Error: %s:%d: %s\n"), lir_get_file_name(), lir_get_error_line(), lir_get_error_message());
+			return false;
 		}
 
-		/* Put a C function. */
-		if (!cback_translate_func(lfunc))
+		/* Emit the C function for this LIR unit. */
+		ok = cback_translate_func(lfunc);
+		if (!ok)
 			return false;
 
-		/* Free a single LIR. */
+		/* Release the LIR unit now that its C code is written. */
 		lir_cleanup(lfunc);
 	}
 
-	/* Free intermediated. */
+	/* Release intermediate AST and HIR state for this source file. */
 	hir_cleanup();
 	ast_cleanup();
 
+	/* Succeeded: all functions in this file were emitted. */
 	return true;
 }
 
 /*
- * Put a finalization code for a plugin.
+ * Finalize the C backend and emit the AOT initialization entry point.
+ *
+ * Writes init_aot_code(), closes the output file, and frees retained metadata.
  */
 bool
 noct_cback_finalize(void)
 {
-	if (!cback_write_aot_init()) {
+	bool ok;
+
+	/* Emit the AOT function registration routine. */
+	ok = cback_write_aot_init();
+	if (!ok) {
 		cback_cleanup_func_table();
 		return false;
 	}
 
+	/* Close the output stream and release all function table entries. */
 	fclose(fp);
 	fp = NULL;
 	cback_cleanup_func_table();
 
+	/* Succeeded: generated C file is complete. */
 	return true;
 }
 
-/*
- * Translate LIR to C.
- */
+/* Translate one LIR function into a C function definition. */
 static bool
 cback_translate_func(
 	struct lir_func *func)
 {
 	struct c_func entry;
 	uint32_t i;
+	bool ok;
 
-	if (func_count >= FUNC_MAX || func->param_count > CBACK_ARG_MAX) {
+	/* Reject functions that exceed the static registration or parameter limits. */
+	if (func_count >= FUNC_MAX) {
+		printf(N_TR("Too many functions or function parameters.\n"));
+		return false;
+	}
+	if (func->param_count > CBACK_ARG_MAX) {
 		printf(N_TR("Too many functions or function parameters.\n"));
 		return false;
 	}
 
+	/* Clear the staging entry before populating its metadata. */
 	memset(&entry, 0, sizeof(entry));
 
+	/* Encode the Noct symbol name into a portable C identifier. */
 	entry.c_name = cback_make_c_name(func->func_name);
 	if (entry.c_name == NULL) {
 		printf(N_TR("Out of memory.\n"));
 		return false;
 	}
 
-	/* Save a function name. */
+	/* Copy the original Noct function name for runtime registration. */
 	entry.name = strdup(func->func_name);
 	if (entry.name == NULL) {
 		printf(N_TR("Out of memory.\n"));
@@ -261,6 +306,7 @@ cback_translate_func(
 		return false;
 	}
 
+	/* Record frame sizing and optimizer fast-path metadata. */
 	entry.param_count = func->param_count;
 	entry.tmpvar_size = func->tmpvar_size;
 	entry.is_fast = false;
@@ -268,6 +314,7 @@ cback_translate_func(
 #if defined(NOCT_USE_OPTIMIZER)
 	entry.is_fast = func->is_fast;
 	if (entry.is_fast) {
+		/* Clone the fast signature metadata so LIR can be freed immediately. */
 		entry.fast_info = fast_info_clone(func->fast_info);
 		if (entry.fast_info == NULL) {
 			printf(N_TR("Out of memory.\n"));
@@ -277,8 +324,9 @@ cback_translate_func(
 	}
 #endif
 
-	/* Save every parameter name. */
+	/* Copy every parameter name for runtime metadata registration. */
 	for (i = 0; i < func->param_count; i++) {
+		/* Duplicate the parameter name into the retained entry. */
 		entry.param_name[i] = strdup(func->param_name[i]);
 		if (entry.param_name[i] == NULL) {
 			printf(N_TR("Out of memory.\n"));
@@ -287,25 +335,28 @@ cback_translate_func(
 		}
 	}
 
-	/* Put a prologue code. */
+	/* Emit the C function header. */
 	fprintf(fp, "bool L_%s(struct rt_env *env)\n", entry.c_name);
 	fprintf(fp, "{\n");
 
-	/* Visit a bytecode array. */
-	if (!cback_visit_bytecode(func)) {
+	/* Translate the bytecode stream into C statements. */
+	ok = cback_visit_bytecode(func);
+	if (!ok) {
 		cback_free_func_entry(&entry);
 		return false;
 	}
 
-	/* Put an epilogue code. */
+	/* Emit the shared epilogue label and closing brace. */
 	fprintf(fp, "/* epilogue */\n");
 	fprintf(fp, "  L_pc_%d:\n", func->bytecode_size);
 	fprintf(fp, "    return true;\n");
 	fprintf(fp, "}\n\n");
 
+	/* Publish the completed entry to the registration table. */
 	func_table[func_count] = entry;
 	func_count++;
 
+	/* Succeeded: C function emitted and registered. */
 	return true;
 }
 
@@ -319,18 +370,25 @@ cback_make_c_name(
 	size_t i;
 	char *encoded;
 
+	/* Guard against integer overflow when computing the hex buffer size. */
 	len = strlen(name);
 	if (len > (SIZE_MAX - 2) / 2)
 		return NULL;
+
+	/* Allocate space for the 'f' prefix, two hex digits per byte, and NUL. */
 	encoded = malloc(len * 2 + 2);
 	if (encoded == NULL)
 		return NULL;
+
+	/* Encode each byte in hexadecimal after a leading identifier character. */
 	encoded[0] = 'f';
 	for (i = 0; i < len; i++) {
 		encoded[1 + i * 2] = hex[((unsigned char)name[i]) >> 4];
 		encoded[2 + i * 2] = hex[((unsigned char)name[i]) & 15];
 	}
 	encoded[1 + len * 2] = '\0';
+
+	/* Succeeded: caller owns the encoded identifier string. */
 	return encoded;
 }
 
@@ -341,6 +399,7 @@ cback_free_func_entry(
 {
 	uint32_t i;
 
+	/* Free the function and C identifier strings. */
 	free(func->name);
 	free(func->c_name);
 
@@ -349,8 +408,11 @@ cback_free_func_entry(
 		free(func->param_name[i]);
 
 #if defined(NOCT_USE_OPTIMIZER)
+	/* Release cloned optimizer fast-signature metadata. */
 	fast_info_free(func->fast_info);
 #endif
+
+	/* Clear the entry so stale pointers cannot be reused. */
 	memset(func, 0, sizeof(*func));
 }
 
@@ -364,125 +426,117 @@ cback_cleanup_func_table(void)
 	for (i = 0; i < func_count; i++)
 		cback_free_func_entry(&func_table[i]);
 
+	/* Reset the active table count. */
 	func_count = 0;
 }
 
-/* Visit a bytecode array. */
+/* Visit every instruction in a function's bytecode array. */
 static bool
 cback_visit_bytecode(
 	struct lir_func *func)
 {
 	uint32_t pc;
+	bool ok;
 
+	/* Decode and emit each instruction sequentially until bytecode_size. */
 	pc = 0;
 	while (pc < func->bytecode_size) {
-		if (!cback_visit_op(func, &pc))
+		/* Translate the instruction at the current program counter. */
+		ok = cback_visit_op(func, &pc);
+		if (!ok)
 			return false;
 	}
 
+	/* Succeeded: entire bytecode stream translated. */
 	return true;
 }
 
-/* Get a u8 from bytecode. */
-#define GET_U8(v) if (!cback_get_u8(func, pc, v)) return false
-static INLINE bool cback_get_u8(
-        struct lir_func *func,
-        uint32_t *pc,
-        int *val)
+/* Read an unsigned 8-bit operand from the bytecode stream. */
+static INLINE bool
+cback_get_u8(
+	struct lir_func *func,
+	uint32_t *pc,
+	int *val)
 {
-        if (*pc + 1 > func->bytecode_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
+	/* Verify that one byte remains in the bytecode buffer. */
+	if (*pc + 1 > func->bytecode_size) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        *val = func->bytecode[*pc];     
+	/* Decode the byte and advance the program counter. */
+	*val = func->bytecode[*pc];
+	*pc = *pc + 1;
 
-        *pc = *pc + 1;
-
-        return true;
+	/* Succeeded: operand stored in *val. */
+	return true;
 }
 
-#if 0
-/* Get a u16 from bytecode. */
-#define GET_U16(v) if (!cback_get_u16(func, pc, v)) return false
-static INLINE bool cback_get_u16(
-        struct lir_func *func,
-        uint32_t *pc,
-        int *val)
+/* Read a 16-bit temporary variable index and validate its slot range. */
+static INLINE bool
+cback_get_tmpvar(
+	struct lir_func *func,
+	uint32_t *pc,
+	int *val)
 {
-        if (*pc + 2 > func->bytecode_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
+	/* Verify that two bytes remain in the bytecode buffer. */
+	if (*pc + 2 > func->bytecode_size) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        *val = (int)(((uint32_t)func->bytecode[*pc] << 8) |
-		     (uint32_t)func->bytecode[*pc + 1]);
+	/* Decode the big-endian 16-bit temporary index and check bounds. */
+	*val = (int)(((uint32_t)func->bytecode[*pc] << 8) | (uint32_t)func->bytecode[*pc + 1]);
+	if ((uint32_t)*val >= (uint32_t)func->tmpvar_size) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        *pc = *pc + 2;
+	/* Advance past the two-byte operand. */
+	*pc = *pc + 2;
 
-        return true;
-}
-#endif
-
-/* Get a u16 tmpvar index from bytecode. */
-#define GET_TMPVAR(v) if (!cback_get_tmpvar(func, pc, v)) return false
-static INLINE bool cback_get_tmpvar(
-        struct lir_func *func,
-        uint32_t *pc,
-        int *val)
-{
-        if (*pc + 2 > func->bytecode_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
-
-        *val = (int)(((uint32_t)func->bytecode[*pc] << 8) |
-		     (uint32_t)func->bytecode[*pc + 1]);
-        if ((uint32_t)*val >= (uint32_t)func->tmpvar_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
-
-        *pc = *pc + 2;
-
-        return true;
+	/* Succeeded: validated tmpvar index stored in *val. */
+	return true;
 }
 
-/* Get a u32 from bytecode. */
-#define GET_U32(v) if (!cback_get_u32(func, pc, v)) return false
-static INLINE bool cback_get_u32(
-        struct lir_func *func,
-        uint32_t *pc,
-        uint32_t *val)
+/* Read an unsigned 32-bit operand from the bytecode stream. */
+static INLINE bool
+cback_get_u32(
+	struct lir_func *func,
+	uint32_t *pc,
+	uint32_t *val)
 {
-        if (*pc + 4 > func->bytecode_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
+	/* Verify that four bytes remain in the bytecode buffer. */
+	if (*pc + 4 > func->bytecode_size) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        *val = ((uint32_t)func->bytecode[*pc + 0] << 24) |
-               ((uint32_t)func->bytecode[*pc + 1] << 16) |
-               ((uint32_t)func->bytecode[*pc + 2] << 8) |
-                (uint32_t)func->bytecode[*pc + 3];
+	/* Decode the big-endian 32-bit word and advance the program counter. */
+	*val = ((uint32_t)func->bytecode[*pc + 0] << 24) |
+	       ((uint32_t)func->bytecode[*pc + 1] << 16) |
+	       ((uint32_t)func->bytecode[*pc + 2] << 8) |
+	       (uint32_t)func->bytecode[*pc + 3];
+	*pc = *pc + 4;
 
-        *pc = *pc + 4;
-
-        return true;
+	/* Succeeded: 32-bit value stored in *val. */
+	return true;
 }
 
-/* Get a u32 address from bytecode. */
-#define GET_U64(v) if (!cback_get_u64(func, pc, v)) return false
+/* Read an unsigned 64-bit operand from the bytecode stream. */
 static INLINE bool
 cback_get_u64(
 	struct lir_func *func,
 	uint32_t *pc,
 	uint64_t *val)
 {
+	/* Verify that eight bytes remain in the bytecode buffer. */
 	if (*pc + 8 > func->bytecode_size) {
 		puts(BROKEN_BYTECODE);
 		return false;
 	}
 
+	/* Decode the big-endian 64-bit word and advance the program counter. */
 	*val = (((uint64_t)func->bytecode[*pc]) << 56) |
 	       (((uint64_t)func->bytecode[*pc + 1]) << 48) |
 	       (((uint64_t)func->bytecode[*pc + 2]) << 40) |
@@ -493,124 +547,191 @@ cback_get_u64(
 	       ((uint64_t)func->bytecode[*pc + 7]);
 	*pc += 8;
 
+	/* Succeeded: 64-bit value stored in *val. */
 	return true;
 }
 
-#define GET_ADDR(v) if (!cback_get_addr(func, pc, v)) return false
-static INLINE bool cback_get_addr(
-        struct lir_func *func,
-        uint32_t *pc,
-        uint32_t *val)
+/* Read a 32-bit branch target address and validate its range. */
+static INLINE bool
+cback_get_addr(
+	struct lir_func *func,
+	uint32_t *pc,
+	uint32_t *val)
 {
-        if (*pc + 4 > func->bytecode_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
+	/* Verify that four bytes remain in the bytecode buffer. */
+	if (*pc + 4 > func->bytecode_size) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        *val = ((uint32_t)func->bytecode[*pc + 0] << 24) |
-               ((uint32_t)func->bytecode[*pc + 1] << 16) |
-               ((uint32_t)func->bytecode[*pc + 2] << 8) |
-                (uint32_t)func->bytecode[*pc + 3];
+	/* Decode the big-endian target offset and validate it against bytecode_size. */
+	*val = ((uint32_t)func->bytecode[*pc + 0] << 24) |
+	       ((uint32_t)func->bytecode[*pc + 1] << 16) |
+	       ((uint32_t)func->bytecode[*pc + 2] << 8) |
+	       (uint32_t)func->bytecode[*pc + 3];
+	if (*val > (uint32_t)func->bytecode_size + 1) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        if (*val > (uint32_t)func->bytecode_size + 1) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
+	/* Advance past the four-byte address operand. */
+	*pc = *pc + 4;
 
-        *pc = *pc + 4;
-
-        return true;
+	/* Succeeded: validated branch target stored in *val. */
+	return true;
 }
 
-/* Get a string from bytecode. */
-#define GET_STRING(s, l, h) if (!cback_get_string(func, pc, s, l, h)) return false
-static INLINE bool cback_get_string(
-        struct lir_func *func,
-        uint32_t *pc,
-        const char **s,
-        uint32_t *len,
-        uint32_t *hash)
+/* Read a length-prefixed, pre-hashed string constant from bytecode. */
+static INLINE bool
+cback_get_string(
+	struct lir_func *func,
+	uint32_t *pc,
+	const char **s,
+	uint32_t *len,
+	uint32_t *hash)
 {
-        if (*pc + 8 > func->bytecode_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
+	/* Verify that the length and hash header bytes are present. */
+	if (*pc + 8 > func->bytecode_size) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        *len = ((uint32_t)func->bytecode[*pc + 0] << 24) |
-                ((uint32_t)func->bytecode[*pc + 1] << 16) |
-                ((uint32_t)func->bytecode[*pc + 2] << 8) |
-                (uint32_t)func->bytecode[*pc + 3];
+	/* Decode the string byte length and precomputed hash. */
+	*len = ((uint32_t)func->bytecode[*pc + 0] << 24) |
+	       ((uint32_t)func->bytecode[*pc + 1] << 16) |
+	       ((uint32_t)func->bytecode[*pc + 2] << 8) |
+	       (uint32_t)func->bytecode[*pc + 3];
+	*hash = ((uint32_t)func->bytecode[*pc + 4] << 24) |
+		((uint32_t)func->bytecode[*pc + 5] << 16) |
+		((uint32_t)func->bytecode[*pc + 6] << 8) |
+		(uint32_t)func->bytecode[*pc + 7];
 
-        *hash = ((uint32_t)func->bytecode[*pc + 4] << 24) |
-                ((uint32_t)func->bytecode[*pc + 5] << 16) |
-                ((uint32_t)func->bytecode[*pc + 6] << 8) |
-                (uint32_t)func->bytecode[*pc + 7];
+	/* Verify that the string payload lies within the bytecode buffer. */
+	if ((uint32_t)*pc + 8 + *len > (uint32_t)func->bytecode_size) {
+		puts(BROKEN_BYTECODE);
+		return false;
+	}
 
-        if ((uint32_t)*pc + 8 + *len > (uint32_t)func->bytecode_size) {
-                puts(BROKEN_BYTECODE);
-                return false;
-        }
+	/* Point into the bytecode payload and advance past the string. */
+	*s = (const char *)&func->bytecode[*pc + 8];
+	*pc = *pc + 8 + *len;
 
-        *s = (const char *)&func->bytecode[*pc + 8];
-
-        *pc = *pc + 8 + *len;
-
-        return true;
+	/* Succeeded: string pointer, length, and hash populated. */
+	return true;
 }
 
-/* Put a label. */
-#define LABEL(pc) \
-	fprintf(fp, "  L_pc_%d:\n", (pc));
+/* Emit a unary runtime helper call for a destination and source tmpvar. */
+static INLINE bool
+cback_emit_unary_op(
+	struct lir_func *func,
+	uint32_t *pc,
+	const char *helper)
+{
+	int dst;
+	int src;
+	bool ok;
 
-/* Unary OP macro. */
-#define UNARY_OP(helper)						\
-	int dst, src;							\
-	GET_TMPVAR(&dst);						\
-	GET_TMPVAR(&src);						\
-	fprintf(fp, "    if (!" #helper "(env, %d, %d))", dst, src);	\
+	/* Read the destination tmpvar index. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
+
+	/* Read the source tmpvar index. */
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded runtime helper call. */
+	fprintf(fp, "    if (!%s(env, %d, %d))", helper, dst, src);
 	fprintf(fp, "        return false;\n");
 
-/* Binary OP macro. */
-#define BINARY_OP(helper)							\
-	int dst, src1, src2;							\
-	GET_TMPVAR(&dst);							\
-	GET_TMPVAR(&src1);							\
-	GET_TMPVAR(&src2);							\
-	fprintf(fp, "    if (!" #helper "(env, %d, %d, %d))", dst, src1, src2);	\
+	/* Succeeded: unary instruction emitted. */
+	return true;
+}
+
+/* Emit a binary runtime helper call for destination and two source tmpvars. */
+static INLINE bool
+cback_emit_binary_op(
+	struct lir_func *func,
+	uint32_t *pc,
+	const char *helper)
+{
+	int dst;
+	int src1;
+	int src2;
+	bool ok;
+
+	/* Read the destination tmpvar index. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
+
+	/* Read the first source tmpvar index. */
+	ok = cback_get_tmpvar(func, pc, &src1);
+	if (!ok)
+		return false;
+
+	/* Read the second source tmpvar index. */
+	ok = cback_get_tmpvar(func, pc, &src2);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded runtime helper call. */
+	fprintf(fp, "    if (!%s(env, %d, %d, %d))", helper, dst, src1, src2);
 	fprintf(fp, "        return false;\n");
 
-/* Visit a LOP_LINEINFO instruction. */
+	/* Succeeded: binary instruction emitted. */
+	return true;
+}
+
+/* Emit a source line-number comment for LOP_LINEINFO. */
 static INLINE bool
 cback_visit_lineinfo_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
 	uint32_t line;
+	bool ok;
 
-	GET_U32(&line);
+	/* Read the source line number from bytecode. */
+	ok = cback_get_u32(func, pc, &line);
+	if (!ok)
+		return false;
 
+	/* Emit the line marker comment into the generated C body. */
 	fprintf(fp, "/* line: %d */\n", line);
 
+	/* Succeeded: line comment emitted. */
 	return true;
 }
 
-/* Visit a LOP_ASSIGN instruction. */
+/* Emit a tmpvar-to-tmpvar copy for LOP_ASSIGN. */
 static INLINE bool
 cback_visit_assign_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, src;
+	int dst;
+	int src;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&src);
+	/* Read the destination and source tmpvar indices. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the direct slot assignment. */
 	fprintf(fp, "    env->frame->tmpvar[%d] = env->frame->tmpvar[%d];\n", dst, src);
 
+	/* Succeeded: assignment emitted. */
 	return true;
 }
 
-/* Visit a LOP_ICONST instruction. */
+/* Emit a 32-bit integer constant load for LOP_ICONST. */
 static INLINE bool
 cback_visit_iconst_op(
 	struct lir_func *func,
@@ -618,17 +739,26 @@ cback_visit_iconst_op(
 {
 	int dst;
 	uint32_t val;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_U32(&val);
+	/* Read the destination slot and immediate 32-bit integer value. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_u32(func, pc, &val);
+	if (!ok)
+		return false;
+
+	/* Emit the typed integer slot initialization. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
 	fprintf(fp, "    env->frame->tmpvar[%d].val.i = %d;\n", dst, val);
 
+	/* Succeeded: integer constant load emitted. */
 	return true;
 }
 
-/* Visit a LOP_FCONST instruction. */
+/* Emit a 32-bit float constant load for LOP_FCONST. */
 static INLINE bool
 cback_visit_fconst_op(
 	struct lir_func *func,
@@ -637,19 +767,29 @@ cback_visit_fconst_op(
 	int dst;
 	uint32_t raw;
 	float val;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_U32(&raw);
+	/* Read the destination slot and raw IEEE-754 float bits. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_u32(func, pc, &raw);
+	if (!ok)
+		return false;
+
+	/* Reinterpret the 32-bit bit pattern as a float literal. */
 	val = *(float *)&raw;
 
+	/* Emit the typed float slot initialization. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_FLOAT;\n", dst);
 	fprintf(fp, "    env->frame->tmpvar[%d].val.f = %ff;\n", dst, val);
 
+	/* Succeeded: float constant load emitted. */
 	return true;
 }
 
-/* Visit a LOP_SCONST instruction. */
+/* Emit a string constant construction for LOP_SCONST. */
 static INLINE bool
 cback_visit_sconst_op(
 	struct lir_func *func,
@@ -657,51 +797,72 @@ cback_visit_sconst_op(
 {
 	int dst;
 	const char *s;
-	uint32_t len, hash;
+	uint32_t len;
+	uint32_t hash;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_STRING(&s, &len, &hash);
+	/* Read the destination slot and pre-hashed string literal. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
+
+	ok = cback_get_string(func, pc, &s, &len, &hash);
+	if (!ok)
+		return false;
 
 	/* len includes the tail NUL, same as the interpreter passes. */
 	fprintf(fp, "    if (!noct_ex_make_string_with_hash(env, &env->frame->tmpvar[%d], \"%s\", %uU, 0x%08x))\n", dst, s, len, hash);
 	fprintf(fp, "        return false;\n");
 
+	/* Succeeded: string constant load emitted. */
 	return true;
 }
 
-/* Visit a LOP_ACONST instruction. */
+/* Emit an empty array allocation for LOP_ACONST. */
 static INLINE bool
 cback_visit_aconst_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
 	int dst;
+	bool ok;
 
-	GET_TMPVAR(&dst);
+	/* Read the destination tmpvar slot. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	/* Emit the guarded empty-array constructor call. */
 	fprintf(fp, "    if (!noct_ex_make_empty_array(env, &env->frame->tmpvar[%d]))\n", dst);
 	fprintf(fp, "        return false;\n");
 
+	/* Succeeded: empty array allocation emitted. */
 	return true;
 }
 
-/* Visit a LOP_DCONST instruction. */
+/* Emit an empty dictionary allocation for LOP_DCONST. */
 static INLINE bool
 cback_visit_dconst_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
 	int dst;
+	bool ok;
 
-	GET_TMPVAR(&dst);
+	/* Read the destination tmpvar slot. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	/* Emit the guarded empty-dictionary constructor call. */
 	fprintf(fp, "    if (!noct_ex_make_empty_dict(env, &env->frame->tmpvar[%d]))\n", dst);
 	fprintf(fp, "        return false;\n");
 
+	/* Succeeded: empty dictionary allocation emitted. */
 	return true;
 }
 
-/* Visit a LOP_INC instruction. */
+/* Emit an in-place integer increment for LOP_INC. */
 static INLINE bool
 cback_visit_inc_op(
 	struct lir_func *func,
@@ -709,248 +870,417 @@ cback_visit_inc_op(
 {
 	int dst;
 	int step;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_U8(&step);
+	/* Read the target tmpvar slot and immediate step count. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &step);
+	if (!ok)
+		return false;
 
 	/* In-place integer increment (same semantics as the interpreter). */
 	fprintf(fp, "    if (env->frame->tmpvar[%d].type != NOCT_VALUE_INT) return false;\n", dst);
 	fprintf(fp, "    env->frame->tmpvar[%d].val.i += %d;\n", dst, step);
 
+	/* Succeeded: increment emitted. */
 	return true;
 }
 
-/* Visit a LOP_ADD instruction. */
+/* Emit a dynamic addition helper call for LOP_ADD. */
 static INLINE bool
 cback_visit_add_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_add_helper);
+	bool ok;
+
+	/* Emit the binary addition helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_add_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: addition emitted. */
 	return true;
 }
 
-/* Visit a LOP_SUB instruction. */
+/* Emit a dynamic subtraction helper call for LOP_SUB. */
 static INLINE bool
 cback_visit_sub_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_sub_helper);
+	bool ok;
+
+	/* Emit the binary subtraction helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_sub_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: subtraction emitted. */
 	return true;
 }
 
-/* Visit a LOP_MUL instruction. */
+/* Emit a dynamic multiplication helper call for LOP_MUL. */
 static INLINE bool
 cback_visit_mul_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_mul_helper);
+	bool ok;
+
+	/* Emit the binary multiplication helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_mul_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: multiplication emitted. */
 	return true;
 }
 
-/* Visit a LOP_DIV instruction. */
+/* Emit a dynamic division helper call for LOP_DIV. */
 static INLINE bool
 cback_visit_div_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_div_helper);
+	bool ok;
+
+	/* Emit the binary division helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_div_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: division emitted. */
 	return true;
 }
 
-/* Visit a LOP_MOD instruction. */
+/* Emit a dynamic modulo helper call for LOP_MOD. */
 static INLINE bool
 cback_visit_mod_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_mod_helper);
+	bool ok;
+
+	/* Emit the binary modulo helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_mod_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: modulo emitted. */
 	return true;
 }
 
-/* Visit a LOP_AND instruction. */
+/* Emit a dynamic bitwise-AND helper call for LOP_AND. */
 static INLINE bool
 cback_visit_and_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_and_helper);
+	bool ok;
+
+	/* Emit the binary bitwise-AND helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_and_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: bitwise-AND emitted. */
 	return true;
 }
 
-/* Visit a LOP_OR instruction. */
+/* Emit a dynamic bitwise-OR helper call for LOP_OR. */
 static INLINE bool
 cback_visit_or_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_or_helper);
+	bool ok;
+
+	/* Emit the binary bitwise-OR helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_or_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: bitwise-OR emitted. */
 	return true;
 }
 
-/* Visit a LOP_XOR instruction. */
+/* Emit a dynamic bitwise-XOR helper call for LOP_XOR. */
 static INLINE bool
 cback_visit_xor_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_xor_helper);
+	bool ok;
+
+	/* Emit the binary bitwise-XOR helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_xor_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: bitwise-XOR emitted. */
 	return true;
 }
 
-/* Visit a LOP_XOR instruction. */
+/* Emit a dynamic left-shift helper call for LOP_SHL. */
 static INLINE bool
 cback_visit_shl_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_shl_helper);
+	bool ok;
+
+	/* Emit the binary left-shift helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_shl_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: left-shift emitted. */
 	return true;
 }
 
-/* Visit a LOP_XOR instruction. */
+/* Emit a dynamic right-shift helper call for LOP_SHR. */
 static INLINE bool
 cback_visit_shr_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_shr_helper);
+	bool ok;
+
+	/* Emit the binary right-shift helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_shr_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: right-shift emitted. */
 	return true;
 }
 
-/* Visit a LOP_NEG instruction. */
+/* Emit a unary negation helper call for LOP_NEG. */
 static INLINE bool
 cback_visit_neg_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	UNARY_OP(noct_ex_neg_helper);
+	bool ok;
+
+	/* Emit the unary negation helper. */
+	ok = cback_emit_unary_op(func, pc, "noct_ex_neg_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: negation emitted. */
 	return true;
 }
 
-/* Visit a LOP_NOT instruction. */
+/* Emit a unary logical-NOT helper call for LOP_NOT. */
 static INLINE bool
 cback_visit_not_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	UNARY_OP(noct_ex_not_helper);
+	bool ok;
+
+	/* Emit the unary logical-NOT helper. */
+	ok = cback_emit_unary_op(func, pc, "noct_ex_not_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: logical-NOT emitted. */
 	return true;
 }
 
-/* Visit a LOP_LT instruction. */
+/* Emit a less-than comparison helper call for LOP_LT. */
 static INLINE bool
 cback_visit_lt_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_lt_helper);
+	bool ok;
+
+	/* Emit the less-than comparison helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_lt_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: less-than emitted. */
 	return true;
 }
 
-/* Visit a LOP_LTE instruction. */
+/* Emit a less-or-equal comparison helper call for LOP_LTE. */
 static INLINE bool
 cback_visit_lte_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_lte_helper);
+	bool ok;
+
+	/* Emit the less-or-equal comparison helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_lte_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: less-or-equal emitted. */
 	return true;
 }
 
-/* Visit a LOP_GT instruction. */
+/* Emit a greater-than comparison helper call for LOP_GT. */
 static INLINE bool
 cback_visit_gt_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_gt_helper);
+	bool ok;
+
+	/* Emit the greater-than comparison helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_gt_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: greater-than emitted. */
 	return true;
 }
 
-/* Visit a LOP_GTE instruction. */
+/* Emit a greater-or-equal comparison helper call for LOP_GTE. */
 static INLINE bool
 cback_visit_gte_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_gte_helper);
+	bool ok;
+
+	/* Emit the greater-or-equal comparison helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_gte_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: greater-or-equal emitted. */
 	return true;
 }
 
-/* Visit a LOP_EQ instruction. */
+/* Emit an equality comparison helper call for LOP_EQ. */
 static INLINE bool
 cback_visit_eq_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_eq_helper);
+	bool ok;
+
+	/* Emit the equality comparison helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_eq_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: equality emitted. */
 	return true;
 }
 
-/* Visit a LOP_NEQ instruction. */
+/* Emit an inequality comparison helper call for LOP_NEQ. */
 static INLINE bool
 cback_visit_neq_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_neq_helper);
+	bool ok;
+
+	/* Emit the inequality comparison helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_neq_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: inequality emitted. */
 	return true;
 }
 
-/* Visit a LOP_STOREARRAY instruction. */
+/* Emit an indexed element store helper call for LOP_STOREARRAY. */
 static INLINE bool
 cback_visit_storearray_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_storearray_helper);
+	bool ok;
+
+	/* Emit the subscript store helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_storearray_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: array store emitted. */
 	return true;
 }
 
-/* Visit a LOP_LOADARRAY instruction. */
+/* Emit an indexed element load helper call for LOP_LOADARRAY. */
 static INLINE bool
 cback_visit_loadarray_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_loadarray_helper);
+	bool ok;
+
+	/* Emit the subscript load helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_loadarray_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: array load emitted. */
 	return true;
 }
 
-/* Visit a LOP_LEN instruction. */
+/* Emit a collection length query helper call for LOP_LEN. */
 static INLINE bool
 cback_visit_len_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	UNARY_OP(noct_ex_len_helper);
+	bool ok;
+
+	/* Emit the unary length helper. */
+	ok = cback_emit_unary_op(func, pc, "noct_ex_len_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: length query emitted. */
 	return true;
 }
 
-/* Visit a LOP_GETDICTKEYBYINDEX instruction. */
+/* Emit a dictionary key-by-index lookup helper call for LOP_GETDICTKEYBYINDEX. */
 static INLINE bool
 cback_visit_getdictkeybyindex_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_getdictkeybyindex_helper);
+	bool ok;
+
+	/* Emit the dictionary key lookup helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_getdictkeybyindex_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: dictionary key lookup emitted. */
 	return true;
 }
 
-/* Visit a LOP_GETDICTVALBYINDEX instruction. */
+/* Emit a dictionary value-by-index lookup helper call for LOP_GETDICTVALBYINDEX. */
 static INLINE bool
 cback_visit_getdictvalbyindex_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	BINARY_OP(noct_ex_getdictvalbyindex_helper);
+	bool ok;
+
+	/* Emit the dictionary value lookup helper. */
+	ok = cback_emit_binary_op(func, pc, "noct_ex_getdictvalbyindex_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: dictionary value lookup emitted. */
 	return true;
 }
 
-/* Visit a LOP_LOADYMBOL instruction. */
+/* Emit a symbol load helper call for LOP_LOADSYMBOL. */
 static INLINE bool
 cback_visit_loadsymbol_op(
 	struct lir_func *func,
@@ -958,81 +1288,125 @@ cback_visit_loadsymbol_op(
 {
 	int dst;
 	const char *symbol;
-	uint32_t len, hash;
+	uint32_t len;
+	uint32_t hash;
+	bool ok;
 
+	/* Read the destination slot and symbol name metadata. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
-	GET_TMPVAR(&dst);
-	GET_STRING(&symbol, &len, &hash);
+	ok = cback_get_string(func, pc, &symbol, &len, &hash);
+	if (!ok)
+		return false;
 
+	/* Emit the guarded symbol lookup helper call. */
 	fprintf(fp, "    if (!noct_ex_loadsymbol_helper(env, %d, \"%s\", %uu, %uu))\n", dst, symbol, len, hash);
 	fprintf(fp, "        return false;\n");
 
+	/* Succeeded: symbol load emitted. */
 	return true;
 }
 
-/* Visit a LOP_STORESYMBOL instruction. */
+/* Emit a symbol store helper call for LOP_STORESYMBOL. */
 static INLINE bool
 cback_visit_storesymbol_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
 	const char *symbol;
-	uint32_t len, hash;
+	uint32_t len;
+	uint32_t hash;
 	int src;
+	bool ok;
 
+	/* Read the symbol name metadata and source tmpvar slot. */
+	ok = cback_get_string(func, pc, &symbol, &len, &hash);
+	if (!ok)
+		return false;
 
-	GET_STRING(&symbol, &len, &hash);
-	GET_TMPVAR(&src);
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
 
+	/* Emit the guarded symbol store helper call. */
 	fprintf(fp, "    if (!noct_ex_storesymbol_helper(env, \"%s\", %uu, %uu, %d))\n", symbol, len, hash, src);
 	fprintf(fp, "        return false;\n");
 
+	/* Succeeded: symbol store emitted. */
 	return true;
 }
 
-/* Visit a LOP_LOADDOT instruction. */
+/* Emit a field load helper call for LOP_LOADDOT. */
 static INLINE bool
 cback_visit_loaddot_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, dict;
+	int dst;
+	int dict;
 	const char *field;
-	uint32_t len, hash;
+	uint32_t len;
+	uint32_t hash;
+	bool ok;
 
+	/* Read the destination slot, receiver slot, and field name metadata. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&dict);
-	GET_STRING(&field, &len, &hash);
+	ok = cback_get_tmpvar(func, pc, &dict);
+	if (!ok)
+		return false;
 
+	ok = cback_get_string(func, pc, &field, &len, &hash);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded field load helper call. */
 	fprintf(fp, "    if (!noct_ex_loaddot_helper(env, %d, %d, \"%s\", %uu, %uu))\n", dst, dict, field, len, hash);
 	fprintf(fp, "        return false;\n");
 
+	/* Succeeded: field load emitted. */
 	return true;
 }
 
-/* Visit a LOP_STOREDOT instruction. */
+/* Emit a field store helper call for LOP_STOREDOT. */
 static INLINE bool
 cback_visit_storedot_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int src, dict;
+	int src;
+	int dict;
 	const char *field;
-	uint32_t len, hash;
+	uint32_t len;
+	uint32_t hash;
+	bool ok;
 
+	/* Read the receiver slot, field name metadata, and source slot. */
+	ok = cback_get_tmpvar(func, pc, &dict);
+	if (!ok)
+		return false;
 
-	GET_TMPVAR(&dict);
-	GET_STRING(&field, &len, &hash);
-	GET_TMPVAR(&src);
+	ok = cback_get_string(func, pc, &field, &len, &hash);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded field store helper call. */
 	fprintf(fp, "    if (!noct_ex_storedot_helper(env, %d, \"%s\", %uu, %uu, %d))\n", dict, field, len, hash, src);
 	fprintf(fp, "        return false;\n");
 
+	/* Succeeded: field store emitted. */
 	return true;
 }
 
-/* Visit a LOP_CALL instruction. */
+/* Emit a function call helper invocation for LOP_CALL. */
 static INLINE bool
 cback_visit_call_op(
 	struct lir_func *func,
@@ -1044,29 +1418,47 @@ cback_visit_call_op(
 	int arg_tmpvar;
 	int arg[CBACK_ARG_MAX];
 	int i;
+	bool ok;
 
+	/* Read the destination slot, callee slot, and argument count. */
+	ok = cback_get_tmpvar(func, pc, &dst_tmpvar);
+	if (!ok)
+		return false;
 
-	GET_TMPVAR(&dst_tmpvar);
-	GET_TMPVAR(&func_tmpvar);
-	GET_U8(&arg_count);
+	ok = cback_get_tmpvar(func, pc, &func_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &arg_count);
+	if (!ok)
+		return false;
+
+	/* Read each argument tmpvar index in call order. */
 	for (i = 0; i < arg_count; i++) {
-		GET_TMPVAR(&arg_tmpvar);
+		/* Decode the next argument tmpvar slot. */
+		ok = cback_get_tmpvar(func, pc, &arg_tmpvar);
+		if (!ok)
+			return false;
+
 		arg[i] = arg_tmpvar;
 	}
 
+	/* Emit the argument array and guarded call helper invocation. */
 	fprintf(fp, "    {\n");
 	fprintf(fp, "        int arg[%d] = {", arg_count);
 	for (i = 0; i < arg_count; i++)
 		fprintf(fp, "%d,", arg[i]);
+
 	fprintf(fp, "};\n");
 	fprintf(fp, "        if (!noct_ex_call_helper(env, %d, %d, %d, arg))\n", dst_tmpvar, func_tmpvar, arg_count);
 	fprintf(fp, "            return false;\n");
 	fprintf(fp, "    }\n");
 
+	/* Succeeded: call instruction emitted. */
 	return true;
 }
 
-/* Visit a LOP_THISCALL instruction. */
+/* Emit a method call helper invocation for LOP_THISCALL. */
 static INLINE bool
 cback_visit_thiscall_op(
 	struct lir_func *func,
@@ -1079,44 +1471,72 @@ cback_visit_thiscall_op(
 	int arg_tmpvar;
 	int arg[CBACK_ARG_MAX];
 	int i;
+	bool ok;
 
-	GET_TMPVAR(&dst_tmpvar);
-	GET_TMPVAR(&obj_tmpvar);
-	GET_TMPVAR(&func_tmpvar);
-	GET_U8(&arg_count);
+	/* Read the destination slot, receiver slot, method slot, and arity. */
+	ok = cback_get_tmpvar(func, pc, &dst_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &obj_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &func_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &arg_count);
+	if (!ok)
+		return false;
+
+	/* Read each argument tmpvar index in call order. */
 	for (i = 0; i < arg_count; i++) {
-		GET_TMPVAR(&arg_tmpvar);
+		/* Decode the next argument tmpvar slot. */
+		ok = cback_get_tmpvar(func, pc, &arg_tmpvar);
+		if (!ok)
+			return false;
+
 		arg[i] = arg_tmpvar;
 	}
 
+	/* Emit the argument array and guarded method-call helper invocation. */
 	fprintf(fp, "    {\n");
 	fprintf(fp, "        int arg[%d] = {", arg_count);
 	for (i = 0; i < arg_count; i++)
 		fprintf(fp, "%d,", arg[i]);
+
 	fprintf(fp, "};\n");
 	fprintf(fp, "        if (!noct_ex_thiscall_helper(env, %d, %d, NULL, 0, %uu, %d, arg))\n", dst_tmpvar, obj_tmpvar, (uint32_t)func_tmpvar, arg_count);
 	fprintf(fp, "            return false;\n");
 	fprintf(fp, "    }\n");
 
+	/* Succeeded: method call instruction emitted. */
 	return true;
 }
 
-/* Visit a LOP_JMP instruction. */
-static inline bool
+/* Emit an unconditional branch for LOP_JMP. */
+static INLINE bool
 cback_visit_jmp_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
 	uint32_t target;
+	bool ok;
 
-	GET_ADDR(&target);
+	/* Read the target bytecode offset. */
+	ok = cback_get_addr(func, pc, &target);
+	if (!ok)
+		return false;
 
+	/* Emit the C goto to the target PC label. */
 	fprintf(fp, "    goto L_pc_%d;\n", target);
 
+	/* Succeeded: unconditional branch emitted. */
 	return true;
 }
 
-/* Visit a LOP_JMPIFTRUE instruction. */
+/* Emit a branch-if-nonzero for LOP_JMPIFTRUE and LOP_JMPIFEQ. */
 static bool
 cback_visit_jmpiftrue_op(
 	struct lir_func *func,
@@ -1124,17 +1544,26 @@ cback_visit_jmpiftrue_op(
 {
 	int src;
 	uint32_t target;
+	bool ok;
 
-	GET_TMPVAR(&src);
-	GET_ADDR(&target);
+	/* Read the condition tmpvar slot and branch target offset. */
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
 
+	ok = cback_get_addr(func, pc, &target);
+	if (!ok)
+		return false;
+
+	/* Emit the conditional goto when the integer flag is nonzero. */
 	fprintf(fp, "    if (env->frame->tmpvar[%d].val.i != 0)\n", src);
 	fprintf(fp, "        goto L_pc_%d;\n", target);
 
+	/* Succeeded: conditional true branch emitted. */
 	return true;
 }
 
-/* Visit a LOP_JMPIFFALSE instruction. */
+/* Emit a branch-if-zero for LOP_JMPIFFALSE. */
 static INLINE bool
 cback_visit_jmpiffalse_op(
 	struct lir_func *func,
@@ -1142,18 +1571,26 @@ cback_visit_jmpiffalse_op(
 {
 	int src;
 	uint32_t target;
+	bool ok;
 
-	GET_TMPVAR(&src);
-	GET_ADDR(&target);
+	/* Read the condition tmpvar slot and branch target offset. */
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
 
+	ok = cback_get_addr(func, pc, &target);
+	if (!ok)
+		return false;
+
+	/* Emit the conditional goto when the integer flag is zero. */
 	fprintf(fp, "    if (env->frame->tmpvar[%d].val.i == 0)\n", src);
 	fprintf(fp, "        goto L_pc_%d;\n", target);
 
+	/* Succeeded: conditional false branch emitted. */
 	return true;
 }
 
-/* Visit an instruction. */
-/* Visit a LOP_LICONST instruction. */
+/* Emit a 64-bit integer constant load for LOP_LICONST. */
 static INLINE bool
 cback_visit_liconst_op(
 	struct lir_func *func,
@@ -1161,17 +1598,26 @@ cback_visit_liconst_op(
 {
 	int dst;
 	uint64_t raw;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_U64(&raw);
+	/* Read the destination slot and immediate 64-bit integer value. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_u64(func, pc, &raw);
+	if (!ok)
+		return false;
+
+	/* Emit the typed 64-bit integer slot initialization. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_LONG;\n", dst);
 	fprintf(fp, "    env->frame->tmpvar[%d].val.l = (int64_t)%lldLL;\n", dst, (long long)(int64_t)raw);
 
+	/* Succeeded: 64-bit integer constant load emitted. */
 	return true;
 }
 
-/* Visit a LOP_LFCONST instruction. */
+/* Emit a 64-bit float constant load for LOP_LFCONST. */
 static INLINE bool
 cback_visit_lfconst_op(
 	struct lir_func *func,
@@ -1180,19 +1626,29 @@ cback_visit_lfconst_op(
 	int dst;
 	uint64_t raw;
 	double val;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_U64(&raw);
+	/* Read the destination slot and raw IEEE-754 double bits. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_u64(func, pc, &raw);
+	if (!ok)
+		return false;
+
+	/* Reinterpret the 64-bit bit pattern as a double literal. */
 	memcpy(&val, &raw, sizeof(double));
 
+	/* Emit the typed double slot initialization. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_DOUBLE;\n", dst);
 	fprintf(fp, "    env->frame->tmpvar[%d].val.lf = %.17g;\n", dst, val);
 
+	/* Succeeded: 64-bit float constant load emitted. */
 	return true;
 }
 
-/* Visit a LOP_SAFEPOINT instruction. */
+/* Emit a runtime safepoint poll for LOP_SAFEPOINT. */
 static INLINE bool
 cback_visit_safepoint_op(
 	struct lir_func *func,
@@ -1201,318 +1657,543 @@ cback_visit_safepoint_op(
 	UNUSED_PARAMETER(func);
 	UNUSED_PARAMETER(pc);
 
+	/* Emit the guarded safepoint poll helper call. */
 	fprintf(fp, "    if (!noct_ex_safepoint_helper(env)) return false;\n");
 
+	/* Succeeded: safepoint poll emitted. */
 	return true;
 }
 
-/* Visit a LOP_PBASE instruction. (ABCE) */
+/* Emit a Packed base-pointer extraction for LOP_PBASE. */
 static INLINE bool
 cback_visit_pbase_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, src;
+	int dst;
+	int src;
 	int base_id;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&src);
-	GET_U8(&base_id);
+	/* Read the destination slot, Packed source slot, and unused base ID. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &base_id);
+	if (!ok)
+		return false;
+
 	UNUSED_PARAMETER(base_id);
 
+	/* Emit the guarded base-pointer extraction helper call. */
 	fprintf(fp, "    if (!noct_ex_pbase_helper(env, %d, %d)) return false;\n", dst, src);
 
+	/* Succeeded: base-pointer extraction emitted. */
 	return true;
 }
 
-/* Visit a LOP_PLEN instruction. (ABCE) */
+/* Emit a Packed element-count extraction for LOP_PLEN. */
 static INLINE bool
 cback_visit_plen_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, src;
+	int dst;
+	int src;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&src);
+	/* Read the destination slot and Packed source slot. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded Packed length helper call. */
 	fprintf(fp, "    if (!noct_ex_plen_helper(env, %d, %d)) return false;\n", dst, src);
 
+	/* Succeeded: Packed length extraction emitted. */
 	return true;
 }
 
-/* Visit a LOP_PCHECK instruction. (ABCE) */
+/* Emit a Packed type and bounds check for LOP_PCHECK. */
 static INLINE bool
 cback_visit_pcheck_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, src, type;
+	int dst;
+	int src;
+	int type;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&src);
-	GET_U8(&type);
+	/* Read the destination slot, source slot, and expected element tag. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &type);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded Packed check helper call. */
 	fprintf(fp, "    if (!noct_ex_pcheck_helper(env, %d, %d, %d)) return false;\n", dst, src, type);
 
+	/* Succeeded: Packed check emitted. */
 	return true;
 }
 
-/* Visit a LOP_TYPEIS instruction. (ABCE) */
+/* Emit a runtime type predicate for LOP_TYPEIS. */
 static INLINE bool
 cback_visit_typeis_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, src, type;
+	int dst;
+	int src;
+	int type;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&src);
-	GET_U8(&type);
+	/* Read the destination slot, source slot, and target value type tag. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &type);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded type predicate helper call. */
 	fprintf(fp, "    if (!noct_ex_typeis_helper(env, %d, %d, %d)) return false;\n", dst, src, type);
 
+	/* Succeeded: type predicate emitted. */
 	return true;
 }
 
-/* Visit a LOP_PLOAD8U instruction. (ABCE: raw bounds-check-free load.) */
+/* Emit an unchecked unsigned 8-bit Packed load for LOP_PLOAD8U. */
 static INLINE bool
 cback_visit_pload8u_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, base, ofs;
+	int dst;
+	int base;
+	int ofs;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
+	/* Read the destination, base-pointer, and byte-offset tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	/* Emit the direct zero-extended 8-bit load. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
-	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const unsigned char *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n",
-		dst, base, ofs);
+	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const unsigned char *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n", dst, base, ofs);
 
+	/* Succeeded: unsigned 8-bit Packed load emitted. */
 	return true;
 }
 
-/* Visit a LOP_PSTORE8 instruction. (ABCE: raw bounds-check-free store.) */
+/* Emit an unchecked 8-bit Packed store for LOP_PSTORE8. */
 static INLINE bool
 cback_visit_pstore8_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int base, ofs, src;
+	int base;
+	int ofs;
+	int src;
+	bool ok;
 
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
-	GET_TMPVAR(&src);
+	/* Read the base-pointer, byte-offset, and source tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
 
-	fprintf(fp, "    *((unsigned char *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i) = (unsigned char)env->frame->tmpvar[%d].val.i;\n",
-		base, ofs, src);
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the direct 8-bit store. */
+	fprintf(fp, "    *((unsigned char *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i) = (unsigned char)env->frame->tmpvar[%d].val.i;\n", base, ofs, src);
+
+	/* Succeeded: 8-bit Packed store emitted. */
 	return true;
 }
 
-/* Visit a LOP_PLOAD8S instruction. (ABCE raw load.) */
+/* Emit an unchecked signed 8-bit Packed load for LOP_PLOAD8S. */
 static INLINE bool
 cback_visit_pload8s_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, base, ofs;
+	int dst;
+	int base;
+	int ofs;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
+	/* Read the destination, base-pointer, and byte-offset tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	/* Emit the direct sign-extended 8-bit load. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
-	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const int8_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n",
-		dst, base, ofs);
+	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const int8_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n", dst, base, ofs);
 
+	/* Succeeded: signed 8-bit Packed load emitted. */
 	return true;
 }
 
-/* Visit a LOP_PLOAD16U instruction. (ABCE raw load.) */
+/* Emit an unchecked unsigned 16-bit Packed load for LOP_PLOAD16U. */
 static INLINE bool
 cback_visit_pload16u_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, base, ofs;
+	int dst;
+	int base;
+	int ofs;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
+	/* Read the destination, base-pointer, and element-offset tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	/* Emit the direct zero-extended 16-bit load. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
-	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const uint16_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n",
-		dst, base, ofs);
+	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const uint16_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n", dst, base, ofs);
 
+	/* Succeeded: unsigned 16-bit Packed load emitted. */
 	return true;
 }
 
-/* Visit a LOP_PLOAD16S instruction. (ABCE raw load.) */
+/* Emit an unchecked signed 16-bit Packed load for LOP_PLOAD16S. */
 static INLINE bool
 cback_visit_pload16s_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, base, ofs;
+	int dst;
+	int base;
+	int ofs;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
+	/* Read the destination, base-pointer, and element-offset tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	/* Emit the direct sign-extended 16-bit load. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
-	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const int16_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n",
-		dst, base, ofs);
+	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const int16_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n", dst, base, ofs);
 
+	/* Succeeded: signed 16-bit Packed load emitted. */
 	return true;
 }
 
-/* Visit a LOP_PLOAD32 instruction. (ABCE raw load.) */
+/* Emit an unchecked signed 32-bit Packed load for LOP_PLOAD32. */
 static INLINE bool
 cback_visit_pload32_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, base, ofs;
+	int dst;
+	int base;
+	int ofs;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
+	/* Read the destination, base-pointer, and element-offset tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	/* Emit the direct 32-bit integer load. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
-	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const int32_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n",
-		dst, base, ofs);
+	fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int)*((const int32_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n", dst, base, ofs);
 
+	/* Succeeded: 32-bit Packed load emitted. */
 	return true;
 }
 
-/* Visit a LOP_PLOAD64 instruction. (ABCE raw load.) */
+/* Emit an unchecked signed 64-bit Packed load for LOP_PLOAD64. */
 static INLINE bool
 cback_visit_pload64_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, base, ofs;
+	int dst;
+	int base;
+	int ofs;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
+	/* Read the destination, base-pointer, and element-offset tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	/* Emit the direct 64-bit integer load. */
 	fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_LONG;\n", dst);
-	fprintf(fp, "    env->frame->tmpvar[%d].val.l = *((const int64_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n",
-		dst, base, ofs);
+	fprintf(fp, "    env->frame->tmpvar[%d].val.l = *((const int64_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i);\n", dst, base, ofs);
 
+	/* Succeeded: 64-bit Packed load emitted. */
 	return true;
 }
 
-/* Visit a LOP_PSTORE16 instruction. (ABCE raw store; int source.) */
+/* Emit an unchecked 16-bit Packed store for LOP_PSTORE16. */
 static INLINE bool
 cback_visit_pstore16_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int base, ofs, src;
+	int base;
+	int ofs;
+	int src;
+	bool ok;
 
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
-	GET_TMPVAR(&src);
+	/* Read the base-pointer, element-offset, and source tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
 
-	fprintf(fp, "    *((uint16_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i) = (uint16_t)env->frame->tmpvar[%d].val.i;\n",
-		base, ofs, src);
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the direct 16-bit store. */
+	fprintf(fp, "    *((uint16_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i) = (uint16_t)env->frame->tmpvar[%d].val.i;\n", base, ofs, src);
+
+	/* Succeeded: 16-bit Packed store emitted. */
 	return true;
 }
 
-/* Visit a LOP_PSTORE32 instruction. (ABCE raw store; int source.) */
+/* Emit an unchecked 32-bit Packed store for LOP_PSTORE32. */
 static INLINE bool
 cback_visit_pstore32_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int base, ofs, src;
+	int base;
+	int ofs;
+	int src;
+	bool ok;
 
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
-	GET_TMPVAR(&src);
+	/* Read the base-pointer, element-offset, and source tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
 
-	fprintf(fp, "    *((uint32_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i) = (uint32_t)env->frame->tmpvar[%d].val.i;\n",
-		base, ofs, src);
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the direct 32-bit store. */
+	fprintf(fp, "    *((uint32_t *)(intptr_t)env->frame->tmpvar[%d].val.l + env->frame->tmpvar[%d].val.i) = (uint32_t)env->frame->tmpvar[%d].val.i;\n", base, ofs, src);
+
+	/* Succeeded: 32-bit Packed store emitted. */
 	return true;
 }
 
-/* Visit a LOP_PSTORE64 instruction. (ABCE raw store; int/long source.) */
+/* Emit a 64-bit Packed store helper call for LOP_PSTORE64. */
 static INLINE bool
 cback_visit_pstore64_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int base, ofs, src;
+	int base;
+	int ofs;
+	int src;
+	bool ok;
 
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
-	GET_TMPVAR(&src);
+	/* Read the base-pointer, element-offset, and source tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
 
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded 64-bit store helper call. */
 	fprintf(fp, "    if (!noct_ex_pstore64_helper(env, %d, %d, %d)) return false;\n", base, ofs, src);
 
+	/* Succeeded: 64-bit Packed store emitted. */
 	return true;
 }
 
+/* Emit a 32-bit float Packed load helper call for LOP_PLOADF32. */
 static INLINE bool
 cback_visit_ploadf32_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int dst, base, ofs;
+	int dst;
+	int base;
+	int ofs;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
-	fprintf(fp, "    if (!noct_ex_ploadf32_helper(env, %d, %d, %d)) return false;\n",
-		dst, base, ofs);
+	/* Read the destination, base-pointer, and element-offset tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded 32-bit float load helper call. */
+	fprintf(fp, "    if (!noct_ex_ploadf32_helper(env, %d, %d, %d)) return false;\n", dst, base, ofs);
+
+	/* Succeeded: 32-bit float Packed load emitted. */
 	return true;
 }
 
+/* Emit a 32-bit float Packed store helper call for LOP_PSTOREF32. */
 static INLINE bool
 cback_visit_pstoref32_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int base, ofs, src;
+	int base;
+	int ofs;
+	int src;
+	bool ok;
 
-	GET_TMPVAR(&base);
-	GET_TMPVAR(&ofs);
-	GET_TMPVAR(&src);
-	fprintf(fp, "    if (!noct_ex_pstoref32_helper(env, %d, %d, %d)) return false;\n",
-		base, ofs, src);
+	/* Read the base-pointer, element-offset, and source tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &src);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded 32-bit float store helper call. */
+	fprintf(fp, "    if (!noct_ex_pstoref32_helper(env, %d, %d, %d)) return false;\n", base, ofs, src);
+
+	/* Succeeded: 32-bit float Packed store emitted. */
 	return true;
 }
 
-/* Visit a LOP_CHECKTYPE instruction. */
+/* Emit a runtime type assertion helper call for LOP_CHECKTYPE. */
 static INLINE bool
 cback_visit_checktype_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int slot, type;
+	int slot;
+	int type;
+	bool ok;
 
-	GET_TMPVAR(&slot);
-	GET_U8(&type);
+	/* Read the tmpvar slot and expected value type tag. */
+	ok = cback_get_tmpvar(func, pc, &slot);
+	if (!ok)
+		return false;
 
+	ok = cback_get_u8(func, pc, &type);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded type check helper call. */
 	fprintf(fp, "    if (!noct_ex_checktype_helper(env, %d, %d)) return false;\n", slot, type);
 
+	/* Succeeded: type check emitted. */
 	return true;
 }
 
 /*
- * Visit an OP_IADD..OP_FGTE instruction.  (Typed arithmetic, design
- * 07.)  Open-coded into the generated C so the C compiler can fold
- * and inline; the two ops with an error path (IDIV/IMOD) call their
- * runtime helper instead, which carries the division-by-zero error
- * plumbing.  Integer arithmetic is emitted in uint32_t (defined
- * wraparound, identical to the helpers and the JITs).
+ * Emit an OP_IADD..OP_FGTE typed arithmetic or comparison instruction.
+ *
+ * Open-codes arithmetic into C so the C compiler can fold and inline; IDIV
+ * and IMOD call runtime helpers to preserve division-by-zero error reporting.
  */
 static INLINE bool
 cback_visit_typed_op(
@@ -1531,17 +2212,35 @@ cback_visit_typed_op(
 		"(a | b)",	/* IOR  */
 		"(a ^ b)"	/* IXOR */
 	};
-	int dst, src1, src2;
+	int dst;
+	int src1;
+	int src2;
+	const char *op_str;
+	bool ok;
 
-	GET_TMPVAR(&dst);
-	GET_TMPVAR(&src1);
+	/* Read the destination and first source tmpvar slots. */
+	ok = cback_get_tmpvar(func, pc, &dst);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &src1);
+	if (!ok)
+		return false;
+
+	/* Read the second operand: immediate shift count or source tmpvar slot. */
 	if (op == OP_ISHL || op == OP_ISHR) {
 		/* The shift count is an imm8, not a tmpvar. */
-		GET_U8(&src2);
+		ok = cback_get_u8(func, pc, &src2);
+		if (!ok)
+			return false;
 	} else {
-		GET_TMPVAR(&src2);
+		/* All other typed ops take a second source tmpvar. */
+		ok = cback_get_tmpvar(func, pc, &src2);
+		if (!ok)
+			return false;
 	}
 
+	/* Emit the C code corresponding to the typed opcode. */
 	switch (op) {
 	case OP_IADD:
 	case OP_ISUB:
@@ -1552,67 +2251,91 @@ cback_visit_typed_op(
 		fprintf(fp, "    {\n");
 		fprintf(fp, "        uint32_t a = (uint32_t)env->frame->tmpvar[%d].val.i;\n", src1);
 		fprintf(fp, "        uint32_t b = (uint32_t)env->frame->tmpvar[%d].val.i;\n", src2);
-		fprintf(fp, "        env->frame->tmpvar[%d].val.i = (int32_t)%s;\n",
-			dst, iexpr[op - OP_IADD]);
+		fprintf(fp, "        env->frame->tmpvar[%d].val.i = (int32_t)%s;\n", dst, iexpr[op - OP_IADD]);
 		fprintf(fp, "        env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
 		fprintf(fp, "    }\n");
 		break;
 	case OP_IDIV:
-		fprintf(fp, "    if (!noct_ex_idiv_helper(env, %d, %d, %d)) return false;\n",
-			dst, src1, src2);
+		fprintf(fp, "    if (!noct_ex_idiv_helper(env, %d, %d, %d)) return false;\n", dst, src1, src2);
 		break;
 	case OP_IMOD:
-		fprintf(fp, "    if (!noct_ex_imod_helper(env, %d, %d, %d)) return false;\n",
-			dst, src1, src2);
+		fprintf(fp, "    if (!noct_ex_imod_helper(env, %d, %d, %d)) return false;\n", dst, src1, src2);
 		break;
 	case OP_ISHL:
 	case OP_ISHR:
+		/* Select the C shift operator for this opcode. */
+		if (op == OP_ISHL)
+			op_str = "<<";
+		else
+			op_str = ">>";
+
 		/* src2 is the shift-count immediate (0..31). */
-		fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int32_t)((uint32_t)env->frame->tmpvar[%d].val.i %s %d);\n",
-			dst, src1, op == OP_ISHL ? "<<" : ">>", src2 & 31);
+		fprintf(fp, "    env->frame->tmpvar[%d].val.i = (int32_t)((uint32_t)env->frame->tmpvar[%d].val.i %s %d);\n", dst, src1, op_str, src2 & 31);
 		fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
 		break;
 	case OP_ILT:
 	case OP_ILTE:
 	case OP_IGT:
 	case OP_IGTE:
-		fprintf(fp, "    env->frame->tmpvar[%d].val.i = (env->frame->tmpvar[%d].val.i %s env->frame->tmpvar[%d].val.i) ? 1 : 0;\n",
-			dst, src1,
-			op == OP_ILT ? "<" : op == OP_ILTE ? "<=" :
-			op == OP_IGT ? ">" : ">=", src2);
+		/* Select the C integer comparison operator for this opcode. */
+		if (op == OP_ILT)
+			op_str = "<";
+		else if (op == OP_ILTE)
+			op_str = "<=";
+		else if (op == OP_IGT)
+			op_str = ">";
+		else
+			op_str = ">=";
+
+		fprintf(fp, "    env->frame->tmpvar[%d].val.i = (env->frame->tmpvar[%d].val.i %s env->frame->tmpvar[%d].val.i) ? 1 : 0;\n", dst, src1, op_str, src2);
 		fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
 		break;
 	case OP_FADD:
 	case OP_FSUB:
 	case OP_FMUL:
 	case OP_FDIV:
-		fprintf(fp, "    env->frame->tmpvar[%d].val.f = env->frame->tmpvar[%d].val.f %s env->frame->tmpvar[%d].val.f;\n",
-			dst, src1,
-			op == OP_FADD ? "+" : op == OP_FSUB ? "-" :
-			op == OP_FMUL ? "*" : "/", src2);
+		/* Select the C floating-point operator for this opcode. */
+		if (op == OP_FADD)
+			op_str = "+";
+		else if (op == OP_FSUB)
+			op_str = "-";
+		else if (op == OP_FMUL)
+			op_str = "*";
+		else
+			op_str = "/";
+
+		fprintf(fp, "    env->frame->tmpvar[%d].val.f = env->frame->tmpvar[%d].val.f %s env->frame->tmpvar[%d].val.f;\n", dst, src1, op_str, src2);
 		fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_FLOAT;\n", dst);
 		break;
 	case OP_FLT:
 	case OP_FLTE:
 	case OP_FGT:
 	case OP_FGTE:
-		fprintf(fp, "    env->frame->tmpvar[%d].val.i = (env->frame->tmpvar[%d].val.f %s env->frame->tmpvar[%d].val.f) ? 1 : 0;\n",
-			dst, src1,
-			op == OP_FLT ? "<" : op == OP_FLTE ? "<=" :
-			op == OP_FGT ? ">" : ">=", src2);
+		/* Select the C floating-point comparison operator for this opcode. */
+		if (op == OP_FLT)
+			op_str = "<";
+		else if (op == OP_FLTE)
+			op_str = "<=";
+		else if (op == OP_FGT)
+			op_str = ">";
+		else
+			op_str = ">=";
+
+		fprintf(fp, "    env->frame->tmpvar[%d].val.i = (env->frame->tmpvar[%d].val.f %s env->frame->tmpvar[%d].val.f) ? 1 : 0;\n", dst, src1, op_str, src2);
 		fprintf(fp, "    env->frame->tmpvar[%d].type = NOCT_VALUE_INT;\n", dst);
 		break;
 	default:
 		return false;
 	}
 
+	/* Succeeded: typed instruction emitted. */
 	return true;
 }
 
 /*
- * Visit an OP_VLOADI32X4..OP_VSHRI32X4 instruction.  (128-bit SIMD,
- * design 06.)  The generated C calls the portable emulation helpers,
- * which the runtime always compiles (executor.h declares them).
+ * Emit an OP_VLOADI32X4..OP_VCVTF32I32X4 128-bit SIMD helper call.
+ *
+ * Emits calls to the portable runtime emulation helpers declared in executor.h.
  */
 static INLINE bool
 cback_visit_vector_op(
@@ -1645,97 +2368,185 @@ cback_visit_vector_op(
 		"noct_ex_vcvti32f32x4_helper",
 		"noct_ex_vcvtf32i32x4_helper"
 	};
-	int a, b, c;
+	int a;
+	int b;
+	int c;
+	bool ok;
 
+	/* Decode the three operands according to the vector opcode format. */
 	switch (op) {
 	case OP_VLOADI32X4:
 	case OP_VLOADF32X4:
-		GET_U8(&a);
-		GET_TMPVAR(&b);
-		GET_TMPVAR(&c);
+		ok = cback_get_u8(func, pc, &a);
+		if (!ok)
+			return false;
+		ok = cback_get_tmpvar(func, pc, &b);
+		if (!ok)
+			return false;
+		ok = cback_get_tmpvar(func, pc, &c);
+		if (!ok)
+			return false;
 		break;
 	case OP_VSTOREI32X4:
 	case OP_VSTOREF32X4:
-		GET_TMPVAR(&a);
-		GET_TMPVAR(&b);
-		GET_U8(&c);
+		ok = cback_get_tmpvar(func, pc, &a);
+		if (!ok)
+			return false;
+		ok = cback_get_tmpvar(func, pc, &b);
+		if (!ok)
+			return false;
+		ok = cback_get_u8(func, pc, &c);
+		if (!ok)
+			return false;
 		break;
 	case OP_VSPLATI32:
 	case OP_VSPLATF32:
-		GET_U8(&a);
-		GET_TMPVAR(&b);
+		ok = cback_get_u8(func, pc, &a);
+		if (!ok)
+			return false;
+		ok = cback_get_tmpvar(func, pc, &b);
+		if (!ok)
+			return false;
 		c = 0;
 		break;
 	case OP_VGETLANEI32:
 	case OP_VGETLANEF32:
-		GET_TMPVAR(&a);
-		GET_U8(&b);
-		GET_U8(&c);
+		ok = cback_get_tmpvar(func, pc, &a);
+		if (!ok)
+			return false;
+		ok = cback_get_u8(func, pc, &b);
+		if (!ok)
+			return false;
+		ok = cback_get_u8(func, pc, &c);
+		if (!ok)
+			return false;
 		break;
 	case OP_VMOV128:
 	case OP_VCVTI32F32X4:
 	case OP_VCVTF32I32X4:
-		GET_U8(&a);
-		GET_U8(&b);
+		ok = cback_get_u8(func, pc, &a);
+		if (!ok)
+			return false;
+		ok = cback_get_u8(func, pc, &b);
+		if (!ok)
+			return false;
 		c = 0;
 		break;
 	default:
-		GET_U8(&a);
-		GET_U8(&b);
-		GET_U8(&c);
+		ok = cback_get_u8(func, pc, &a);
+		if (!ok)
+			return false;
+		ok = cback_get_u8(func, pc, &b);
+		if (!ok)
+			return false;
+		ok = cback_get_u8(func, pc, &c);
+		if (!ok)
+			return false;
 		break;
 	}
 
-	fprintf(fp, "    if (!%s(env, %d, %d, %d)) return false;\n",
-		helper_name[op - OP_VLOADI32X4], a, b, c);
+	/* Emit the guarded vector emulation helper call. */
+	fprintf(fp, "    if (!%s(env, %d, %d, %d)) return false;\n", helper_name[op - OP_VLOADI32X4], a, b, c);
 
+	/* Succeeded: vector instruction emitted. */
 	return true;
 }
 
+/* Consume and ignore a JIT vector-index hint for OP_VINDEX_HINT. */
 static INLINE bool
 cback_visit_vindex_hint_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int index_tmp, stop_tmp, remaining_tmp;
-	int index_id, lanes, flags;
+	int index_tmp;
+	int stop_tmp;
+	int remaining_tmp;
+	int index_id;
+	int lanes;
+	int flags;
+	bool ok;
 
-	GET_TMPVAR(&index_tmp);
-	GET_TMPVAR(&stop_tmp);
-	GET_TMPVAR(&remaining_tmp);
-	GET_U8(&index_id);
-	GET_U8(&lanes);
-	GET_U8(&flags);
+	/* Read and validate the hint operands to advance PC cleanly. */
+	ok = cback_get_tmpvar(func, pc, &index_tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &stop_tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &remaining_tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &index_id);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &lanes);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &flags);
+	if (!ok)
+		return false;
+
 	UNUSED_PARAMETER(index_tmp);
 	UNUSED_PARAMETER(stop_tmp);
 	UNUSED_PARAMETER(remaining_tmp);
 	UNUSED_PARAMETER(index_id);
 	UNUSED_PARAMETER(lanes);
 	UNUSED_PARAMETER(flags);
+
+	/* Succeeded: hint operands consumed. */
 	return true;
 }
 
+/* Consume and ignore a JIT Packed-loop hint for OP_PLOOP_HINT. */
 static INLINE bool
 cback_visit_ploop_hint_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int index_tmp, stop_tmp, remaining_tmp;
-	int lanes, flags;
+	int index_tmp;
+	int stop_tmp;
+	int remaining_tmp;
+	int lanes;
+	int flags;
+	bool ok;
 
-	GET_TMPVAR(&index_tmp);
-	GET_TMPVAR(&stop_tmp);
-	GET_TMPVAR(&remaining_tmp);
-	GET_U8(&lanes);
-	GET_U8(&flags);
+	/* Read and validate the hint operands to advance PC cleanly. */
+	ok = cback_get_tmpvar(func, pc, &index_tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &stop_tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &remaining_tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &lanes);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &flags);
+	if (!ok)
+		return false;
+
 	UNUSED_PARAMETER(index_tmp);
 	UNUSED_PARAMETER(stop_tmp);
 	UNUSED_PARAMETER(remaining_tmp);
 	UNUSED_PARAMETER(lanes);
 	UNUSED_PARAMETER(flags);
+
+	/* Succeeded: hint operands consumed. */
 	return true;
 }
 
+/* Validate and consume a temporary-type annotation for OP_TMPVAR_TYPE. */
 static INLINE bool
 cback_visit_tmpvar_type_op(
 	struct lir_func *func,
@@ -1743,16 +2554,39 @@ cback_visit_tmpvar_type_op(
 {
 	int tmp;
 	int type;
+	bool ok;
 
-	GET_TMPVAR(&tmp);
-	GET_U8(&type);
+	/* Read the tmpvar slot and annotated type tag. */
+	ok = cback_get_tmpvar(func, pc, &tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &type);
+	if (!ok)
+		return false;
+
 	UNUSED_PARAMETER(tmp);
+
+	/* Strip the compiler-temporary marker bit before validating the type tag. */
 	type &= ~TMPVAR_TYPE_COMPILER_TEMP;
-	return type == TMPVAR_TYPE_DYNAMIC ||
-	       type == NOCT_VALUE_INT || type == NOCT_VALUE_LONG ||
-	       type == NOCT_VALUE_FLOAT || type == NOCT_VALUE_DOUBLE;
+
+	/* Accept dynamic and supported scalar numeric tmpvar types. */
+	if (type == TMPVAR_TYPE_DYNAMIC)
+		return true;
+	if (type == NOCT_VALUE_INT)
+		return true;
+	if (type == NOCT_VALUE_LONG)
+		return true;
+	if (type == NOCT_VALUE_FLOAT)
+		return true;
+	if (type == NOCT_VALUE_DOUBLE)
+		return true;
+
+	/* Reject unsupported tmpvar type annotations. */
+	return false;
 }
 
+/* Validate and consume a type-materialization annotation for OP_MATERIALIZE_TYPE. */
 static INLINE bool
 cback_visit_materialize_type_op(
 	struct lir_func *func,
@@ -1760,400 +2594,692 @@ cback_visit_materialize_type_op(
 {
 	int tmp;
 	int type;
+	bool ok;
 
-	GET_TMPVAR(&tmp);
-	GET_U8(&type);
+	/* Read the tmpvar slot and materialized type tag. */
+	ok = cback_get_tmpvar(func, pc, &tmp);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &type);
+	if (!ok)
+		return false;
+
 	UNUSED_PARAMETER(tmp);
-	return type == NOCT_VALUE_INT || type == NOCT_VALUE_LONG ||
-	       type == NOCT_VALUE_FLOAT || type == NOCT_VALUE_DOUBLE;
+
+	/* Accept supported scalar numeric materialization types. */
+	if (type == NOCT_VALUE_INT)
+		return true;
+	if (type == NOCT_VALUE_LONG)
+		return true;
+	if (type == NOCT_VALUE_FLOAT)
+		return true;
+	if (type == NOCT_VALUE_DOUBLE)
+		return true;
+
+	/* Reject unsupported materialization types. */
+	return false;
 }
 
+/* Emit a decrement-and-branch-if-nonzero loop step for OP_SUBJNZ. */
 static INLINE bool
 cback_visit_subjnz_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int value, decrement;
+	int value;
+	int decrement;
 	uint32_t target;
+	bool ok;
 
-	GET_TMPVAR(&value);
-	GET_U8(&decrement);
-	GET_U32(&target);
-	fprintf(fp, "    env->frame->tmpvar[%d].val.i -= %d;\n",
-		value, decrement);
-	fprintf(fp, "    if (env->frame->tmpvar[%d].val.i != 0) goto L_pc_%u;\n",
-		value, target);
+	/* Read the counter slot, decrement amount, and loop-top target offset. */
+	ok = cback_get_tmpvar(func, pc, &value);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &decrement);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u32(func, pc, &target);
+	if (!ok)
+		return false;
+
+	/* Emit the decrement and conditional loop branch. */
+	fprintf(fp, "    env->frame->tmpvar[%d].val.i -= %d;\n", value, decrement);
+	fprintf(fp, "    if (env->frame->tmpvar[%d].val.i != 0) goto L_pc_%u;\n", value, target);
+
+	/* Succeeded: loop-step branch emitted. */
 	return true;
 }
 
+/* Emit a 128-bit vector OR-immediate helper call for OP_VORI32X4I. */
 static INLINE bool
 cback_visit_vori32x4i_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int vd, vs, imm, shift;
+	int vd;
+	int vs;
+	int imm;
+	int shift;
+	bool ok;
 
-	GET_U8(&vd);
-	GET_U8(&vs);
-	GET_U8(&imm);
-	GET_U8(&shift);
-	fprintf(fp,
-		"    if (!noct_ex_vori32x4i_helper(env, %d, %d, %d)) return false;\n",
-		vd, vs, (imm << 8) | shift);
+	/* Read the destination register, source register, immediate, and shift. */
+	ok = cback_get_u8(func, pc, &vd);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vs);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &imm);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &shift);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded vector OR-immediate helper call. */
+	fprintf(fp, "    if (!noct_ex_vori32x4i_helper(env, %d, %d, %d)) return false;\n", vd, vs, (imm << 8) | shift);
+
+	/* Succeeded: vector OR-immediate emitted. */
 	return true;
 }
 
+/* Emit a 4-lane float fused multiply-add helper call for OP_VFMAF32X4. */
 static INLINE bool
 cback_visit_vfmaf32x4_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
-	int vd, va, vb, vc;
+	int vd;
+	int va;
+	int vb;
+	int vc;
+	bool ok;
 
-	GET_U8(&vd);
-	GET_U8(&va);
-	GET_U8(&vb);
-	GET_U8(&vc);
-	fprintf(fp,
-		"    if (!noct_ex_vfmaf32x4_helper(env, %d, %d, %d)) return false;\n",
-		vd, va, (vb << 8) | vc);
+	/* Read the destination and three source vector register indices. */
+	ok = cback_get_u8(func, pc, &vd);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &va);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vb);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vc);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded vector FMA helper call. */
+	fprintf(fp, "    if (!noct_ex_vfmaf32x4_helper(env, %d, %d, %d)) return false;\n", vd, va, (vb << 8) | vc);
+
+	/* Succeeded: vector FMA emitted. */
 	return true;
 }
 
+/* Emit a 4-lane vector comparison helper call for OP_VCMPI32X4 / OP_VCMPF32X4. */
 static INLINE bool
-cback_visit_vcmp_op(struct lir_func *func, uint32_t *pc, bool is_float)
+cback_visit_vcmp_op(
+	struct lir_func *func,
+	uint32_t *pc,
+	bool is_float)
 {
-	int vd, va, vb, pred;
-	GET_U8(&vd); GET_U8(&va); GET_U8(&vb); GET_U8(&pred);
-	fprintf(fp,
-		"    if (!%s(env, %d, %d, %d)) return false;\n",
-		is_float ? "noct_ex_vcmpf32x4_helper" :
-			   "noct_ex_vcmpi32x4_helper",
-		vd, va, (vb << 8) | pred);
+	int vd;
+	int va;
+	int vb;
+	int pred;
+	const char *helper;
+	bool ok;
+
+	/* Read the mask destination, source vectors, and comparison predicate. */
+	ok = cback_get_u8(func, pc, &vd);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &va);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vb);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &pred);
+	if (!ok)
+		return false;
+
+	/* Select the float or integer vector comparison helper. */
+	if (is_float)
+		helper = "noct_ex_vcmpf32x4_helper";
+	else
+		helper = "noct_ex_vcmpi32x4_helper";
+
+	/* Emit the guarded vector comparison helper call. */
+	fprintf(fp, "    if (!%s(env, %d, %d, %d)) return false;\n", helper, vd, va, (vb << 8) | pred);
+
+	/* Succeeded: vector comparison emitted. */
 	return true;
 }
 
+/* Emit a 128-bit masked vector select helper call for OP_VSELECT128. */
 static INLINE bool
-cback_visit_vselect128_op(struct lir_func *func, uint32_t *pc)
+cback_visit_vselect128_op(
+	struct lir_func *func,
+	uint32_t *pc)
 {
-	int vd, vm, vt, vf;
-	GET_U8(&vd); GET_U8(&vm); GET_U8(&vt); GET_U8(&vf);
-	fprintf(fp,
-		"    if (!noct_ex_vselect128_helper(env, %d, %d, %d)) return false;\n",
-		vd, vm, (vt << 8) | vf);
+	int vd;
+	int vm;
+	int vt;
+	int vf;
+	bool ok;
+
+	/* Read the destination, mask, true-source, and false-source registers. */
+	ok = cback_get_u8(func, pc, &vd);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vm);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vt);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vf);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded vector select helper call. */
+	fprintf(fp, "    if (!noct_ex_vselect128_helper(env, %d, %d, %d)) return false;\n", vd, vm, (vt << 8) | vf);
+
+	/* Succeeded: vector select emitted. */
 	return true;
 }
 
+/* Emit a 4-lane signed min/max helper call for OP_VMINS32X4 / OP_VMAXS32X4. */
 static INLINE bool
-cback_visit_vminmaxs32x4_op(struct lir_func *func, uint32_t *pc, bool is_max)
+cback_visit_vminmaxs32x4_op(
+	struct lir_func *func,
+	uint32_t *pc,
+	bool is_max)
 {
-	int vd, va, vb;
-	GET_U8(&vd); GET_U8(&va); GET_U8(&vb);
-	fprintf(fp,
-		"    if (!%s(env, %d, %d, %d)) return false;\n",
-		is_max ? "noct_ex_vmaxs32x4_helper" :
-			 "noct_ex_vmins32x4_helper",
-		vd, va, vb);
+	int vd;
+	int va;
+	int vb;
+	const char *helper;
+	bool ok;
+
+	/* Read the destination and two source vector register indices. */
+	ok = cback_get_u8(func, pc, &vd);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &va);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vb);
+	if (!ok)
+		return false;
+
+	/* Select the max or min vector helper. */
+	if (is_max)
+		helper = "noct_ex_vmaxs32x4_helper";
+	else
+		helper = "noct_ex_vmins32x4_helper";
+
+	/* Emit the guarded vector min/max helper call. */
+	fprintf(fp, "    if (!%s(env, %d, %d, %d)) return false;\n", helper, vd, va, vb);
+
+	/* Succeeded: vector min/max emitted. */
 	return true;
 }
 
+/* Emit a masked 4-lane 32-bit store helper call for OP_VMASKSTOREI32X4. */
 static INLINE bool
-cback_visit_vmaskstorei32x4_op(struct lir_func *func, uint32_t *pc)
+cback_visit_vmaskstorei32x4_op(
+	struct lir_func *func,
+	uint32_t *pc)
 {
-	int base, ofs, vs, vm;
-	GET_TMPVAR(&base); GET_TMPVAR(&ofs); GET_U8(&vs); GET_U8(&vm);
-	fprintf(fp,
-		"    if (!noct_ex_vmaskstorei32x4_helper(env, %d, %d, %d)) return false;\n",
-		base, ofs, (vs << 8) | vm);
+	int base;
+	int ofs;
+	int vs;
+	int vm;
+	bool ok;
+
+	/* Read the base-pointer, offset, source vector, and mask registers. */
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &ofs);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vs);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vm);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded masked vector store helper call. */
+	fprintf(fp, "    if (!noct_ex_vmaskstorei32x4_helper(env, %d, %d, %d)) return false;\n", base, ofs, (vs << 8) | vm);
+
+	/* Succeeded: masked vector store emitted. */
 	return true;
 }
 
+/* Emit a 4-lane float induction-vector helper call for OP_VINDUCTF32X4. */
 static INLINE bool
-cback_visit_vinductf32x4_op(struct lir_func *func, uint32_t *pc)
+cback_visit_vinductf32x4_op(
+	struct lir_func *func,
+	uint32_t *pc)
 {
-	int vd, state, step;
-	GET_U8(&vd); GET_TMPVAR(&state); GET_TMPVAR(&step);
-	fprintf(fp,
-		"    if (!noct_ex_vinductf32x4_helper(env, %d, %d, %d)) return false;\n",
-		vd, state, step);
+	int vd;
+	int state;
+	int step;
+	bool ok;
+
+	/* Read the destination vector, state slot, and step slot. */
+	ok = cback_get_u8(func, pc, &vd);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &state);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &step);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded float induction helper call. */
+	fprintf(fp, "    if (!noct_ex_vinductf32x4_helper(env, %d, %d, %d)) return false;\n", vd, state, step);
+
+	/* Succeeded: float induction vector emitted. */
 	return true;
 }
 
+/* Emit a bounds-checked 4-lane gather helper call for OP_VGATHERI32X4_CHECKED. */
 static INLINE bool
-cback_visit_vgatheri32x4_checked_op(struct lir_func *func, uint32_t *pc)
+cback_visit_vgatheri32x4_checked_op(
+	struct lir_func *func,
+	uint32_t *pc)
 {
-	int vd, base, plen, vi;
-	GET_U8(&vd); GET_TMPVAR(&base); GET_TMPVAR(&plen); GET_U8(&vi);
-	fprintf(fp,
-		"    if (!noct_ex_vgatheri32x4_checked_helper(env, %d, %d, %d)) return false;\n",
-		vd, base, (plen << 8) | vi);
+	int vd;
+	int base;
+	int plen;
+	int vi;
+	bool ok;
+
+	/* Read the destination vector, base slot, length slot, and index vector. */
+	ok = cback_get_u8(func, pc, &vd);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &base);
+	if (!ok)
+		return false;
+
+	ok = cback_get_tmpvar(func, pc, &plen);
+	if (!ok)
+		return false;
+
+	ok = cback_get_u8(func, pc, &vi);
+	if (!ok)
+		return false;
+
+	/* Emit the guarded bounds-checked gather helper call. */
+	fprintf(fp, "    if (!noct_ex_vgatheri32x4_checked_helper(env, %d, %d, %d)) return false;\n", vd, base, (plen << 8) | vi);
+
+	/* Succeeded: bounds-checked gather emitted. */
 	return true;
 }
 
+/* Decode and emit one bytecode instruction at *pc. */
 static bool
 cback_visit_op(
 	struct lir_func *func,
 	uint32_t *pc)
 {
 	int op;
+	bool ok;
 
-	LABEL(*pc);
+	/* Emit the jump target label for this instruction's bytecode offset. */
+	fprintf(fp, "  L_pc_%d:\n", *pc);
 
-	GET_U8(&op);
+	/* Read the instruction opcode byte. */
+	ok = cback_get_u8(func, pc, &op);
+	if (!ok)
+		return false;
 
+	/* Dispatch to the handler for the decoded opcode. */
 	switch (op) {
 	case OP_NOP:
-		/* NOP */
+		/* Advance past the single-byte no-op. */
 		(*pc)++;
 		break;
 	case OP_LINEINFO:
-		if (!cback_visit_lineinfo_op(func, pc))
+		ok = cback_visit_lineinfo_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_ASSIGN:
-		if (!cback_visit_assign_op(func, pc))
+		ok = cback_visit_assign_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_ICONST:
-		if (!cback_visit_iconst_op(func, pc))
+		ok = cback_visit_iconst_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_FCONST:
-		if (!cback_visit_fconst_op(func, pc))
+		ok = cback_visit_fconst_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_SCONST:
-		if (!cback_visit_sconst_op(func, pc))
+		ok = cback_visit_sconst_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_ACONST:
-		if (!cback_visit_aconst_op(func, pc))
+		ok = cback_visit_aconst_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_DCONST:
-		if (!cback_visit_dconst_op(func, pc))
+		ok = cback_visit_dconst_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_INC:
-		if (!cback_visit_inc_op(func, pc))
+		ok = cback_visit_inc_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_ADD:
-		if (!cback_visit_add_op(func, pc))
+		ok = cback_visit_add_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_SUB:
-		if (!cback_visit_sub_op(func, pc))
+		ok = cback_visit_sub_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_MUL:
-		if (!cback_visit_mul_op(func, pc))
+		ok = cback_visit_mul_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_DIV:
-		if (!cback_visit_div_op(func, pc))
+		ok = cback_visit_div_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_MOD:
-		if (!cback_visit_mod_op(func, pc))
+		ok = cback_visit_mod_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_AND:
-		if (!cback_visit_and_op(func, pc))
+		ok = cback_visit_and_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_OR:
-		if (!cback_visit_or_op(func, pc))
+		ok = cback_visit_or_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_XOR:
-		if (!cback_visit_xor_op(func, pc))
+		ok = cback_visit_xor_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_NEG:
-		if (!cback_visit_neg_op(func, pc))
+		ok = cback_visit_neg_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_NOT:
-		if (!cback_visit_not_op(func, pc))
+		ok = cback_visit_not_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LT:
-		if (!cback_visit_lt_op(func, pc))
+		ok = cback_visit_lt_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LTE:
-		if (!cback_visit_lte_op(func, pc))
+		ok = cback_visit_lte_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_GT:
-		if (!cback_visit_gt_op(func, pc))
+		ok = cback_visit_gt_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_GTE:
-		if (!cback_visit_gte_op(func, pc))
+		ok = cback_visit_gte_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_EQ:
-		if (!cback_visit_eq_op(func, pc))
+		ok = cback_visit_eq_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_EQI:
 		/* Same as EQ. EQI is an optimization hint for JIT-compiler. */
-		if (!cback_visit_eq_op(func, pc))
+		ok = cback_visit_eq_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_NEQ:
-		if (!cback_visit_neq_op(func, pc))
+		ok = cback_visit_neq_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_SHL:
-		if (!cback_visit_shl_op(func, pc))
+		ok = cback_visit_shl_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_SHR:
-		if (!cback_visit_shr_op(func, pc))
+		ok = cback_visit_shr_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_STOREARRAY:
-		if (!cback_visit_storearray_op(func, pc))
+		ok = cback_visit_storearray_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LOADARRAY:
-		if (!cback_visit_loadarray_op(func, pc))
+		ok = cback_visit_loadarray_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LEN:
-		if (!cback_visit_len_op(func, pc))
+		ok = cback_visit_len_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_GETDICTKEYBYINDEX:
-		if (!cback_visit_getdictkeybyindex_op(func, pc))
+		ok = cback_visit_getdictkeybyindex_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_GETDICTVALBYINDEX:
-		if (!cback_visit_getdictvalbyindex_op(func, pc))
+		ok = cback_visit_getdictvalbyindex_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LOADSYMBOL:
-		if (!cback_visit_loadsymbol_op(func, pc))
+		ok = cback_visit_loadsymbol_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_STORESYMBOL:
-		if (!cback_visit_storesymbol_op(func, pc))
+		ok = cback_visit_storesymbol_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LOADDOT:
-		if (!cback_visit_loaddot_op(func, pc))
+		ok = cback_visit_loaddot_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_STOREDOT:
-		if (!cback_visit_storedot_op(func, pc))
+		ok = cback_visit_storedot_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_CALL:
-		if (!cback_visit_call_op(func, pc))
+		ok = cback_visit_call_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_THISCALL:
-		if (!cback_visit_thiscall_op(func, pc))
+		ok = cback_visit_thiscall_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_JMP:
-		if (!cback_visit_jmp_op(func, pc))
+		ok = cback_visit_jmp_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_JMPIFTRUE:
-		if (!cback_visit_jmpiftrue_op(func, pc))
+		ok = cback_visit_jmpiftrue_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_JMPIFFALSE:
-		if (!cback_visit_jmpiffalse_op(func, pc))
+		ok = cback_visit_jmpiffalse_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_JMPIFEQ:
 		/* Same as JMPIFTRUE. (JMPIFEQ is an optimization hint for JIT-compiler.) */
-		if (!cback_visit_jmpiftrue_op(func, pc))
+		ok = cback_visit_jmpiftrue_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LICONST:
-		if (!cback_visit_liconst_op(func, pc))
+		ok = cback_visit_liconst_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_LFCONST:
-		if (!cback_visit_lfconst_op(func, pc))
+		ok = cback_visit_lfconst_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_SAFEPOINT:
-		if (!cback_visit_safepoint_op(func, pc))
+		ok = cback_visit_safepoint_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PBASE:
-		if (!cback_visit_pbase_op(func, pc))
+		ok = cback_visit_pbase_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLEN:
-		if (!cback_visit_plen_op(func, pc))
+		ok = cback_visit_plen_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PCHECK:
-		if (!cback_visit_pcheck_op(func, pc))
+		ok = cback_visit_pcheck_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_TYPEIS:
-		if (!cback_visit_typeis_op(func, pc))
+		ok = cback_visit_typeis_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOAD8U:
-		if (!cback_visit_pload8u_op(func, pc))
+		ok = cback_visit_pload8u_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PSTORE8:
-		if (!cback_visit_pstore8_op(func, pc))
+		ok = cback_visit_pstore8_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_CHECKTYPE:
-		if (!cback_visit_checktype_op(func, pc))
+		ok = cback_visit_checktype_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOAD8S:
-		if (!cback_visit_pload8s_op(func, pc))
+		ok = cback_visit_pload8s_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOAD16U:
-		if (!cback_visit_pload16u_op(func, pc))
+		ok = cback_visit_pload16u_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOAD16S:
-		if (!cback_visit_pload16s_op(func, pc))
+		ok = cback_visit_pload16s_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOAD32:
-		if (!cback_visit_pload32_op(func, pc))
+		ok = cback_visit_pload32_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOAD64:
-		if (!cback_visit_pload64_op(func, pc))
+		ok = cback_visit_pload64_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PSTORE16:
-		if (!cback_visit_pstore16_op(func, pc))
+		ok = cback_visit_pstore16_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PSTORE32:
-		if (!cback_visit_pstore32_op(func, pc))
+		ok = cback_visit_pstore32_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PSTORE64:
-		if (!cback_visit_pstore64_op(func, pc))
+		ok = cback_visit_pstore64_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOADF32:
-		if (!cback_visit_ploadf32_op(func, pc))
+		ok = cback_visit_ploadf32_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PSTOREF32:
-		if (!cback_visit_pstoref32_op(func, pc))
+		ok = cback_visit_pstoref32_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_IADD:
@@ -2178,7 +3304,8 @@ cback_visit_op(
 	case OP_FLTE:
 	case OP_FGT:
 	case OP_FGTE:
-		if (!cback_visit_typed_op(func, pc, op))
+		ok = cback_visit_typed_op(func, pc, op);
+		if (!ok)
 			return false;
 		break;
 	case OP_VLOADI32X4:
@@ -2204,65 +3331,79 @@ cback_visit_op(
 	case OP_VDIVF32X4:
 	case OP_VCVTI32F32X4:
 	case OP_VCVTF32I32X4:
-		if (!cback_visit_vector_op(func, pc, op))
+		ok = cback_visit_vector_op(func, pc, op);
+		if (!ok)
 			return false;
 		break;
 	case OP_VINDEX_HINT:
-		if (!cback_visit_vindex_hint_op(func, pc))
+		ok = cback_visit_vindex_hint_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_PLOOP_HINT:
-		if (!cback_visit_ploop_hint_op(func, pc))
+		ok = cback_visit_ploop_hint_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_TMPVAR_TYPE:
-		if (!cback_visit_tmpvar_type_op(func, pc))
+		ok = cback_visit_tmpvar_type_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_MATERIALIZE_TYPE:
-		if (!cback_visit_materialize_type_op(func, pc))
+		ok = cback_visit_materialize_type_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_SUBJNZ:
-		if (!cback_visit_subjnz_op(func, pc))
+		ok = cback_visit_subjnz_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_VORI32X4I:
-		if (!cback_visit_vori32x4i_op(func, pc))
+		ok = cback_visit_vori32x4i_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_VFMAF32X4:
-		if (!cback_visit_vfmaf32x4_op(func, pc))
+		ok = cback_visit_vfmaf32x4_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_VCMPI32X4:
-		if (!cback_visit_vcmp_op(func, pc, false))
+		ok = cback_visit_vcmp_op(func, pc, false);
+		if (!ok)
 			return false;
 		break;
 	case OP_VCMPF32X4:
-		if (!cback_visit_vcmp_op(func, pc, true))
+		ok = cback_visit_vcmp_op(func, pc, true);
+		if (!ok)
 			return false;
 		break;
 	case OP_VSELECT128:
-		if (!cback_visit_vselect128_op(func, pc))
+		ok = cback_visit_vselect128_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_VMASKSTOREI32X4:
-		if (!cback_visit_vmaskstorei32x4_op(func, pc))
+		ok = cback_visit_vmaskstorei32x4_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_VINDUCTF32X4:
-		if (!cback_visit_vinductf32x4_op(func, pc))
+		ok = cback_visit_vinductf32x4_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_VGATHERI32X4_CHECKED:
-		if (!cback_visit_vgatheri32x4_checked_op(func, pc))
+		ok = cback_visit_vgatheri32x4_checked_op(func, pc);
+		if (!ok)
 			return false;
 		break;
 	case OP_VMINS32X4:
 	case OP_VMAXS32X4:
-		if (!cback_visit_vminmaxs32x4_op(func, pc,
-						 op == OP_VMAXS32X4))
+		ok = cback_visit_vminmaxs32x4_op(func, pc, op == OP_VMAXS32X4);
+		if (!ok)
 			return false;
 		break;
 	default:
@@ -2270,11 +3411,12 @@ cback_visit_op(
 		return false;
 	}
 
+	/* Succeeded: instruction decoded and emitted. */
 	return true;
 }
 
-/* Count the entries in a signature's sparse extent table. */
 #if defined(NOCT_USE_OPTIMIZER)
+/* Count the entries in a signature's sparse extent table. */
 static uint32_t
 cback_fast_extent_count(
 	const struct fast_signature *signature)
@@ -2288,6 +3430,7 @@ cback_fast_extent_count(
 	for (i = 0; i < signature->param_count; i++)
 		count += signature->param[i].rank;
 
+	/* Succeeded: total sparse extent entries counted. */
 	return count;
 }
 
@@ -2301,57 +3444,51 @@ cback_write_fast_signature_arrays(
 	uint32_t extent_count;
 	uint32_t i;
 	uint32_t axis;
+	int restricted_flag;
 
+	/* Compute the total number of flattened extent entries. */
 	extent_count = cback_fast_extent_count(signature);
 
+	/* Emit per-parameter contract arrays when the function takes parameters. */
 	if (signature->param_count > 0) {
-		fprintf(fp, "        const int fast_value_type[%u] = {",
-			(unsigned int)signature->param_count);
+		fprintf(fp, "        const int fast_value_type[%u] = {", (unsigned int)signature->param_count);
 
 		/* Write every exact runtime value tag. */
 		for (i = 0; i < signature->param_count; i++)
 			fprintf(fp, "%d,", signature->param[i].value_type);
 
 		fprintf(fp, "};\n");
-		fprintf(fp, "        const int fast_packed_type[%u] = {",
-			(unsigned int)signature->param_count);
+		fprintf(fp, "        const int fast_packed_type[%u] = {", (unsigned int)signature->param_count);
 
 		/* Write every exact Packed element tag. */
 		for (i = 0; i < signature->param_count; i++)
 			fprintf(fp, "%d,", signature->param[i].packed_type);
 
 		fprintf(fp, "};\n");
-		fprintf(fp, "        const int fast_restricted[%u] = {",
-			(unsigned int)signature->param_count);
+		fprintf(fp, "        const int fast_restricted[%u] = {", (unsigned int)signature->param_count);
 
 		/* Preserve every explicit restricted declaration. */
 		for (i = 0; i < signature->param_count; i++) {
-			fprintf(
-				fp,
-				"%d,",
-				signature->param[i].restricted ? 1 : 0);
+			restricted_flag = signature->param[i].restricted ? 1 : 0;
+			fprintf(fp, "%d,", restricted_flag);
 		}
 
 		fprintf(fp, "};\n");
-		fprintf(fp, "        const uint32_t fast_rank[%u] = {",
-			(unsigned int)signature->param_count);
+		fprintf(fp, "        const uint32_t fast_rank[%u] = {", (unsigned int)signature->param_count);
 
 		/* Write every parameter rank. */
-		for (i = 0; i < signature->param_count; i++) {
-			fprintf(
-				fp,
-				"%u,",
-				(unsigned int)signature->param[i].rank);
-		}
+		for (i = 0; i < signature->param_count; i++)
+			fprintf(fp, "%u,", (unsigned int)signature->param[i].rank);
 
 		fprintf(fp, "};\n");
 	}
 
+	/* Skip the sparse extent arrays when no parameter carries Packed extents. */
 	if (extent_count == 0)
 		return;
 
-	fprintf(fp, "        const int fast_extent_kind[%u] = {",
-		(unsigned int)extent_count);
+	/* Emit the sparse extent kind array. */
+	fprintf(fp, "        const int fast_extent_kind[%u] = {", (unsigned int)extent_count);
 
 	/* Flatten each exact-rank table in parameter order. */
 	for (i = 0; i < signature->param_count; i++) {
@@ -2362,9 +3499,9 @@ cback_write_fast_signature_arrays(
 			fprintf(fp, "%d,", contract->extent[axis].kind);
 	}
 
+	/* Emit the sparse extent value array. */
 	fprintf(fp, "};\n");
-	fprintf(fp, "        const int64_t fast_extent_value[%u] = {",
-		(unsigned int)extent_count);
+	fprintf(fp, "        const int64_t fast_extent_value[%u] = {", (unsigned int)extent_count);
 
 	/* Flatten every extent value in the same sparse order. */
 	for (i = 0; i < signature->param_count; i++) {
@@ -2374,15 +3511,9 @@ cback_write_fast_signature_arrays(
 		for (axis = 0; axis < contract->rank; axis++) {
 			extent = &contract->extent[axis];
 			if (extent->kind == FAST_EXTENT_PARAM) {
-				fprintf(
-					fp,
-					"%lldLL,",
-					(long long)extent->value.param_index);
+				fprintf(fp, "%lldLL,", (long long)extent->value.param_index);
 			} else {
-				fprintf(
-					fp,
-					"%lldLL,",
-					(long long)extent->value.constant);
+				fprintf(fp, "%lldLL,", (long long)extent->value.constant);
 			}
 		}
 	}
@@ -2398,6 +3529,17 @@ cback_write_aot_init(void)
 	uint32_t i;
 	uint32_t j;
 	bool has_initializer;
+	const char *out_func_arg;
+#if defined(NOCT_USE_OPTIMIZER)
+	const struct fast_signature *signature;
+	uint32_t extent_count;
+	const char *val_types_arg;
+	const char *packed_types_arg;
+	const char *restricted_arg;
+	const char *rank_arg;
+	const char *extent_kind_arg;
+	const char *extent_value_arg;
+#endif
 
 	has_initializer = false;
 
@@ -2409,6 +3551,7 @@ cback_write_aot_init(void)
 		}
 	}
 
+	/* Emit the init_aot_code() header and optional initializer return slot. */
 	fprintf(fp, "bool init_aot_code(NoctEnv *env)\n");
 	fprintf(fp, "{\n");
 	if (has_initializer)
@@ -2420,80 +3563,93 @@ cback_write_aot_init(void)
 		if (func_table[i].is_fast)
 			fprintf(fp, "        NoctFunc *registered_func;\n");
 
+		/* Emit the parameter name array when the function accepts parameters. */
 		if (func_table[i].param_count > 0) {
 			fprintf(fp, "        const char *params[] = {");
 
 			/* Write every source-level parameter name. */
-			for (j = 0; j < func_table[i].param_count; j++) {
-				fprintf(
-					fp,
-					"\"%s\",",
-					func_table[i].param_name[j]);
-			}
+			for (j = 0; j < func_table[i].param_count; j++)
+				fprintf(fp, "\"%s\",", func_table[i].param_name[j]);
 
 			fprintf(fp, "};\n");
 		}
 
+		/* Emit fast-signature metadata arrays when the function is fast-eligible. */
 		if (func_table[i].is_fast) {
 #if defined(NOCT_USE_OPTIMIZER)
-			const struct fast_signature *signature;
-
 			signature = fast_info_signature(func_table[i].fast_info);
 			if (signature == NULL)
 				return false;
-			cback_write_fast_signature_arrays(
-				signature);
+
+			cback_write_fast_signature_arrays(signature);
 #else
 			return false;
 #endif
 		}
 
+		/* Select the output handle argument when fast metadata must be attached. */
+		if (func_table[i].is_fast)
+			out_func_arg = "&registered_func";
+		else
+			out_func_arg = "NULL";
+
+		/* Register the C function with the Noct runtime environment. */
 		if (func_table[i].param_count > 0) {
-			fprintf(
-				fp,
+			fprintf(fp,
 				"        if (!noct_register_cfunc(env, \"%s\", %d, params, L_%s, %s))\n",
 				func_table[i].name,
 				func_table[i].param_count,
 				func_table[i].c_name,
-				func_table[i].is_fast ?
-					"&registered_func" : "NULL");
+				out_func_arg);
 			fprintf(fp, "            return false;\n");
 		} else {
-			fprintf(
-				fp,
+			fprintf(fp,
 				"        if (!noct_register_cfunc(env, \"%s\", 0, NULL, L_%s, %s))\n",
 				func_table[i].name,
 				func_table[i].c_name,
-				func_table[i].is_fast ?
-					"&registered_func" : "NULL");
+				out_func_arg);
 			fprintf(fp, "            return false;\n");
 		}
 
+		/* Attach fast-path contract arrays to the registered NoctFunc. */
 		if (func_table[i].is_fast) {
 #if defined(NOCT_USE_OPTIMIZER)
-			const struct fast_signature *signature =
-				fast_info_signature(func_table[i].fast_info);
-			uint32_t extent_count =
-				cback_fast_extent_count(signature);
+			signature = fast_info_signature(func_table[i].fast_info);
+			extent_count = cback_fast_extent_count(signature);
 
-			fprintf(
-				fp,
+			/* Select parameter-array symbols or NULL for zero-parameter functions. */
+			if (signature->param_count > 0) {
+				val_types_arg = "fast_value_type";
+				packed_types_arg = "fast_packed_type";
+				restricted_arg = "fast_restricted";
+				rank_arg = "fast_rank";
+			} else {
+				val_types_arg = "NULL";
+				packed_types_arg = "NULL";
+				restricted_arg = "NULL";
+				rank_arg = "NULL";
+			}
+
+			/* Select sparse extent-array symbols or NULL when no extents exist. */
+			if (extent_count > 0) {
+				extent_kind_arg = "fast_extent_kind";
+				extent_value_arg = "fast_extent_value";
+			} else {
+				extent_kind_arg = "NULL";
+				extent_value_arg = "NULL";
+			}
+
+			fprintf(fp,
 				"        if (!noct_ex_mark_fast_func(registered_func, %u, %d, %u, %s, %s, %s, %s, %s, %s))\n",
 				(unsigned int)func_table[i].tmpvar_size,
 				signature->return_type,
 				(unsigned int)signature->param_count,
-				signature->param_count > 0 ?
-					"fast_value_type" : "NULL",
-				signature->param_count > 0 ?
-					"fast_packed_type" : "NULL",
-				signature->param_count > 0 ?
-					"fast_restricted" : "NULL",
-				signature->param_count > 0 ?
-					"fast_rank" : "NULL",
-				extent_count > 0 ?
-					"fast_extent_kind" : "NULL",
-				extent_count > 0 ?
-					"fast_extent_value" : "NULL");
+				val_types_arg,
+				packed_types_arg,
+				restricted_arg,
+				rank_arg,
+				extent_kind_arg,
+				extent_value_arg);
 			fprintf(fp, "            return false;\n");
 #else
 			return false;
@@ -2508,16 +3664,17 @@ cback_write_aot_init(void)
 		if (strncmp(func_table[i].name, "$init.", 6) != 0)
 			continue;
 
-		fprintf(
-			fp,
+		fprintf(fp,
 			"    if (!noct_enter_vm(env, \"%s\", 0, NULL, &init_ret))\n",
 			func_table[i].name);
 		fprintf(fp, "        return false;\n");
 	}
 
+	/* Emit the init_aot_code() success return and closing brace. */
 	fprintf(fp, "    return true;\n");
 	fprintf(fp, "}\n");
 	fprintf(fp, "\n");
 
+	/* Succeeded: AOT initialization entry point emitted. */
 	return true;
 }

@@ -164,13 +164,12 @@ noct_register_api_thread(
 			param[j] = ffi_items[i].param[j];
 
 		/* Registers the native function globally. */
-		if (!noct_register_cfunc(
-			env,
-			ffi_items[i].global_name,
-			ffi_items[i].param_count,
-			param,
-			ffi_items[i].cfunc,
-			NULL)) {
+		if (!noct_register_cfunc(env,
+					 ffi_items[i].global_name,
+					 ffi_items[i].param_count,
+					 param,
+					 ffi_items[i].cfunc,
+					 NULL)) {
 			return false;
 		}
 
@@ -543,15 +542,7 @@ deep_copy_value(
 		memcpy(buf, src_buf, size * esize);
 
 		/* Publishes the copied packed value with its native finalizer. */
-		if (!noct_make_packed(
-			env,
-			dst,
-			ptype,
-			size * esize,
-			size,
-			buf,
-			buf,
-			noct_free)) {
+		if (!noct_make_packed(env, dst, ptype, size * esize, size, buf, buf, noct_free)) {
 			noct_free(buf);
 			return false;
 		}
@@ -637,12 +628,11 @@ thread_entry(
 		noct_get_error_message(env, &msg);
 
 		/* Stores the error message into the shared handle dictionary. */
-		noct_set_dict_elem_make_string(
-			env,
-			&handle_v,
-			"error",
-			&tmp,
-			msg != NULL ? msg : "unknown error");
+		noct_set_dict_elem_make_string(env,
+					       &handle_v,
+					       "error",
+					       &tmp,
+					       msg != NULL ? msg : "unknown error");
 	}
 
 	/* Parks the completed child environment for recycling. */
@@ -725,42 +715,22 @@ cfunc_Thread_createThread(
 	 * Hands over the arguments. Pinning them in the child's
 	 * environment makes them GC roots before the child runs.
 	 */
-	noct_pin_local(
-		start->env,
-		3,
-		&start->func_v,
-		&start->param_v,
-		&start->handle_v);
+	noct_pin_local(start->env, 3, &start->func_v, &start->param_v, &start->handle_v);
 	start->func_v = func;
 	start->param_v = param;
 	start->handle_v = handle;
 
 	/* Starts the platform thread with the transferred startup block. */
 #if defined(NOCT_TARGET_WINDOWS)
-	obj->handle = CreateThread(
-		NULL,
-		0,
-		thread_entry,
-		start,
-		0,
-		NULL);
+	obj->handle = CreateThread(NULL, 0, thread_entry, start, 0, NULL);
 	created = obj->handle != NULL;
 #else
-	created = pthread_create(
-		&obj->handle,
-		NULL,
-		thread_entry,
-		start) == 0;
+	created = pthread_create(&obj->handle, NULL, thread_entry, start) == 0;
 #endif
 
 	/* Releases child resources after a platform thread creation failure. */
 	if (!created) {
-		noct_unpin_local(
-			start->env,
-			3,
-			&start->func_v,
-			&start->param_v,
-			&start->handle_v);
+		noct_unpin_local(start->env, 3, &start->func_v, &start->param_v, &start->handle_v);
 		noct_release_thread_env(start->env);
 		noct_free(start);
 		noct_error(env, N_TR("Cannot create a thread."));

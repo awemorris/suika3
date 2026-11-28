@@ -6,75 +6,99 @@
  */
 
 /*
- * CLI: Native API routines
+ * CLI: Native API Routines
  */
 
 #include "cli-main.h"
 
-/*
- * NAPI Functions
- */
-
-/* NAPI function implementation. */
 static bool cfunc_print(NoctEnv *env);
-static bool serialize_printer(NoctEnv *env, char *buf, size_t size, NoctValue *value, bool is_inside_obj);
-static void printer_append(char *buf, size_t size, const char *text);
 
-/* NAPU table. */
+/*
+ * Mapping from a built-in CLI native function name to its C implementation.
+ */
 struct napi_item {
 	const char *name;
 	uint32_t param_count;
 	const char *param[NOCT_ARG_MAX];
 	bool (*cfunc)(NoctEnv *env);
-} napi_items[] = {
-	{"print", 1, {"msg"}, cfunc_print},
 };
 
 /*
- * Register NAPI functions.
+ * Table of CLI-provided native functions registered into every VM instance.
  */
-bool register_cli_cfunc(NoctEnv *env)
+static struct napi_item napi_items[] = {
+	{"print", 1, {"msg"}, cfunc_print},
+};
+
+static bool serialize_printer(NoctEnv *env, char *buf, size_t size, NoctValue *value, bool is_inside_obj);
+static void printer_append(char *buf, size_t size, const char *text);
+
+/*
+ * Registers CLI-provided native functions into the Noct environment.
+ *
+ * Iterates through the static NAPI table and binds each entry so scripts
+ * can call built-in CLI routines such as print().
+ */
+bool
+register_cli_cfunc(
+	NoctEnv *env)
 {
 	int i;
+	int count;
+	bool ok;
 
-	for (i = 0; i < (int)(sizeof(napi_items) / sizeof(struct napi_item)); i++) {
-		if (!noct_register_cfunc(env,
+	/* Registers each built-in NAPI entry in table order. */
+	count = (int)(sizeof(napi_items) / sizeof(struct napi_item));
+	for (i = 0; i < count; i++) {
+		ok = noct_register_cfunc(env,
 					 napi_items[i].name,
 					 napi_items[i].param_count,
 					 napi_items[i].param,
 					 napi_items[i].cfunc,
-					 NULL))
+					 NULL);
+		if (!ok)
 			return false;
 	}
 
+	/* Succeeded: all CLI native functions are registered. */
 	return true;
 }
 
-/* Implementation of print() */
+/* Implement the built-in print() native function. */
 static bool
 cfunc_print(
 	NoctEnv *env)
 {
 	char buf[8192];
-	NoctValue value;
+	NoctValue arg_val;
 	int type;
 	const char *text;
+	bool ok;
 
-	if (!noct_pin_local(env, 1, &value))
+	/* Pins one local slot to receive the message argument safely. */
+	ok = noct_pin_local(env, 1, &arg_val);
+	if (!ok)
 		return false;
 
-	if (!noct_get_arg(env, 0, &value)) {
-		noct_unpin_local(env, 1, &value);
+	/* Fetches the first argument passed to print(). */
+	ok = noct_get_arg(env, 0, &arg_val);
+	if (!ok) {
+		noct_unpin_local(env, 1, &arg_val);
 		return false;
 	}
-	/* Do not force a top-level string through the diagnostic object buffer. */
-	if (!noct_get_value_type(env, &value, &type)) {
-		noct_unpin_local(env, 1, &value);
+
+	/* Queries the runtime type of the argument. */
+	ok = noct_get_value_type(env, &arg_val, &type);
+	if (!ok) {
+		noct_unpin_local(env, 1, &arg_val);
 		return false;
 	}
+
+	/* Prints top-level strings directly without using the 8 KiB buffer. */
 	if (type == NOCT_VALUE_STRING) {
-		if (!noct_get_string(env, &value, &text)) {
-			noct_unpin_local(env, 1, &value);
+		ok = noct_get_string(env, &arg_val, &text);
+		if (!ok) {
+			noct_unpin_local(env, 1, &arg_val);
 			return false;
 		}
 #if defined(_WIN32)
@@ -82,20 +106,25 @@ cfunc_print(
 #else
 		printf("%s\n", text);
 #endif
-		noct_unpin_local(env, 1, &value);
+		noct_unpin_local(env, 1, &arg_val);
+
+		/* Succeeded: printed the top-level string argument. */
 		return true;
 	}
 
+	/* Formats non-string values into the diagnostic output buffer. */
 	memset(buf, 0, sizeof(buf));
-	serialize_printer(env, buf, sizeof(buf), &value, false);
-
+	serialize_printer(env, buf, sizeof(buf), &arg_val, false);
 	wide_printf("%s\n", buf);
 
-	noct_unpin_local(env, 1, &value);
+	/* Releases the pinned local slot before returning. */
+	noct_unpin_local(env, 1, &arg_val);
 
+	/* Succeeded: printed the formatted value. */
 	return true;
 }
 
+/* Append text to the bounded print output buffer. */
 static void
 printer_append(
 	char *buf,
@@ -104,15 +133,22 @@ printer_append(
 {
 	size_t used;
 
+	/* Ignores appends when the buffer has no capacity. */
 	if (size == 0)
 		return;
+
+	/* Stops appending once the buffer is already full. */
 	used = strlen(buf);
 	if (used >= size - 1)
 		return;
+
+	/* Copies as much of text as fits before the NUL terminator. */
 	strncat(buf, text, size - used - 1);
 }
-	
-static bool serialize_printer(
+
+/* Serialize any NoctValue into a human-readable string in buf. */
+static bool
+serialize_printer(
 	NoctEnv *env,
 	char *buf,
 	size_t size,
@@ -125,39 +161,52 @@ static bool serialize_printer(
 	float fval;
 	double lfval;
 	const char *sval;
-	size_t items, i;
+	size_t items;
+	size_t i;
+	NoctValue elem;
+	NoctValue key;
+	NoctValue val;
 	char digits[1024];
+	bool ok;
 
-	if (!noct_get_value_type(env, value, &type))
+	/* Inspects the value tag to select the formatting branch. */
+	ok = noct_get_value_type(env, value, &type);
+	if (!ok)
 		return false;
 
+	/* Formats the value according to its Noct runtime type. */
 	switch (type) {
 	case NOCT_VALUE_INT:
-		if (!noct_get_int(env, value, &ival))
+		ok = noct_get_int(env, value, &ival);
+		if (!ok)
 			return false;
 		snprintf(digits, sizeof(digits), "%d", ival);
 		printer_append(buf, size, digits);
 		break;
 	case NOCT_VALUE_LONG:
-		if (!noct_get_long(env, value, &lval))
+		ok = noct_get_long(env, value, &lval);
+		if (!ok)
 			return false;
 		snprintf(digits, sizeof(digits), "%" PRId64, lval);
 		printer_append(buf, size, digits);
 		break;
 	case NOCT_VALUE_FLOAT:
-		if (!noct_get_float(env, value, &fval))
+		ok = noct_get_float(env, value, &fval);
+		if (!ok)
 			return false;
 		snprintf(digits, sizeof(digits), "%.7g", fval);
 		printer_append(buf, size, digits);
 		break;
 	case NOCT_VALUE_DOUBLE:
-		if (!noct_get_double(env, value, &lfval))
+		ok = noct_get_double(env, value, &lfval);
+		if (!ok)
 			return false;
 		snprintf(digits, sizeof(digits), "%.15g", lfval);
 		printer_append(buf, size, digits);
 		break;
 	case NOCT_VALUE_STRING:
-		if (!noct_get_string(env, value, &sval))
+		ok = noct_get_string(env, value, &sval);
+		if (!ok)
 			return false;
 		if (is_inside_obj)
 			printer_append(buf, size, "\"");
@@ -166,14 +215,16 @@ static bool serialize_printer(
 			printer_append(buf, size, "\"");
 		break;
 	case NOCT_VALUE_ARRAY:
-		if (!noct_get_array_size(env, value, &items))
+		ok = noct_get_array_size(env, value, &items);
+		if (!ok)
 			return false;
 		printer_append(buf, size, "[");
 		for (i = 0; i < items; i++) {
-			NoctValue elem;
-			if (!noct_get_array_elem(env, value, i, &elem))
+			ok = noct_get_array_elem(env, value, i, &elem);
+			if (!ok)
 				return false;
-			if (!serialize_printer(env, buf, size, &elem, true))
+			ok = serialize_printer(env, buf, size, &elem, true);
+			if (!ok)
 				return false;
 			if (i != items - 1)
 				printer_append(buf, size, ", ");
@@ -181,18 +232,20 @@ static bool serialize_printer(
 		printer_append(buf, size, "]");
 		break;
 	case NOCT_VALUE_DICT:
-		if (!noct_get_dict_size(env, value, &items))
+		ok = noct_get_dict_size(env, value, &items);
+		if (!ok)
 			return false;
 		printer_append(buf, size, "{");
 		for (i = 0; i < items; i++) {
-			NoctValue k, v;
-			if (!noct_get_dict_by_index(env, value, i, &k, &v))
+			ok = noct_get_dict_by_index(env, value, i, &key, &val);
+			if (!ok)
 				return false;
-			if (!noct_get_string(env, &k, &sval))
+			ok = noct_get_string(env, &key, &sval);
+			if (!ok)
 				return false;
 			printer_append(buf, size, sval);
 			printer_append(buf, size, ": ");
-			serialize_printer(env, buf, size, &v, true);
+			serialize_printer(env, buf, size, &val, true);
 			if (i != items - 1)
 				printer_append(buf, size, ", ");
 		}
@@ -206,5 +259,6 @@ static bool serialize_printer(
 		break;
 	}
 
+	/* Succeeded: appended the serialized representation to buf. */
 	return true;
 }

@@ -38,7 +38,7 @@ static struct hir_scalar_effect *hir_scalar_get(struct hir_analyze_ctx *ctx, con
 static bool hir_record_scalar(struct hir_analyze_ctx *ctx, const char *symbol, bool write);
 static bool hir_record_access(struct hir_analyze_ctx *ctx, const char *symbol, const struct hir_expr *index_expr, bool write);
 static bool hir_record_call(struct hir_analyze_ctx *ctx, const struct hir_expr *expr, bool pure);
-static bool hir_collect_top_loops(struct hir_block *func, struct hir_block *block, const struct hir_memory_catalog *catalog, FILE *fp, const char *prefix, struct hir_block **visited, uint32_t *visited_count, uint32_t *loop_count);
+static bool hir_collect_top_loops(struct hir_block *func, struct hir_block *block, const struct hir_memory_catalog *catalog, const char *prefix, struct hir_block **visited, uint32_t *visited_count, uint32_t *loop_count);
 
 /*
  * Initializes a memory-object catalog.
@@ -163,9 +163,8 @@ hir_memory_catalog_build_func(
 
 			/* Find the parameter slot for this buffer. */
 			for (i = 0; i < func->val.func.param_count; i++) {
-				if (strcmp(
-					    func->val.func.param_name[i],
-					    local->symbol) == 0) {
+				if (strcmp(func->val.func.param_name[i],
+					   local->symbol) == 0) {
 					param = (int)i;
 					break;
 				}
@@ -281,7 +280,6 @@ hir_loop_summary_free(
  */
 void
 hir_loop_summary_dump(
-	FILE *fp,
 	const struct hir_loop_summary *summary,
 	const char *prefix)
 {
@@ -292,8 +290,6 @@ hir_loop_summary_dump(
 	const char *display_prefix;
 	const char *status_name;
 
-	if (fp == NULL)
-		return;
 	if (summary == NULL)
 		return;
 
@@ -329,9 +325,7 @@ hir_loop_summary_dump(
 	else
 		status_name = "unknown";
 
-	fprintf(
-		fp,
-		"%s line=%d status=%s reason=%s class=%s class-reason=%s accesses=%u scalars=%u calls=%u",
+	printf("%s line=%d status=%s reason=%s class=%s class-reason=%s accesses=%u scalars=%u calls=%u",
 		display_prefix,
 		summary->line,
 		status_name,
@@ -341,11 +335,9 @@ hir_loop_summary_dump(
 		(unsigned int)summary->access_count,
 		(unsigned int)summary->scalar_count,
 		(unsigned int)summary->call_count);
-	fprintf(
-		fp,
-		" alias-guards=%u",
-		(unsigned int)doall.alias_requirement_count);
-	fputc('\n', fp);
+	printf(" alias-guards=%u",
+	       (unsigned int)doall.alias_requirement_count);
+	putchar('\n');
 }
 
 /*
@@ -421,7 +413,6 @@ hir_parallel_reason_string(
 bool
 hir_parallel_diagnose_func(
 	struct hir_block *func,
-	FILE *fp,
 	const char *prefix)
 {
 	struct hir_memory_catalog catalog;
@@ -433,8 +424,6 @@ hir_parallel_diagnose_func(
 		return false;
 	if (func->type != HIR_BLOCK_FUNC)
 		return false;
-	if (fp == NULL)
-		return false;
 
 	if (!hir_memory_catalog_build_func(func, &catalog))
 		return false;
@@ -442,15 +431,13 @@ hir_parallel_diagnose_func(
 	visited_count = 0;
 	loop_count = 0;
 
-	return hir_collect_top_loops(
-		func,
-		func->val.func.inner,
-		&catalog,
-		fp,
-		prefix,
-		visited,
-		&visited_count,
-		&loop_count);
+	return hir_collect_top_loops(func,
+				     func->val.func.inner,
+				     &catalog,
+				     prefix,
+				     visited,
+				     &visited_count,
+				     &loop_count);
 }
 
 static int
@@ -619,18 +606,16 @@ hir_record_access(
 	access->element_kind = object->element_kind;
 	access->line = ctx->line;
 
-	if (!hir_opt_normalize_index(
-		    index_expr,
-		    ctx->summary->counter_symbol,
-		    &access->index)) {
+	if (!hir_opt_normalize_index(index_expr,
+				     ctx->summary->counter_symbol,
+				     &access->index)) {
 		return false;
 	}
 
 	if (access->index.kind == HIR_AFFINE_UNKNOWN) {
 		if (write || !ctx->catalog->allow_non_affine_reads) {
-			hir_mark_unknown(
-				ctx,
-				HIR_PAR_REASON_NON_AFFINE_INDEX);
+			hir_mark_unknown(ctx,
+					 HIR_PAR_REASON_NON_AFFINE_INDEX);
 		}
 	}
 
@@ -688,11 +673,10 @@ hir_collect_expr(
 			if (!hir_collect_expr(ctx, expr->val.binary.expr[0], false))
 				return false;
 		} else {
-			if (!hir_record_access(
-				    ctx,
-				    symbol,
-				    expr->val.binary.expr[1],
-				    write)) {
+			if (!hir_record_access(ctx,
+					       symbol,
+					       expr->val.binary.expr[1],
+					       write)) {
 				return false;
 			}
 		}
@@ -731,11 +715,10 @@ hir_collect_expr(
 			break;
 		}
 
-		if (!hir_record_access(
-			    ctx,
-			    symbol,
-			    expr->val.binary.expr[1],
-			    access_write)) {
+		if (!hir_record_access(ctx,
+				       symbol,
+				       expr->val.binary.expr[1],
+				       access_write)) {
 			return false;
 		}
 
@@ -841,11 +824,10 @@ hir_collect_expr(
 			return true;
 		}
 
-		if (!hir_record_access(
-			    ctx,
-			    symbol,
-			    expr->val.mask_store.offset,
-			    true)) {
+		if (!hir_record_access(ctx,
+				       symbol,
+				       expr->val.mask_store.offset,
+				       true)) {
 			return false;
 		}
 		if (!hir_collect_expr(ctx, expr->val.mask_store.offset, false))
@@ -859,11 +841,10 @@ hir_collect_expr(
 			return true;
 		}
 
-		if (!hir_record_access(
-			    ctx,
-			    symbol,
-			    expr->val.gather.index,
-			    false)) {
+		if (!hir_record_access(ctx,
+				       symbol,
+				       expr->val.gather.index,
+				       false)) {
 			return false;
 		}
 		if (!hir_collect_expr(ctx, expr->val.gather.index, false))
@@ -933,9 +914,8 @@ hir_validate_affine_invariants(
 
 		/* Reject an invariant that is written inside the loop. */
 		for (j = 0; j < ctx->summary->scalar_count; j++) {
-			if (strcmp(
-				    ctx->summary->scalar[j].symbol,
-				    index->invariant_symbol) != 0) {
+			if (strcmp(ctx->summary->scalar[j].symbol,
+				   index->invariant_symbol) != 0) {
 				continue;
 			}
 			if (ctx->summary->scalar[j].writes != 0) {
@@ -945,9 +925,8 @@ hir_validate_affine_invariants(
 
 				if (access->kind == HIR_MEMORY_WRITE ||
 				    !ctx->catalog->allow_non_affine_reads) {
-					hir_mark_unknown(
-						ctx,
-						HIR_PAR_REASON_NON_AFFINE_INDEX);
+					hir_mark_unknown(ctx,
+							 HIR_PAR_REASON_NON_AFFINE_INDEX);
 				}
 				break;
 			}
@@ -1039,9 +1018,8 @@ hir_collect_block(
 		break;
 	}
 
-	return hir_collect_block(
-		ctx,
-		block->succ);
+	return hir_collect_block(ctx,
+				 block->succ);
 }
 
 static bool
@@ -1049,7 +1027,6 @@ hir_collect_top_loops(
 	struct hir_block *func,
 	struct hir_block *block,
 	const struct hir_memory_catalog *catalog,
-	FILE *fp,
 	const char *prefix,
 	struct hir_block **visited,
 	uint32_t *visited_count,
@@ -1058,6 +1035,7 @@ hir_collect_top_loops(
 	uint32_t i;
 	struct hir_loop_summary *summary;
 	struct hir_block *chain;
+	bool ok;
 
 	if (block == NULL)
 		return true;
@@ -1083,7 +1061,7 @@ hir_collect_top_loops(
 			if (!hir_loop_analyze(func, block, catalog, &summary))
 				return false;
 
-			hir_loop_summary_dump(fp, summary, prefix);
+			hir_loop_summary_dump(summary, prefix);
 			hir_loop_summary_free(summary);
 		}
 	}
@@ -1093,52 +1071,50 @@ hir_collect_top_loops(
 
 		/* Collect loops from every conditional arm. */
 		while (chain != NULL) {
-			if (!hir_collect_top_loops(
-				    func,
-				    chain->val.if_.inner,
-				    catalog,
-				    fp,
-				    prefix,
-				    visited,
-				    visited_count,
-				    loop_count)) {
+			if (!hir_collect_top_loops(func,
+						   chain->val.if_.inner,
+						   catalog,
+						   prefix,
+						   visited,
+						   visited_count,
+						   loop_count)) {
 				return false;
 			}
 			chain = chain->val.if_.chain_next;
 		}
 	} else if (block->type == HIR_BLOCK_FOR) {
-		if (!hir_collect_top_loops(
-			    func,
-			    block->val.for_.inner,
-			    catalog,
-			    fp,
-			    prefix,
-			    visited,
-			    visited_count,
-			    loop_count)) {
+		if (!hir_collect_top_loops(func,
+					   block->val.for_.inner,
+					   catalog,
+					   prefix,
+					   visited,
+					   visited_count,
+					   loop_count)) {
 			return false;
 		}
 	} else if (block->type == HIR_BLOCK_WHILE) {
-		if (!hir_collect_top_loops(
-			    func,
-			    block->val.while_.inner,
-			    catalog,
-			    fp,
-			    prefix,
-			    visited,
-			    visited_count,
-			    loop_count)) {
+		if (!hir_collect_top_loops(func,
+					   block->val.while_.inner,
+					   catalog,
+					   prefix,
+					   visited,
+					   visited_count,
+					   loop_count)) {
 			return false;
 		}
 	}
 
-	return hir_collect_top_loops(
-		func,
-		block->succ,
-		catalog,
-		fp,
-		prefix,
-		visited,
-		visited_count,
-		loop_count);
+	/* Collect loops from the successor block. */
+	ok = hir_collect_top_loops(func,
+				   block->succ,
+				   catalog,
+				   prefix,
+				   visited,
+				   visited_count,
+				   loop_count);
+	if (!ok)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }

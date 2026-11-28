@@ -12,6 +12,9 @@
 #ifndef NOCT_BYTECODE_H
 #define NOCT_BYTECODE_H
 
+/*
+ * Virtual machine bytecode opcodes.
+ */
 enum bytecode {
 	/* no operation */
 	OP_NOP,			/* 0x00:   0: nop */
@@ -86,7 +89,7 @@ enum bytecode {
 	/*
 	 * The following are optional.
 	 */
-
+#ifdef NOCT_USE_OPTIMIZER
 	/* ABCE optimizer. */
 	OP_PLOOP_HINT,		/* 0x2e:  46: no-op: index/stop/remaining(u16), lanes/flags(imm8) */
 	OP_PBASE,		/* 0x2f:  47: dst = packed payload; base_id(imm8) is a register hint */
@@ -171,15 +174,16 @@ enum bytecode {
 	OP_VGATHERI32X4_CHECKED,/* 0x7a: 122: vd(u8), base(u16), plen(u16), vi(u8) */
 	OP_VMINS32X4,		/* 0x7b: 123: vd(u8) = signed-min(va(u8), vb(u8)) */
 	OP_VMAXS32X4,		/* 0x7c: 124: vd(u8) = signed-max(va(u8), vb(u8)) */
+#endif
 };
 
 /* OP_CHECKTYPE imm8 encoding for element-specific packed annotations. */
-#define TYPECHECK_PACKED_BASE	16
-#define TYPECHECK_RPACKED_BASE	32
+#define TYPECHECK_PACKED_BASE		16
+#define TYPECHECK_RPACKED_BASE		32
 
 /* OP_CHECKTYPE performs an exact return check and uses return diagnostics. */
-#define TYPECHECK_RETURN_FLAG	128
-#define TYPECHECK_LOCAL_FLAG	64
+#define TYPECHECK_RETURN_FLAG		128
+#define TYPECHECK_LOCAL_FLAG		64
 
 /* OP_TMPVAR_TYPE tag operand metadata. */
 #define TMPVAR_TYPE_COMPILER_TEMP	0x80

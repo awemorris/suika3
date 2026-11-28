@@ -204,9 +204,7 @@ accel_dx12_enumerate(
 	factory = NULL;
 
 	/* Create one temporary factory for adapter enumeration. */
-	result = CreateDXGIFactory1(
-		&IID_IDXGIFactory1,
-		(void **)&factory);
+	result = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory);
 	if (FAILED(result))
 		return accel_dx12_error(error, error_size, N_TR("failed to create the DXGI factory"));
 
@@ -237,13 +235,12 @@ accel_dx12_enumerate(
 			return accel_dx12_error(error, error_size, N_TR("failed to convert a DXGI adapter name"));
 		}
 
-		appended = accel_device_list_append(
-			list,
-			ACCEL_BACKEND_D3D12,
-			name,
-			ACCEL_DX12_BACKEND_PRIORITY,
-			accel_dx12_device_score(&description),
-			(uintptr_t)index);
+		appended = accel_device_list_append(list,
+						    ACCEL_BACKEND_D3D12,
+						    name,
+						    ACCEL_DX12_BACKEND_PRIORITY,
+						    accel_dx12_device_score(&description),
+						    (uintptr_t)index);
 		noct_free(name);
 		IDXGIAdapter1_Release(adapter);
 		if (!appended) {
@@ -314,9 +311,7 @@ accel_dx12_create_selected(
 	}
 
 	/* Create the retained factory used to re-resolve the selected name. */
-	result = CreateDXGIFactory1(
-		&IID_IDXGIFactory1,
-		(void **)&backend->factory);
+	result = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&backend->factory);
 	if (FAILED(result)) {
 		rt_error(env, N_TR("Failed to create the Direct3D 12 DXGI factory."));
 		accel_dx12_destroy_backend_state(backend);
@@ -324,9 +319,7 @@ accel_dx12_create_selected(
 	}
 
 	/* Select the exact hardware adapter in the fresh factory session. */
-	backend->adapter = accel_dx12_find_adapter(
-		backend->factory,
-		device->name);
+	backend->adapter = accel_dx12_find_adapter(backend->factory, device->name);
 	if (backend->adapter == NULL) {
 		rt_error(env, N_TR("The selected Direct3D 12 device is unavailable."));
 		accel_dx12_destroy_backend_state(backend);
@@ -407,15 +400,14 @@ accel_dx12_utf8_name(
 	int converted;
 
 	/* Determine the exact terminated UTF-8 byte count. */
-	length = WideCharToMultiByte(
-		CP_UTF8,
-		WC_ERR_INVALID_CHARS,
-		source,
-		-1,
-		NULL,
-		0,
-		NULL,
-		NULL);
+	length = WideCharToMultiByte(CP_UTF8,
+				     WC_ERR_INVALID_CHARS,
+				     source,
+				     -1,
+				     NULL,
+				     0,
+				     NULL,
+				     NULL);
 	if (length <= 1)
 		return NULL;
 
@@ -425,15 +417,14 @@ accel_dx12_utf8_name(
 		return NULL;
 
 	/* Convert the complete string and reject partial failure. */
-	converted = WideCharToMultiByte(
-		CP_UTF8,
-		WC_ERR_INVALID_CHARS,
-		source,
-		-1,
-		name,
-		length,
-		NULL,
-		NULL);
+	converted = WideCharToMultiByte(CP_UTF8,
+					WC_ERR_INVALID_CHARS,
+					source,
+					-1,
+					name,
+					length,
+					NULL,
+					NULL);
 	if (converted != length) {
 		noct_free(name);
 		return NULL;
@@ -454,10 +445,7 @@ accel_dx12_rollback_devices(
 		list->count--;
 		noct_free(list->device[list->count].selector);
 		noct_free(list->device[list->count].name);
-		memset(
-			&list->device[list->count],
-			0,
-			sizeof(list->device[list->count]));
+		memset(&list->device[list->count], 0, sizeof(list->device[list->count]));
 	}
 }
 
@@ -499,11 +487,10 @@ accel_dx12_adapter_suitable(
 
 	/* Probe the minimum D3D12 feature level used by this backend. */
 	device = NULL;
-	result = D3D12CreateDevice(
-		(IUnknown *)adapter,
-		D3D_FEATURE_LEVEL_11_0,
-		&IID_ID3D12Device,
-		(void **)&device);
+	result = D3D12CreateDevice((IUnknown *)adapter,
+				   D3D_FEATURE_LEVEL_11_0,
+				   &IID_ID3D12Device,
+				   (void **)&device);
 	if (FAILED(result) || device == NULL) {
 		if (device != NULL)
 			ID3D12Device_Release(device);
@@ -571,11 +558,10 @@ accel_dx12_create_backend_objects(
 	HRESULT result;
 
 	/* Create the retained logical device for the selected adapter. */
-	result = D3D12CreateDevice(
-		(IUnknown *)backend->adapter,
-		D3D_FEATURE_LEVEL_11_0,
-		&IID_ID3D12Device,
-		(void **)&backend->device);
+	result = D3D12CreateDevice((IUnknown *)backend->adapter,
+				   D3D_FEATURE_LEVEL_11_0,
+				   &IID_ID3D12Device,
+				   (void **)&backend->device);
 	if (FAILED(result)) {
 		rt_error(env, N_TR("Failed to create the selected Direct3D 12 device."));
 		return false;
@@ -585,23 +571,21 @@ accel_dx12_create_backend_objects(
 	memset(&queue_description, 0, sizeof(queue_description));
 	queue_description.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
 	queue_description.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
-	result = ID3D12Device_CreateCommandQueue(
-		backend->device,
-		&queue_description,
-		&IID_ID3D12CommandQueue,
-		(void **)&backend->queue);
+	result = ID3D12Device_CreateCommandQueue(backend->device,
+						 &queue_description,
+						 &IID_ID3D12CommandQueue,
+						 (void **)&backend->queue);
 	if (FAILED(result)) {
 		rt_error(env, N_TR("Failed to create the Direct3D 12 compute queue."));
 		return false;
 	}
 
 	/* Create the monotonically signalled queue fence. */
-	result = ID3D12Device_CreateFence(
-		backend->device,
-		0,
-		D3D12_FENCE_FLAG_NONE,
-		&IID_ID3D12Fence,
-		(void **)&backend->fence);
+	result = ID3D12Device_CreateFence(backend->device,
+					  0,
+					  D3D12_FENCE_FLAG_NONE,
+					  &IID_ID3D12Fence,
+					  (void **)&backend->fence);
 	if (FAILED(result)) {
 		rt_error(env, N_TR("Failed to create the Direct3D 12 queue fence."));
 		return false;
@@ -640,13 +624,9 @@ accel_dx12_prepare_program(
 	}
 
 	/* Validate the complete target-neutral program before translation. */
-	if (!accel_program_validate(
-		program,
-		validation_error,
-		sizeof(validation_error))) {
-		hir_error(
-			program->source_line,
-			N_TR("Invalid accelerator program reached the Direct3D 12 backend."));
+	if (!accel_program_validate(program, validation_error, sizeof(validation_error))) {
+		hir_error(program->source_line,
+			  N_TR("Invalid accelerator program reached the Direct3D 12 backend."));
 		return ACCEL_COMPILE_ERROR;
 	}
 
@@ -678,9 +658,7 @@ accel_dx12_prepare_program(
 
 	/* Allocate one immutable pipeline owner per typed kernel. */
 	prepared->kernel_count = program->kernel_count;
-	prepared->kernel = noct_calloc(
-		prepared->kernel_count,
-		sizeof(*prepared->kernel));
+	prepared->kernel = noct_calloc(prepared->kernel_count, sizeof(*prepared->kernel));
 	if (prepared->kernel == NULL) {
 		accel_program_destroy(prepared->program);
 		noct_free(prepared);
@@ -690,11 +668,7 @@ accel_dx12_prepare_program(
 
 	/* Compile every kernel before publishing any prepared payload. */
 	for (i = 0; i < prepared->kernel_count; i++) {
-		if (!accel_dx12_prepare_kernel(
-			backend,
-			program,
-			i,
-			&prepared->kernel[i])) {
+		if (!accel_dx12_prepare_kernel(backend, program, i, &prepared->kernel[i])) {
 			result->payload = prepared;
 			accel_dx12_destroy_prepared_program(backend, result);
 			return ACCEL_COMPILE_ERROR;
@@ -769,30 +743,28 @@ accel_dx12_prepare_kernel(
 	signature_error = NULL;
 
 	/* Generate deterministic HLSL from the target-neutral typed kernel. */
-	if (!accel_shader_source_generate(
-		ACCEL_SHADER_SOURCE_HLSL,
-		program,
-		kernel_index,
-		&source,
-		source_error,
-		sizeof(source_error))) {
+	if (!accel_shader_source_generate(ACCEL_SHADER_SOURCE_HLSL,
+					  program,
+					  kernel_index,
+					  &source,
+					  source_error,
+					  sizeof(source_error))) {
 		hir_error(program->kernel[kernel_index].source_line, source_error);
 		return false;
 	}
 
 	/* Compile a broadly supported shader-model 5.1 compute entry point. */
-	hresult = D3DCompile(
-		source.data,
-		source.length,
-		program->kernel[kernel_index].ir->name,
-		NULL,
-		NULL,
-		"main",
-		"cs_5_1",
-		D3DCOMPILE_ENABLE_STRICTNESS,
-		0,
-		&shader,
-		&compiler_error);
+	hresult = D3DCompile(source.data,
+			     source.length,
+			     program->kernel[kernel_index].ir->name,
+			     NULL,
+			     NULL,
+			     "main",
+			     "cs_5_1",
+			     D3DCOMPILE_ENABLE_STRICTNESS,
+			     0,
+			     &shader,
+			     &compiler_error);
 	accel_shader_source_cleanup(&source);
 	if (FAILED(hresult) || shader == NULL) {
 		diagnostic = N_TR("Failed to compile a Direct3D 12 compute shader.");
@@ -835,11 +807,10 @@ accel_dx12_prepare_kernel(
 	root_description.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
 	/* Serialize the exact descriptor-table root signature. */
-	hresult = D3D12SerializeRootSignature(
-		&root_description,
-		D3D_ROOT_SIGNATURE_VERSION_1,
-		&signature,
-		&signature_error);
+	hresult = D3D12SerializeRootSignature(&root_description,
+					      D3D_ROOT_SIGNATURE_VERSION_1,
+					      &signature,
+					      &signature_error);
 	if (FAILED(hresult) || signature == NULL) {
 		diagnostic = N_TR("Failed to serialize a Direct3D 12 root signature.");
 		if (signature_error != NULL)
@@ -860,18 +831,16 @@ accel_dx12_prepare_kernel(
 	}
 
 	/* Create the immutable root-signature object. */
-	hresult = ID3D12Device_CreateRootSignature(
-		backend->device,
-		0,
-		ID3D10Blob_GetBufferPointer(signature),
-		ID3D10Blob_GetBufferSize(signature),
-		&IID_ID3D12RootSignature,
-		(void **)&result->root_signature);
+	hresult = ID3D12Device_CreateRootSignature(backend->device,
+						   0,
+						   ID3D10Blob_GetBufferPointer(signature),
+						   ID3D10Blob_GetBufferSize(signature),
+						   &IID_ID3D12RootSignature,
+						   (void **)&result->root_signature);
 	ID3D10Blob_Release(signature);
 	if (FAILED(hresult)) {
-		hir_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to create a Direct3D 12 root signature."));
+		hir_error(program->kernel[kernel_index].source_line,
+			  N_TR("Failed to create a Direct3D 12 root signature."));
 		ID3D10Blob_Release(shader);
 		accel_dx12_destroy_kernel(result);
 		return false;
@@ -884,16 +853,14 @@ accel_dx12_prepare_kernel(
 		ID3D10Blob_GetBufferPointer(shader);
 	pipeline_description.CS.BytecodeLength =
 		ID3D10Blob_GetBufferSize(shader);
-	hresult = ID3D12Device_CreateComputePipelineState(
-		backend->device,
-		&pipeline_description,
-		&IID_ID3D12PipelineState,
-		(void **)&result->pipeline);
+	hresult = ID3D12Device_CreateComputePipelineState(backend->device,
+							  &pipeline_description,
+							  &IID_ID3D12PipelineState,
+							  (void **)&result->pipeline);
 	ID3D10Blob_Release(shader);
 	if (FAILED(hresult)) {
-		hir_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to create a Direct3D 12 compute pipeline."));
+		hir_error(program->kernel[kernel_index].source_line,
+			  N_TR("Failed to create a Direct3D 12 compute pipeline."));
 		accel_dx12_destroy_kernel(result);
 		return false;
 	}
@@ -953,10 +920,7 @@ accel_dx12_register_runtime(
 	bool success;
 
 	/* Register the copied executor table with the owning VM context. */
-	success = accel_runtime_register(
-		context,
-		env,
-		accel_dx12_executor_ops());
+	success = accel_runtime_register(context, env, accel_dx12_executor_ops());
 
 	/* Report the runtime registration result. */
 	return success;
@@ -1126,9 +1090,7 @@ accel_dx12_create_execution(
 		return accel_dx12_error(error, error_size, N_TR("missing Direct3D 12 result words"));
 
 	/* Fold all validated dispatch ranges into one execution activity flag. */
-	has_active_dispatch = accel_dx12_has_active_dispatch(
-		payload->program,
-		scalar_word);
+	has_active_dispatch = accel_dx12_has_active_dispatch(payload->program, scalar_word);
 
 	/* Allocate the execution owner before opening session resources. */
 	created = noct_calloc(1, sizeof(*created));
@@ -1142,13 +1104,12 @@ accel_dx12_create_execution(
 	created->has_active_dispatch = has_active_dispatch;
 
 	/* Validate and retain plain metadata before allocating any GPU object. */
-	if (!accel_dx12_create_execution_metadata(
-		created,
-		payload->program,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_execution_metadata(created,
+						  payload->program,
+						  buffer_count,
+						  buffer,
+						  error,
+						  error_size)) {
 		accel_dx12_destroy_execution(created);
 		return false;
 	}
@@ -1162,11 +1123,7 @@ accel_dx12_create_execution(
 	}
 
 	/* Retain every COM object a submitted command list may reference. */
-	if (!accel_dx12_retain_execution_objects(
-		created,
-		payload,
-		error,
-		error_size)) {
+	if (!accel_dx12_retain_execution_objects(created, payload, error, error_size)) {
 		accel_dx12_destroy_execution(created);
 		return false;
 	}
@@ -1178,16 +1135,15 @@ accel_dx12_create_execution(
 	}
 
 	/* Create and upload every data and scalar resource. */
-	if (!accel_dx12_create_execution_buffers(
-		created,
-		scalar_word_count,
-		scalar_word,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_execution_buffers(created,
+						 scalar_word_count,
+						 scalar_word,
+						 result_word_count,
+						 result_word,
+						 buffer_count,
+						 buffer,
+						 error,
+						 error_size)) {
 		accel_dx12_destroy_execution(created);
 		return false;
 	}
@@ -1231,6 +1187,7 @@ accel_dx12_dispatch_execution(
 	    !current->recording) {
 		return accel_dx12_error(error, error_size, N_TR("Direct3D 12 execution is not recording"));
 	}
+
 	if (kernel_index >= current->kernel_count)
 		return accel_dx12_error(error, error_size, N_TR("invalid Direct3D 12 kernel index"));
 	if (trip == 0)
@@ -1245,35 +1202,19 @@ accel_dx12_dispatch_execution(
 
 	/* Bind the immutable pipeline and shared session descriptor table. */
 	heap[0] = current->descriptor_heap;
-	ID3D12GraphicsCommandList_SetDescriptorHeaps(
-		current->command_list,
-		1,
-		heap);
-	ID3D12GraphicsCommandList_SetComputeRootSignature(
-		current->command_list,
-		kernel->root_signature);
-	ID3D12GraphicsCommandList_SetPipelineState(
-		current->command_list,
-		kernel->pipeline);
+	ID3D12GraphicsCommandList_SetDescriptorHeaps(current->command_list, 1, heap);
+	ID3D12GraphicsCommandList_SetComputeRootSignature(current->command_list,
+							  kernel->root_signature);
+	ID3D12GraphicsCommandList_SetPipelineState(current->command_list, kernel->pipeline);
 #if defined(__MINGW32__)
-	table = ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(
-		current->descriptor_heap);
+	table = ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(current->descriptor_heap);
 #else
-	ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(
-		current->descriptor_heap,
-		&table);
+	ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(current->descriptor_heap, &table);
 #endif
-	ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(
-		current->command_list,
-		0,
-		table);
+	ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(current->command_list, 0, table);
 
 	/* Record the one-dimensional dispatch and order following UAV access. */
-	ID3D12GraphicsCommandList_Dispatch(
-		current->command_list,
-		group_count,
-		1,
-		1);
+	ID3D12GraphicsCommandList_Dispatch(current->command_list, group_count, 1, 1);
 	accel_dx12_uav_barrier(current);
 
 	/* Report a successfully recorded dispatch. */
@@ -1310,12 +1251,11 @@ accel_dx12_finish_execution(
 		return accel_dx12_error(error, error_size, N_TR("missing Direct3D 12 result words"));
 
 	/* Revalidate every immutable buffer field before changing execution state. */
-	if (!accel_dx12_validate_finish_metadata(
-		current,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_dx12_validate_finish_metadata(current,
+						 buffer_count,
+						 buffer,
+						 error,
+						 error_size)) {
 		return false;
 	}
 
@@ -1339,14 +1279,13 @@ accel_dx12_finish_execution(
 		return accel_dx12_error(error, error_size, N_TR("Direct3D 12 execution is not recording"));
 
 	/* Record every requested device-to-readback copy. */
-	if (!accel_dx12_record_downloads(
-		current,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_dx12_record_downloads(current,
+					 result_word_count,
+					 result_word,
+					 buffer_count,
+					 buffer,
+					 error,
+					 error_size)) {
 		return false;
 	}
 
@@ -1355,14 +1294,13 @@ accel_dx12_finish_execution(
 		return false;
 
 	/* Copy completed plain bytes into runtime-owned snapshots. */
-	if (!accel_dx12_copy_downloads(
-		current,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_dx12_copy_downloads(current,
+				       result_word_count,
+				       result_word,
+				       buffer_count,
+				       buffer,
+				       error,
+				       error_size)) {
 		return false;
 	}
 
@@ -1433,9 +1371,8 @@ accel_dx12_retain_execution_objects(
 	/* Allocate one execution-owned COM reference pair per kernel. */
 	execution->kernel_count = prepared->kernel_count;
 	if (execution->kernel_count != 0) {
-		execution->kernel = noct_calloc(
-			execution->kernel_count,
-			sizeof(*execution->kernel));
+		execution->kernel = noct_calloc(execution->kernel_count,
+						sizeof(*execution->kernel));
 		if (execution->kernel == NULL) {
 			return accel_dx12_error(error, error_size, N_TR("out of memory retaining Direct3D 12 kernels"));
 		}
@@ -1451,8 +1388,7 @@ accel_dx12_retain_execution_objects(
 		execution->kernel[i].root_signature =
 			prepared->kernel[i].root_signature;
 		execution->kernel[i].pipeline = prepared->kernel[i].pipeline;
-		ID3D12RootSignature_AddRef(
-			execution->kernel[i].root_signature);
+		ID3D12RootSignature_AddRef(execution->kernel[i].root_signature);
 		ID3D12PipelineState_AddRef(execution->kernel[i].pipeline);
 	}
 
@@ -1531,6 +1467,7 @@ accel_dx12_abandon_execution_objects(
 		backend->abandoned_execution_head = execution;
 		execution->abandoned_linked = true;
 	}
+
 	accel_mutex_unlock(&backend->queue_mutex);
 }
 
@@ -1567,12 +1504,11 @@ accel_dx12_drain_backend(
 	accel_mutex_lock(&backend->queue_mutex);
 
 	/* Create a private fence that follows every previously submitted command. */
-	result = ID3D12Device_CreateFence(
-		backend->device,
-		0,
-		D3D12_FENCE_FLAG_NONE,
-		&IID_ID3D12Fence,
-		(void **)&backend->drain_fence);
+	result = ID3D12Device_CreateFence(backend->device,
+					  0,
+					  D3D12_FENCE_FLAG_NONE,
+					  &IID_ID3D12Fence,
+					  (void **)&backend->drain_fence);
 	if (FAILED(result)) {
 		drained = accel_dx12_backend_device_removed(backend);
 		if (drained)
@@ -1582,10 +1518,7 @@ accel_dx12_drain_backend(
 	}
 
 	/* Enqueue one completion marker strictly after every abandoned submission. */
-	result = ID3D12CommandQueue_Signal(
-		backend->queue,
-		backend->drain_fence,
-		1);
+	result = ID3D12CommandQueue_Signal(backend->queue, backend->drain_fence, 1);
 	if (FAILED(result)) {
 		drained = accel_dx12_backend_device_removed(backend);
 		if (drained)
@@ -1595,10 +1528,7 @@ accel_dx12_drain_backend(
 	}
 
 	/* Block on the terminal value without adding an application event owner. */
-	result = ID3D12Fence_SetEventOnCompletion(
-		backend->drain_fence,
-		1,
-		NULL);
+	result = ID3D12Fence_SetEventOnCompletion(backend->drain_fence, 1, NULL);
 	if (SUCCEEDED(result)) {
 		drained = true;
 	} else {
@@ -1704,23 +1634,21 @@ accel_dx12_create_command(
 	HRESULT result;
 
 	/* Create the session-owned compute allocator. */
-	result = ID3D12Device_CreateCommandAllocator(
-		execution->backend->device,
-		D3D12_COMMAND_LIST_TYPE_COMPUTE,
-		&IID_ID3D12CommandAllocator,
-		(void **)&execution->allocator);
+	result = ID3D12Device_CreateCommandAllocator(execution->backend->device,
+						     D3D12_COMMAND_LIST_TYPE_COMPUTE,
+						     &IID_ID3D12CommandAllocator,
+						     (void **)&execution->allocator);
 	if (FAILED(result))
 		return accel_dx12_error(error, error_size, N_TR("failed to create a Direct3D 12 command allocator"));
 
 	/* Open an independent command list without a default pipeline. */
-	result = ID3D12Device_CreateCommandList(
-		execution->backend->device,
-		0,
-		D3D12_COMMAND_LIST_TYPE_COMPUTE,
-		execution->allocator,
-		NULL,
-		&IID_ID3D12GraphicsCommandList,
-		(void **)&execution->command_list);
+	result = ID3D12Device_CreateCommandList(execution->backend->device,
+						0,
+						D3D12_COMMAND_LIST_TYPE_COMPUTE,
+						execution->allocator,
+						NULL,
+						&IID_ID3D12GraphicsCommandList,
+						(void **)&execution->command_list);
 	if (FAILED(result))
 		return accel_dx12_error(error, error_size, N_TR("failed to create a Direct3D 12 command list"));
 
@@ -1765,14 +1693,11 @@ accel_dx12_create_execution_metadata(
 
 	/* Allocate one plain metadata owner per program binding. */
 	if (buffer_count != 0) {
-		execution->buffer = noct_calloc(
-			buffer_count,
-			sizeof(*execution->buffer));
+		execution->buffer = noct_calloc(buffer_count, sizeof(*execution->buffer));
 		if (execution->buffer == NULL) {
-			return accel_dx12_error(
-				error,
-				error_size,
-				N_TR("out of memory creating Direct3D 12 buffer metadata"));
+			return accel_dx12_error(error,
+						error_size,
+						N_TR("out of memory creating Direct3D 12 buffer metadata"));
 		}
 	}
 
@@ -1788,12 +1713,11 @@ accel_dx12_create_execution_metadata(
 			return accel_dx12_error(error, error_size, N_TR("Direct3D 12 buffer metadata does not match the program"));
 		}
 
-		if (!accel_dx12_read_data_buffer_metadata(
-			execution->has_active_dispatch,
-			&execution->buffer[i],
-			&buffer[i],
-			error,
-			error_size)) {
+		if (!accel_dx12_read_data_buffer_metadata(execution->has_active_dispatch,
+							  &execution->buffer[i],
+							  &buffer[i],
+							  error,
+							  error_size)) {
 			return false;
 		}
 	}
@@ -1823,6 +1747,7 @@ accel_dx12_read_data_buffer_metadata(
 	    (size_t)-1 / runtime_buffer->element_width) {
 		return accel_dx12_error(error, error_size, N_TR("Direct3D 12 buffer size overflow"));
 	}
+
 	calculated_byte_count = runtime_buffer->element_count *
 		runtime_buffer->element_width;
 	if (calculated_byte_count != runtime_buffer->byte_count)
@@ -1838,6 +1763,7 @@ accel_dx12_read_data_buffer_metadata(
 	    runtime_buffer->origin != ACCEL_BUFFER_LOCAL_DEVICE) {
 		return accel_dx12_error(error, error_size, N_TR("invalid Direct3D 12 buffer origin"));
 	}
+
 	if (runtime_buffer->origin == ACCEL_BUFFER_LOCAL_DEVICE) {
 		if (runtime_buffer->args_slot != ACCEL_ARGS_SLOT_NONE) {
 			return accel_dx12_error(error, error_size, N_TR("device-only Direct3D 12 buffer has a host argument"));
@@ -1865,6 +1791,7 @@ accel_dx12_read_data_buffer_metadata(
 	    runtime_buffer->snapshot == NULL) {
 		return accel_dx12_error(error, error_size, N_TR("missing Direct3D 12 buffer snapshot"));
 	}
+
 	if ((!runtime_buffer->upload && !runtime_buffer->download) &&
 	    runtime_buffer->snapshot != NULL) {
 		return accel_dx12_error(error, error_size, N_TR("unexpected Direct3D 12 buffer snapshot"));
@@ -1914,12 +1841,11 @@ accel_dx12_validate_finish_metadata(
 
 	/* Rebuild and compare each plain record in binding order. */
 	for (i = 0; i < buffer_count; i++) {
-		if (!accel_dx12_read_data_buffer_metadata(
-			execution->has_active_dispatch,
-			&candidate,
-			&buffer[i],
-			error,
-			error_size)) {
+		if (!accel_dx12_read_data_buffer_metadata(execution->has_active_dispatch,
+							  &candidate,
+							  &buffer[i],
+							  error,
+							  error_size)) {
 			return false;
 		}
 
@@ -1964,34 +1890,31 @@ accel_dx12_create_execution_buffers(
 
 	/* Create every buffer in deterministic binding order. */
 	for (i = 0; i < buffer_count; i++) {
-		if (!accel_dx12_create_data_buffer(
-			execution,
-			i,
-			&buffer[i],
-			error,
-			error_size)) {
+		if (!accel_dx12_create_data_buffer(execution,
+						   i,
+						   &buffer[i],
+						   error,
+						   error_size)) {
 			return false;
 		}
 	}
 
 	/* Create and upload the trailing scalar-word resource. */
-	if (!accel_dx12_create_scalar_buffer(
-		execution,
-		scalar_word_count,
-		scalar_word,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_scalar_buffer(execution,
+					     scalar_word_count,
+					     scalar_word,
+					     error,
+					     error_size)) {
 		return false;
 	}
 
 	/* Creates mutable scalar results only when the ABI declares them. */
 	if (result_word_count != 0) {
-		if (!accel_dx12_create_result_buffer(
-			execution,
-			result_word_count,
-			result_word,
-			error,
-			error_size)) {
+		if (!accel_dx12_create_result_buffer(execution,
+						     result_word_count,
+						     result_word,
+						     error,
+						     error_size)) {
 			return false;
 		}
 	}
@@ -2028,15 +1951,14 @@ accel_dx12_create_data_buffer(
 		buffer->byte_count : 0;
 
 	/* Create a full active UAV or one valid dummy inactive binding. */
-	if (!accel_dx12_create_buffer(
-		execution->backend,
-		allocation_byte_count,
-		D3D12_HEAP_TYPE_DEFAULT,
-		initial_state,
-		true,
-		&buffer->device,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_buffer(execution->backend,
+				      allocation_byte_count,
+				      D3D12_HEAP_TYPE_DEFAULT,
+				      initial_state,
+				      true,
+				      &buffer->device,
+				      error,
+				      error_size)) {
 		return false;
 	}
 
@@ -2044,40 +1966,38 @@ accel_dx12_create_data_buffer(
 	if (has_upload) {
 		if (runtime_buffer->snapshot == NULL)
 			return accel_dx12_error(error, error_size, N_TR("missing Direct3D 12 upload snapshot"));
-		if (!accel_dx12_create_buffer(
-			execution->backend,
-			buffer->byte_count,
-			D3D12_HEAP_TYPE_UPLOAD,
-			D3D12_RESOURCE_STATE_GENERIC_READ,
-			false,
-			&buffer->upload,
-			error,
-			error_size)) {
+		if (!accel_dx12_create_buffer(execution->backend,
+					      buffer->byte_count,
+					      D3D12_HEAP_TYPE_UPLOAD,
+					      D3D12_RESOURCE_STATE_GENERIC_READ,
+					      false,
+					      &buffer->upload,
+					      error,
+					      error_size)) {
 			return false;
 		}
-		if (!accel_dx12_upload_buffer(
-			execution,
-			&buffer->device,
-			&buffer->upload,
-			runtime_buffer->snapshot,
-			buffer->byte_count,
-			error,
-			error_size)) {
+
+		if (!accel_dx12_upload_buffer(execution,
+					      &buffer->device,
+					      &buffer->upload,
+					      runtime_buffer->snapshot,
+					      buffer->byte_count,
+					      error,
+					      error_size)) {
 			return false;
 		}
 	}
 
 	/* Create the readback destination before any command submission. */
 	if (buffer->download && buffer->byte_count != 0) {
-		if (!accel_dx12_create_buffer(
-			execution->backend,
-			buffer->byte_count,
-			D3D12_HEAP_TYPE_READBACK,
-			D3D12_RESOURCE_STATE_COPY_DEST,
-			false,
-			&buffer->readback,
-			error,
-			error_size)) {
+		if (!accel_dx12_create_buffer(execution->backend,
+					      buffer->byte_count,
+					      D3D12_HEAP_TYPE_READBACK,
+					      D3D12_RESOURCE_STATE_COPY_DEST,
+					      false,
+					      &buffer->readback,
+					      error,
+					      error_size)) {
 			return false;
 		}
 	}
@@ -2110,41 +2030,39 @@ accel_dx12_create_scalar_buffer(
 	has_upload = byte_count != 0;
 
 	/* Create the scalar UAV in its initial copy or execution state. */
-	if (!accel_dx12_create_buffer(
-		execution->backend,
-		byte_count,
-		D3D12_HEAP_TYPE_DEFAULT,
-		has_upload ?
-			D3D12_RESOURCE_STATE_COPY_DEST :
-			D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-		true,
-		&execution->scalar_device,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_buffer(execution->backend,
+				      byte_count,
+				      D3D12_HEAP_TYPE_DEFAULT,
+				      has_upload ?
+					      D3D12_RESOURCE_STATE_COPY_DEST :
+					      D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+				      true,
+				      &execution->scalar_device,
+				      error,
+				      error_size)) {
 		return false;
 	}
 
 	/* Create and record the immutable scalar upload. */
 	if (has_upload) {
-		if (!accel_dx12_create_buffer(
-			execution->backend,
-			byte_count,
-			D3D12_HEAP_TYPE_UPLOAD,
-			D3D12_RESOURCE_STATE_GENERIC_READ,
-			false,
-			&execution->scalar_upload,
-			error,
-			error_size)) {
+		if (!accel_dx12_create_buffer(execution->backend,
+					      byte_count,
+					      D3D12_HEAP_TYPE_UPLOAD,
+					      D3D12_RESOURCE_STATE_GENERIC_READ,
+					      false,
+					      &execution->scalar_upload,
+					      error,
+					      error_size)) {
 			return false;
 		}
-		if (!accel_dx12_upload_buffer(
-			execution,
-			&execution->scalar_device,
-			&execution->scalar_upload,
-			scalar_word,
-			byte_count,
-			error,
-			error_size)) {
+
+		if (!accel_dx12_upload_buffer(execution,
+					      &execution->scalar_device,
+					      &execution->scalar_upload,
+					      scalar_word,
+					      byte_count,
+					      error,
+					      error_size)) {
 			return false;
 		}
 	}
@@ -2170,51 +2088,48 @@ accel_dx12_create_result_buffer(
 		return accel_dx12_error(error, error_size, N_TR("Direct3D 12 result byte count overflow"));
 
 	/* Creates the default-heap UAV in its upload destination state. */
-	if (!accel_dx12_create_buffer(
-		execution->backend,
-		byte_count,
-		D3D12_HEAP_TYPE_DEFAULT,
-		D3D12_RESOURCE_STATE_COPY_DEST,
-		true,
-		&execution->result_device,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_buffer(execution->backend,
+				      byte_count,
+				      D3D12_HEAP_TYPE_DEFAULT,
+				      D3D12_RESOURCE_STATE_COPY_DEST,
+				      true,
+				      &execution->result_device,
+				      error,
+				      error_size)) {
 		return false;
 	}
 
 	/* Creates and records the exact identity-word upload. */
-	if (!accel_dx12_create_buffer(
-		execution->backend,
-		byte_count,
-		D3D12_HEAP_TYPE_UPLOAD,
-		D3D12_RESOURCE_STATE_GENERIC_READ,
-		false,
-		&execution->result_upload,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_buffer(execution->backend,
+				      byte_count,
+				      D3D12_HEAP_TYPE_UPLOAD,
+				      D3D12_RESOURCE_STATE_GENERIC_READ,
+				      false,
+				      &execution->result_upload,
+				      error,
+				      error_size)) {
 		return false;
 	}
-	if (!accel_dx12_upload_buffer(
-		execution,
-		&execution->result_device,
-		&execution->result_upload,
-		result_word,
-		byte_count,
-		error,
-		error_size)) {
+
+	if (!accel_dx12_upload_buffer(execution,
+				      &execution->result_device,
+				      &execution->result_upload,
+				      result_word,
+				      byte_count,
+				      error,
+				      error_size)) {
 		return false;
 	}
 
 	/* Creates a persistent readback destination before submission. */
-	if (!accel_dx12_create_buffer(
-		execution->backend,
-		byte_count,
-		D3D12_HEAP_TYPE_READBACK,
-		D3D12_RESOURCE_STATE_COPY_DEST,
-		false,
-		&execution->result_readback,
-		error,
-		error_size)) {
+	if (!accel_dx12_create_buffer(execution->backend,
+				      byte_count,
+				      D3D12_HEAP_TYPE_READBACK,
+				      D3D12_RESOURCE_STATE_COPY_DEST,
+				      false,
+				      &execution->result_readback,
+				      error,
+				      error_size)) {
 		return false;
 	}
 
@@ -2243,44 +2158,40 @@ accel_dx12_create_descriptors(
 	description.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	description.NumDescriptors = descriptor_count;
 	description.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-	result = ID3D12Device_CreateDescriptorHeap(
-		execution->backend->device,
-		&description,
-		&IID_ID3D12DescriptorHeap,
-		(void **)&execution->descriptor_heap);
+	result = ID3D12Device_CreateDescriptorHeap(execution->backend->device,
+						   &description,
+						   &IID_ID3D12DescriptorHeap,
+						   (void **)&execution->descriptor_heap);
 	if (FAILED(result))
 		return accel_dx12_error(error, error_size, N_TR("failed to create a Direct3D 12 descriptor heap"));
 
 	/* Write all program-buffer UAVs in binding order. */
 	for (i = 0; i < execution->buffer_count; i++) {
-		if (!accel_dx12_write_descriptor(
-			execution,
-			i,
-			&execution->buffer[i].device,
-			error,
-			error_size)) {
+		if (!accel_dx12_write_descriptor(execution,
+						 i,
+						 &execution->buffer[i].device,
+						 error,
+						 error_size)) {
 			return false;
 		}
 	}
 
 	/* Write the scalar-word UAV at the trailing binding. */
-	if (!accel_dx12_write_descriptor(
-		execution,
-		execution->buffer_count,
-		&execution->scalar_device,
-		error,
-		error_size)) {
+	if (!accel_dx12_write_descriptor(execution,
+					 execution->buffer_count,
+					 &execution->scalar_device,
+					 error,
+					 error_size)) {
 		return false;
 	}
 
 	/* Writes the optional result UAV after the immutable scalar words. */
 	if (execution->result_word_count != 0) {
-		if (!accel_dx12_write_descriptor(
-			execution,
-			execution->buffer_count + 1,
-			&execution->result_device,
-			error,
-			error_size)) {
+		if (!accel_dx12_write_descriptor(execution,
+						 execution->buffer_count + 1,
+						 &execution->result_device,
+						 error,
+						 error_size)) {
 			return false;
 		}
 	}
@@ -2310,16 +2221,13 @@ accel_dx12_write_descriptor(
 		return accel_dx12_error(error, error_size, N_TR("Direct3D 12 buffer is too large for one UAV"));
 
 	/* Compute the exact CPU descriptor slot. */
-	increment = ID3D12Device_GetDescriptorHandleIncrementSize(
-		execution->backend->device,
-		D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+	increment = ID3D12Device_GetDescriptorHandleIncrementSize(execution->backend->device,
+								  D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 #if defined(__MINGW32__)
-	handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(
-		execution->descriptor_heap);
+	handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(execution->descriptor_heap);
 #else
-	ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(
-		execution->descriptor_heap,
-		&handle);
+	ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(execution->descriptor_heap,
+								&handle);
 #endif
 	handle.ptr += (SIZE_T)index * increment;
 
@@ -2332,12 +2240,11 @@ accel_dx12_write_descriptor(
 	description.Buffer.StructureByteStride = sizeof(uint32_t);
 	description.Buffer.CounterOffsetInBytes = 0;
 	description.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
-	ID3D12Device_CreateUnorderedAccessView(
-		execution->backend->device,
-		buffer->resource,
-		NULL,
-		&description,
-		handle);
+	ID3D12Device_CreateUnorderedAccessView(execution->backend->device,
+					       buffer->resource,
+					       NULL,
+					       &description,
+					       handle);
 
 	/* Report one populated descriptor slot. */
 	return true;
@@ -2374,6 +2281,7 @@ accel_dx12_create_buffer(
 		    (size_t)-1 - (sizeof(uint32_t) - remainder)) {
 			return accel_dx12_error(error, error_size, N_TR("Direct3D 12 buffer size overflow"));
 		}
+
 		allocation_size += sizeof(uint32_t) - remainder;
 	}
 
@@ -2402,15 +2310,14 @@ accel_dx12_create_buffer(
 		D3D12_RESOURCE_FLAG_NONE;
 
 	/* Create the exact committed resource. */
-	hresult = ID3D12Device_CreateCommittedResource(
-		backend->device,
-		&heap,
-		D3D12_HEAP_FLAG_NONE,
-		&description,
-		state,
-		NULL,
-		&IID_ID3D12Resource,
-		(void **)&result->resource);
+	hresult = ID3D12Device_CreateCommittedResource(backend->device,
+						       &heap,
+						       D3D12_HEAP_FLAG_NONE,
+						       &description,
+						       state,
+						       NULL,
+						       &IID_ID3D12Resource,
+						       (void **)&result->resource);
 	if (FAILED(hresult))
 		return accel_dx12_error(error, error_size, N_TR("failed to create a Direct3D 12 buffer"));
 
@@ -2454,11 +2361,7 @@ accel_dx12_upload_buffer(
 	read_range.Begin = 0;
 	read_range.End = 0;
 	mapped = NULL;
-	result = ID3D12Resource_Map(
-		upload->resource,
-		0,
-		&read_range,
-		&mapped);
+	result = ID3D12Resource_Map(upload->resource, 0, &read_range, &mapped);
 	if (FAILED(result) || mapped == NULL)
 		return accel_dx12_error(error, error_size, N_TR("failed to map a Direct3D 12 upload buffer"));
 
@@ -2469,17 +2372,13 @@ accel_dx12_upload_buffer(
 	ID3D12Resource_Unmap(upload->resource, 0, &write_range);
 
 	/* Record the staging copy followed by the execution-state transition. */
-	ID3D12GraphicsCommandList_CopyBufferRegion(
-		execution->command_list,
-		destination->resource,
-		0,
-		upload->resource,
-		0,
-		(UINT64)byte_count);
-	accel_dx12_transition(
-		execution,
-		destination,
-		D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	ID3D12GraphicsCommandList_CopyBufferRegion(execution->command_list,
+						   destination->resource,
+						   0,
+						   upload->resource,
+						   0,
+						   (UINT64)byte_count);
+	accel_dx12_transition(execution, destination, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
 	/* Report a completely recorded upload. */
 	return true;
@@ -2507,10 +2406,7 @@ accel_dx12_transition(
 		D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 	barrier.Transition.StateBefore = buffer->state;
 	barrier.Transition.StateAfter = state;
-	ID3D12GraphicsCommandList_ResourceBarrier(
-		execution->command_list,
-		1,
-		&barrier);
+	ID3D12GraphicsCommandList_ResourceBarrier(execution->command_list, 1, &barrier);
 	buffer->state = state;
 }
 
@@ -2526,10 +2422,7 @@ accel_dx12_uav_barrier(
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 	barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
 	barrier.UAV.pResource = NULL;
-	ID3D12GraphicsCommandList_ResourceBarrier(
-		execution->command_list,
-		1,
-		&barrier);
+	ID3D12GraphicsCommandList_ResourceBarrier(execution->command_list, 1, &barrier);
 }
 
 /* Record every required device-to-readback transfer. */
@@ -2577,32 +2470,26 @@ accel_dx12_record_downloads(
 			return accel_dx12_error(error, error_size, N_TR("missing Direct3D 12 readback buffer"));
 
 		/* Order shader writes before copying exact logical bytes. */
-		accel_dx12_transition(
-			execution,
-			&owned->device,
-			D3D12_RESOURCE_STATE_COPY_SOURCE);
-		ID3D12GraphicsCommandList_CopyBufferRegion(
-			execution->command_list,
-			owned->readback.resource,
-			0,
-			owned->device.resource,
-			0,
-			(UINT64)owned->byte_count);
+		accel_dx12_transition(execution, &owned->device, D3D12_RESOURCE_STATE_COPY_SOURCE);
+		ID3D12GraphicsCommandList_CopyBufferRegion(execution->command_list,
+							   owned->readback.resource,
+							   0,
+							   owned->device.resource,
+							   0,
+							   (UINT64)owned->byte_count);
 	}
 
 	/* Records the optional result block after all ordinary output buffers. */
 	if (result_word_count != 0) {
-		accel_dx12_transition(
-			execution,
-			&execution->result_device,
-			D3D12_RESOURCE_STATE_COPY_SOURCE);
-		ID3D12GraphicsCommandList_CopyBufferRegion(
-			execution->command_list,
-			execution->result_readback.resource,
-			0,
-			execution->result_device.resource,
-			0,
-			(UINT64)result_byte_count);
+		accel_dx12_transition(execution,
+				      &execution->result_device,
+				      D3D12_RESOURCE_STATE_COPY_SOURCE);
+		ID3D12GraphicsCommandList_CopyBufferRegion(execution->command_list,
+							   execution->result_readback.resource,
+							   0,
+							   execution->result_device.resource,
+							   0,
+							   (UINT64)result_byte_count);
 	}
 
 	/* Report a complete ordered download recording. */
@@ -2636,14 +2523,12 @@ accel_dx12_submit_and_wait(
 		accel_mutex_unlock(&backend->queue_mutex);
 		return accel_dx12_error(error, error_size, N_TR("Direct3D 12 fence counter overflowed"));
 	}
+
 	backend->next_fence++;
 
 	/* Execute this session's complete command list. */
 	command[0] = (ID3D12CommandList *)execution->command_list;
-	ID3D12CommandQueue_ExecuteCommandLists(
-		execution->retained_queue,
-		1,
-		command);
+	ID3D12CommandQueue_ExecuteCommandLists(execution->retained_queue, 1, command);
 	execution->fence_value = fence_value;
 	execution->submission_state = ACCEL_DX12_SUBMISSION_IN_FLIGHT;
 
@@ -2652,6 +2537,7 @@ accel_dx12_submit_and_wait(
 		accel_mutex_unlock(&backend->queue_mutex);
 		return accel_dx12_error(error, error_size, N_TR("failed to signal the Direct3D 12 queue fence"));
 	}
+
 	accel_mutex_unlock(&backend->queue_mutex);
 
 	/* Wait outside queue serialization after publishing the ordered marker. */
@@ -2660,8 +2546,7 @@ accel_dx12_submit_and_wait(
 	}
 
 	/* Detect asynchronous device removal before exposing output bytes. */
-	result = ID3D12Device_GetDeviceRemovedReason(
-		execution->retained_device);
+	result = ID3D12Device_GetDeviceRemovedReason(execution->retained_device);
 	if (FAILED(result))
 		return accel_dx12_error(error, error_size, N_TR("the Direct3D 12 device was removed"));
 
@@ -2679,10 +2564,9 @@ accel_dx12_signal_submission(
 
 	/* Enqueue the same ordered marker until the queue accepts it. */
 	for (attempt = 0; attempt < ACCEL_DX12_DRAIN_ATTEMPTS; attempt++) {
-		result = ID3D12CommandQueue_Signal(
-			execution->retained_queue,
-			execution->retained_fence,
-			execution->fence_value);
+		result = ID3D12CommandQueue_Signal(execution->retained_queue,
+						   execution->retained_fence,
+						   execution->fence_value);
 		if (SUCCEEDED(result)) {
 			execution->fence_signalled = true;
 			return true;
@@ -2707,8 +2591,7 @@ accel_dx12_wait_submission(
 
 	/* Retry failed event setup while preserving the synchronous wait contract. */
 	for (attempt = 0; attempt < ACCEL_DX12_DRAIN_ATTEMPTS; attempt++) {
-		completed = ID3D12Fence_GetCompletedValue(
-			execution->retained_fence);
+		completed = ID3D12Fence_GetCompletedValue(execution->retained_fence);
 		if (completed == (UINT64)-1)
 			return false;
 		if (completed >= execution->fence_value) {
@@ -2724,24 +2607,20 @@ accel_dx12_wait_submission(
 		execution->fence_event[attempt] = event;
 
 		/* Arm this exact ordered fence value before blocking. */
-		result = ID3D12Fence_SetEventOnCompletion(
-			execution->retained_fence,
-			execution->fence_value,
-			event);
+		result = ID3D12Fence_SetEventOnCompletion(execution->retained_fence,
+							  execution->fence_value,
+							  event);
 		if (FAILED(result))
 			continue;
 
 		/* Poll a long-running wait so device removal cannot strand cleanup. */
 		for (;;) {
-			wait_result = WaitForSingleObject(
-				event,
-				ACCEL_DX12_WAIT_POLL_MS);
+			wait_result = WaitForSingleObject(event, ACCEL_DX12_WAIT_POLL_MS);
 			if (wait_result != WAIT_TIMEOUT)
 				break;
 
 			/* Accept only an ordinary monotonic completion value. */
-			completed = ID3D12Fence_GetCompletedValue(
-				execution->retained_fence);
+			completed = ID3D12Fence_GetCompletedValue(execution->retained_fence);
 			if (completed == (UINT64)-1)
 				return false;
 			if (completed >= execution->fence_value) {
@@ -2751,17 +2630,16 @@ accel_dx12_wait_submission(
 			}
 
 			/* Stop waiting when the device reports an asynchronous loss. */
-			device_result = ID3D12Device_GetDeviceRemovedReason(
-				execution->retained_device);
+			device_result = ID3D12Device_GetDeviceRemovedReason(execution->retained_device);
 			if (FAILED(device_result))
 				return false;
 		}
+
 		if (wait_result != WAIT_OBJECT_0)
 			continue;
 
 		/* Prove the fence value instead of trusting an event wake alone. */
-		completed = ID3D12Fence_GetCompletedValue(
-			execution->retained_fence);
+		completed = ID3D12Fence_GetCompletedValue(execution->retained_fence);
 		if (completed == (UINT64)-1)
 			return false;
 		if (completed >= execution->fence_value) {
@@ -2806,11 +2684,7 @@ accel_dx12_copy_downloads(
 		read_range.Begin = 0;
 		read_range.End = owned->byte_count;
 		mapped = NULL;
-		result = ID3D12Resource_Map(
-			owned->readback.resource,
-			0,
-			&read_range,
-			&mapped);
+		result = ID3D12Resource_Map(owned->readback.resource, 0, &read_range, &mapped);
 		if (FAILED(result) || mapped == NULL)
 			return accel_dx12_error(error, error_size, N_TR("failed to map a Direct3D 12 readback buffer"));
 
@@ -2818,10 +2692,7 @@ accel_dx12_copy_downloads(
 		memcpy(buffer[i].snapshot, mapped, owned->byte_count);
 		write_range.Begin = 0;
 		write_range.End = 0;
-		ID3D12Resource_Unmap(
-			owned->readback.resource,
-			0,
-			&write_range);
+		ID3D12Resource_Unmap(owned->readback.resource, 0, &write_range);
 	}
 
 	/* Maps and copies the completed scalar-result readback block. */
@@ -2831,21 +2702,17 @@ accel_dx12_copy_downloads(
 		read_range.Begin = 0;
 		read_range.End = result_byte_count;
 		mapped = NULL;
-		result = ID3D12Resource_Map(
-			execution->result_readback.resource,
-			0,
-			&read_range,
-			&mapped);
+		result = ID3D12Resource_Map(execution->result_readback.resource,
+					    0,
+					    &read_range,
+					    &mapped);
 		if (FAILED(result) || mapped == NULL)
 			return accel_dx12_error(error, error_size, N_TR("failed to map a Direct3D 12 result buffer"));
 
 		memcpy(result_word, mapped, result_byte_count);
 		write_range.Begin = 0;
 		write_range.End = 0;
-		ID3D12Resource_Unmap(
-			execution->result_readback.resource,
-			0,
-			&write_range);
+		ID3D12Resource_Unmap(execution->result_readback.resource, 0, &write_range);
 	}
 
 	/* Clear an optional stale diagnostic on success. */

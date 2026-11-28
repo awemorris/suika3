@@ -84,7 +84,7 @@ om_copy_array(
  */
 
 /*
- * Make an empty array.
+ * Make an empty dictionary.
  */
 bool
 om_make_dict(
@@ -163,13 +163,16 @@ om_write_dict(
 	struct rt_value *val);
 
 /*
- * Write a dictionary element.
+ * Freeze a dictionary so it becomes read-only.
  */
 bool
 om_freeze_dict(
 	struct rt_env *env,
 	struct rt_value *dict_val);
 
+/*
+ * Write a dictionary element using a precomputed key hash.
+ */
 bool
 om_write_dict_with_hash(
 	struct rt_env *env,

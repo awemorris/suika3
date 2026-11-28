@@ -215,16 +215,15 @@ hir_opt_cse_func(
 
 	ok = cse_run(&ctx);
 
-	if (getenv("NOCT_CSE_DEBUG") != NULL &&
-	    ctx.capture_count > 0) {
-		fprintf(
-			stderr,
-			"[cse] %s:%s: %d captures, %d substitutions\n",
-			hir_get_file_name(),
-			func_block->val.func.name,
-			ctx.stat_captures,
-			ctx.stat_substs);
+#ifdef DEBUG_DUMP
+	if (ctx.capture_count > 0) {
+		printf("[cse] %s:%s: %d captures, %d substitutions\n",
+		       hir_get_file_name(),
+		       func_block->val.func.name,
+		       ctx.stat_captures,
+		       ctx.stat_substs);
 	}
+#endif
 
 	return ok;
 }
@@ -576,13 +575,11 @@ cse_count_expr(
 			n += cse_count_expr(e->val.thiscall.arg[i]);
 		break;
 	case HIR_EXPR_ARRAY:
-
 		/* Count every array element. */
 		for (j = 0; j < e->val.array.elem_count; j++)
 			n += cse_count_expr(e->val.array.elem[j]);
 		break;
 	case HIR_EXPR_DICT:
-
 		/* Count every dictionary value. */
 		for (j = 0; j < e->val.dict.kv_count; j++)
 			n += cse_count_expr(e->val.dict.value[j]);
@@ -616,7 +613,6 @@ cse_measure_chain(
 
 	/* Measure every block in the sibling chain. */
 	while (b != NULL) {
-
 		/* Measure the payload selected by the block shape. */
 		switch (b->type) {
 		case HIR_BLOCK_BASIC:
@@ -650,10 +646,9 @@ cse_measure_chain(
 			if (cost > *max_cost)
 				*max_cost = cost;
 			if (b->val.while_.inner != NULL) {
-				cse_measure_chain(
-					b->val.while_.inner,
-					base + CSE_LOOP_TEMPS,
-					max_cost);
+				cse_measure_chain(b->val.while_.inner,
+						  base + CSE_LOOP_TEMPS,
+						  max_cost);
 			}
 			break;
 		case HIR_BLOCK_FOR:
@@ -664,10 +659,9 @@ cse_measure_chain(
 			if (cost > *max_cost)
 				*max_cost = cost;
 			if (b->val.for_.inner != NULL) {
-				cse_measure_chain(
-					b->val.for_.inner,
-					base + CSE_LOOP_TEMPS,
-					max_cost);
+				cse_measure_chain(b->val.for_.inner,
+						  base + CSE_LOOP_TEMPS,
+						  max_cost);
 			}
 			break;
 		default:
@@ -819,6 +813,7 @@ cse_term(
 	case HIR_TERM_SYMBOL:
 		if (strcmp(term->val.symbol, "$return") == 0)
 			return CSE_NOVN;
+
 		index = cse_local_index(ctx, term->val.symbol);
 		if (index >= 0) {
 			if (index >= CSE_MAX_LOCALS)
@@ -827,6 +822,7 @@ cse_term(
 				ctx->sym_vn[index] = cse_fresh(ctx);
 			return ctx->sym_vn[index];
 		}
+
 		/* Global read: epoch-keyed (killed by stores/calls). */
 		key.op = CSE_OP_GLOBAL;
 		key.aux = term->val.symbol;

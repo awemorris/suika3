@@ -16,17 +16,26 @@
 
 struct rt_env;
 
+/*
+ * Kind of artifact stored in a module graph node.
+ */
 enum cli_module_artifact_kind {
 	CLI_MODULE_SOURCE,
 	CLI_MODULE_BYTECODE
 };
 
+/*
+ * Target mode controlling how the module graph resolves and loads inputs.
+ */
 enum cli_module_graph_mode {
 	CLI_MODULE_GRAPH_RUN,
 	CLI_MODULE_GRAPH_COMPILE,
 	CLI_MODULE_GRAPH_APP
 };
 
+/*
+ * Loaded source or bytecode artifact owned by the CLI module graph.
+ */
 struct cli_module_artifact {
 	const char *physical_path;
 	const char *logical_source;
@@ -36,6 +45,9 @@ struct cli_module_artifact {
 	bool is_explicit_root;
 };
 
+/*
+ * Resolved edge mapping a required module name to its artifact index.
+ */
 struct cli_module_binding {
 	const char *module_name;
 	uint32_t artifact_index;

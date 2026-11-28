@@ -1050,7 +1050,7 @@ term		: TOKEN_INT
 #ifdef DEBUG
 static void print_debug(const char *s)
 {
-	fprintf(stderr, "%s\n", s);
+	(void)s;
 }
 #endif
 

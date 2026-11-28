@@ -98,9 +98,8 @@ hir_opt_typed_func(
 
 			/* Find the parameter annotation for this local. */
 			for (k = 0; k < func_block->val.func.param_count; k++) {
-				if (strcmp(
-					    func_block->val.func.param_name[k],
-					    local->symbol) != 0)
+				if (strcmp(func_block->val.func.param_name[k],
+					   local->symbol) != 0)
 					continue;
 
 				if (func_block->val.func.param_type[k] == NOCT_VALUE_INT)
@@ -506,10 +505,9 @@ tp_scan_stmt(
 		if (stmt->lhs->type == HIR_EXPR_TERM &&
 		    stmt->lhs->val.term.term->type == HIR_TERM_SYMBOL) {
 			type = tp_eval_expr(ctx, stmt->rhs, in_region);
-			tp_meet_symbol(
-				ctx,
-				stmt->lhs->val.term.term->val.symbol,
-				type);
+			tp_meet_symbol(ctx,
+				       stmt->lhs->val.term.term->val.symbol,
+				       type);
 		}
 	}
 }
@@ -564,30 +562,26 @@ tp_scan_chain(
 				tp_apply_captures(ctx, b->val.for_.stop, in_region);
 				/* counter := start (OP_INC keeps the tag). */
 				if (b->val.for_.counter_symbol != NULL) {
-					type = tp_eval_expr(
-						ctx,
-						b->val.for_.start,
-						in_region);
-					tp_meet_symbol(
-						ctx,
-						b->val.for_.counter_symbol,
-						type);
+					type = tp_eval_expr(ctx,
+							    b->val.for_.start,
+							    in_region);
+					tp_meet_symbol(ctx,
+						       b->val.for_.counter_symbol,
+						       type);
 				}
 			} else {
 				tp_apply_captures(ctx, b->val.for_.collection, in_region);
 
 				if (b->val.for_.key_symbol != NULL) {
-					tp_meet_symbol(
-						ctx,
-						b->val.for_.key_symbol,
-						TP_UNKNOWN);
+					tp_meet_symbol(ctx,
+						       b->val.for_.key_symbol,
+						       TP_UNKNOWN);
 				}
 
 				if (b->val.for_.value_symbol != NULL) {
-					tp_meet_symbol(
-						ctx,
-						b->val.for_.value_symbol,
-						TP_UNKNOWN);
+					tp_meet_symbol(ctx,
+						       b->val.for_.value_symbol,
+						       TP_UNKNOWN);
 				}
 			}
 

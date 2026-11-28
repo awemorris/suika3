@@ -107,15 +107,14 @@ accel_program_clone(
 	if (program == NULL)
 		return NULL;
 
-	result = accel_program_create(
-		program->source_name,
-		program->function_name,
-		program->source_line,
-		program->source_function_index,
-		program->parameter_count,
-		program->region_index,
-		program->first_block_id,
-		program->last_block_id);
+	result = accel_program_create(program->source_name,
+				      program->function_name,
+				      program->source_line,
+				      program->source_function_index,
+				      program->parameter_count,
+				      program->region_index,
+				      program->first_block_id,
+				      program->last_block_id);
 	if (result == NULL)
 		return NULL;
 
@@ -130,10 +129,9 @@ accel_program_clone(
 
 	/* Clone size expressions without retaining source pointers. */
 	for (i = 0; i < program->size_expression_count; i++) {
-		if (!accel_program_add_size_expression(
-			result,
-			&program->size_expression[i],
-			&ignored)) {
+		if (!accel_program_add_size_expression(result,
+						       &program->size_expression[i],
+						       &ignored)) {
 			accel_program_destroy(result);
 			return NULL;
 		}
@@ -151,10 +149,7 @@ accel_program_clone(
 	/* Clone scalar-result descriptors in their deterministic entry order. */
 	for (i = 0; i < program->scalar_result_count; i++) {
 		scalar_result = program->scalar_result[i];
-		if (!accel_program_add_scalar_result(
-			result,
-			&scalar_result,
-			&ignored)) {
+		if (!accel_program_add_scalar_result(result, &scalar_result, &ignored)) {
 			accel_program_destroy(result);
 			return NULL;
 		}
@@ -467,32 +462,32 @@ accel_program_evaluate_size(
 		case ACCEL_SIZE_ADD:
 			if (expression->left >= i || expression->right >= i)
 				return false;
-			if (!accel_program_add_checked(
-				value[expression->left],
-				value[expression->right],
-				&value[i])) {
+			if (!accel_program_add_checked(value[expression->left],
+						       value[expression->right],
+						       &value[i])) {
 				return false;
 			}
+
 			break;
 		case ACCEL_SIZE_SUB:
 			if (expression->left >= i || expression->right >= i)
 				return false;
-			if (!accel_program_sub_checked(
-				value[expression->left],
-				value[expression->right],
-				&value[i])) {
+			if (!accel_program_sub_checked(value[expression->left],
+						       value[expression->right],
+						       &value[i])) {
 				return false;
 			}
+
 			break;
 		case ACCEL_SIZE_MUL_CONSTANT:
 			if (expression->left >= i)
 				return false;
-			if (!accel_program_mul_checked(
-				value[expression->left],
-				expression->value,
-				&value[i])) {
+			if (!accel_program_mul_checked(value[expression->left],
+						       expression->value,
+						       &value[i])) {
 				return false;
 			}
+
 			break;
 		case ACCEL_SIZE_MIN:
 			if (expression->left >= i || expression->right >= i)
@@ -558,11 +553,11 @@ accel_program_validate(
 	if (program->kernel_count > ACCEL_MAX_KERNELS)
 		return accel_program_error(error, error_size, N_TR("kernel limit exceeded"));
 	if (program->size_expression_count > ACCEL_MAX_SIZE_EXPRESSIONS) {
-		return accel_program_error(
-			error,
-			error_size,
-			N_TR("size expression limit exceeded"));
+		return accel_program_error(error,
+					   error_size,
+					   N_TR("size expression limit exceeded"));
 	}
+
 	if ((program->backend_payload == NULL) !=
 	    (program->destroy_backend_payload == NULL)) {
 		return accel_program_error(error, error_size, N_TR("invalid backend payload owner"));
@@ -954,53 +949,53 @@ accel_program_validate_size_expressions(
 		switch (expression->opcode) {
 		case ACCEL_SIZE_CONSTANT:
 			if (expression->value < 0) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("negative size constant"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("negative size constant"));
 			}
+
 			break;
 		case ACCEL_SIZE_SCALAR:
 			if (expression->reference >= program->scalar_count) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid size scalar reference"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid size scalar reference"));
 			}
+
 			if (program->scalar[expression->reference].value_type !=
 			    ACCEL_IR_I32) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("noninteger size scalar"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("noninteger size scalar"));
 			}
+
 			break;
 		case ACCEL_SIZE_ADD:
 		case ACCEL_SIZE_SUB:
 		case ACCEL_SIZE_MIN:
 		case ACCEL_SIZE_MAX:
 			if (expression->left >= i || expression->right >= i) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid binary size expression"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid binary size expression"));
 			}
+
 			break;
 		case ACCEL_SIZE_MUL_CONSTANT:
 			if (expression->left >= i || expression->value <= 0) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid size multiplication"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid size multiplication"));
 			}
+
 			break;
 		case ACCEL_SIZE_MAX_ZERO:
 			if (expression->left >= i) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid zero-clamped size expression"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid zero-clamped size expression"));
 			}
+
 			break;
 		default:
 			return accel_program_error(error, error_size, N_TR("invalid size opcode"));
@@ -1038,10 +1033,9 @@ accel_program_validate_scalars(
 		for (j = 0; j < i; j++) {
 			if (program->scalar[j].args_slot ==
 			    program->scalar[i].args_slot) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("duplicate scalar argument slot"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("duplicate scalar argument slot"));
 			}
 		}
 	}
@@ -1078,11 +1072,11 @@ accel_program_validate_buffers(
 		/* Enforce the host representation selected by the buffer origin. */
 		if (buffer->origin == ACCEL_BUFFER_LOCAL_DEVICE) {
 			if (buffer->args_slot != ACCEL_ARGS_SLOT_NONE) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("device buffer has a host argument slot"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("device buffer has a host argument slot"));
 			}
+
 			if (buffer->host_visible ||
 			    buffer->cpu_read ||
 			    buffer->cpu_write ||
@@ -1090,49 +1084,48 @@ accel_program_validate_buffers(
 			    buffer->escaped ||
 			    buffer->unknown_call ||
 			    buffer->reassigned) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("device buffer escapes its GPU session"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("device buffer escapes its GPU session"));
 			}
+
 			if (buffer->upload_required ||
 			    buffer->download_required ||
 			    buffer->materialization_required) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("device buffer requires host materialization"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("device buffer requires host materialization"));
 			}
+
 			if (buffer->extent_expression >=
 			    program->size_expression_count) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid device buffer extent"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid device buffer extent"));
 			}
 		} else {
 			if (buffer->origin == ACCEL_BUFFER_PARAMETER &&
 			    buffer->args_slot >= program->parameter_count) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid buffer argument slot"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid buffer argument slot"));
 			}
+
 			if (buffer->origin == ACCEL_BUFFER_LOCAL_HOST &&
 			    (buffer->args_slot < program->parameter_count ||
 			     buffer->args_slot >= HIR_PARAM_SIZE)) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid local buffer argument slot"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid local buffer argument slot"));
 			}
+
 			if (!buffer->host_visible) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("host buffer is not host visible"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("host buffer is not host visible"));
 			}
 		}
+
 		if (buffer->device_binding != i)
 			return accel_program_error(error, error_size, N_TR("nondeterministic buffer binding"));
 		if (buffer->element_width != 4)
@@ -1145,10 +1138,12 @@ accel_program_validate_buffers(
 		    program->size_expression_count) {
 			return accel_program_error(error, error_size, N_TR("invalid buffer range start"));
 		}
+
 		if (buffer->required_end_expression >=
 		    program->size_expression_count) {
 			return accel_program_error(error, error_size, N_TR("invalid buffer range end"));
 		}
+
 		if (buffer->required_byte_end_expression >=
 		    program->size_expression_count) {
 			return accel_program_error(error, error_size, N_TR("invalid buffer byte range"));
@@ -1161,43 +1156,43 @@ accel_program_validate_buffers(
 				    ACCEL_PROGRAM_INDEX_NONE ||
 				    buffer->kernel_required_end_expression[j] !=
 				    ACCEL_PROGRAM_INDEX_NONE) {
-					return accel_program_error(
-						error,
-						error_size,
-						N_TR("unused kernel has a buffer range"));
+					return accel_program_error(error,
+								   error_size,
+								   N_TR("unused kernel has a buffer range"));
 				}
+
 				continue;
 			}
+
 			if (buffer->kernel_required_first_expression[j] >=
 			    program->size_expression_count) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid kernel buffer range start"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid kernel buffer range start"));
 			}
+
 			if (buffer->kernel_required_end_expression[j] >=
 			    program->size_expression_count) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid kernel buffer range end"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid kernel buffer range end"));
 			}
 		}
+
 		/* Reject collisions in either runtime or device binding namespace. */
 		for (j = 0; j < i; j++) {
 			if (buffer->args_slot != ACCEL_ARGS_SLOT_NONE &&
 			    program->buffer[j].args_slot == buffer->args_slot) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("duplicate buffer argument slot"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("duplicate buffer argument slot"));
 			}
+
 			if (program->buffer[j].device_binding ==
 			    buffer->device_binding) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("duplicate device binding"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("duplicate device binding"));
 			}
 		}
 
@@ -1207,10 +1202,9 @@ accel_program_validate_buffers(
 				if (program->scalar[j].args_slot != buffer->args_slot)
 					continue;
 
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("argument has two binding types"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("argument has two binding types"));
 			}
 		}
 	}
@@ -1256,13 +1250,11 @@ accel_program_validate_kernels(
 
 		/* Match each kernel buffer type to the program descriptor. */
 		for (j = 0; j < program->buffer_count; j++) {
-			value_type = accel_program_buffer_value_type(
-				program->buffer[j].element_kind);
+			value_type = accel_program_buffer_value_type(program->buffer[j].element_kind);
 			if (kernel->ir->buffer_value_type[j] != value_type) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("kernel buffer type mismatch"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("kernel buffer type mismatch"));
 			}
 		}
 
@@ -1308,6 +1300,7 @@ accel_program_validate_scalar_results(
 		    result->args_slot >= HIR_PARAM_SIZE) {
 			return accel_program_error(error, error_size, N_TR("invalid scalar result argument slot"));
 		}
+
 		if (result->value_type != ACCEL_IR_I32)
 			return accel_program_error(error, error_size, N_TR("invalid scalar result type"));
 		if (result->identity_bits != 0)
@@ -1318,30 +1311,28 @@ accel_program_validate_scalar_results(
 		/* Reject a reused result argument slot. */
 		for (j = 0; j < i; j++) {
 			if (program->scalar_result[j].args_slot == result->args_slot) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("duplicate scalar result argument slot"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("duplicate scalar result argument slot"));
 			}
 		}
 
 		/* Keep scalar-result output slots distinct from every input. */
 		for (j = 0; j < program->scalar_count; j++) {
 			if (program->scalar[j].args_slot == result->args_slot) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("scalar result collides with scalar input"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("scalar result collides with scalar input"));
 			}
 		}
+
 		for (j = 0; j < program->buffer_count; j++) {
 			if (program->buffer[j].args_slot == ACCEL_ARGS_SLOT_NONE)
 				continue;
 			if (program->buffer[j].args_slot == result->args_slot) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("scalar result collides with buffer input"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("scalar result collides with buffer input"));
 			}
 		}
 	}
@@ -1357,30 +1348,29 @@ accel_program_validate_scalar_results(
 
 			result_entry_id = instruction->reference;
 			if (result_entry_id >= program->scalar_result_count) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("scalar result reference out of range"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("scalar result reference out of range"));
 			}
 
 			result = &program->scalar_result[result_entry_id];
 			if (instruction->opcode == ACCEL_IR_ATOMIC_ADD_I32) {
 				if (i != result->producer_kernel) {
-					return accel_program_error(
-						error,
-						error_size,
-						N_TR("scalar result has a foreign producer"));
+					return accel_program_error(error,
+								   error_size,
+								   N_TR("scalar result has a foreign producer"));
 				}
+
 				producer_count[result_entry_id]++;
 				continue;
 			}
 
 			if (i <= result->producer_kernel) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("scalar result load precedes its producer"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("scalar result load precedes its producer"));
 			}
+
 			consumer_mask[result_entry_id] |= (uint32_t)1U << i;
 		}
 	}
@@ -1390,10 +1380,9 @@ accel_program_validate_scalar_results(
 		if (producer_count[k] != 1)
 			return accel_program_error(error, error_size, N_TR("scalar result producer is not unique"));
 		if (consumer_mask[k] != program->scalar_result[k].gpu_consumer_mask) {
-			return accel_program_error(
-				error,
-				error_size,
-				N_TR("scalar result consumer metadata mismatch"));
+			return accel_program_error(error,
+						   error_size,
+						   N_TR("scalar result consumer metadata mismatch"));
 		}
 	}
 
@@ -1433,13 +1422,14 @@ accel_program_validate_argument_namespace(
 			continue;
 		if (program->buffer[i].origin == ACCEL_BUFFER_PARAMETER) {
 			if (slot >= program->parameter_count) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("invalid buffer argument slot"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("invalid buffer argument slot"));
 			}
+
 			continue;
 		}
+
 		if (slot < program->parameter_count || slot >= HIR_PARAM_SIZE)
 			return accel_program_error(error, error_size, N_TR("invalid buffer argument slot"));
 		if (occupied[slot])
@@ -1482,11 +1472,7 @@ accel_program_validate_device_buffers(
 	for (i = 0; i < program->buffer_count; i++) {
 		if (program->buffer[i].origin != ACCEL_BUFFER_LOCAL_DEVICE)
 			continue;
-		if (!accel_program_validate_device_buffer(
-			program,
-			i,
-			error,
-			error_size)) {
+		if (!accel_program_validate_device_buffer(program, i, error, error_size)) {
 			return false;
 		}
 	}
@@ -1529,11 +1515,7 @@ accel_program_validate_device_buffer(
 	}
 
 	/* Validate the unconditional exact producer carried by the first kernel. */
-	if (!accel_program_validate_device_producer(
-		program,
-		buffer_index,
-		error,
-		error_size)) {
+	if (!accel_program_validate_device_producer(program, buffer_index, error, error_size)) {
 		return false;
 	}
 
@@ -1583,6 +1565,7 @@ accel_program_validate_device_producer(
 	    kernel->stop_expression) {
 		return accel_program_error(error, error_size, N_TR("device producer range is not exact"));
 	}
+
 	if (buffer->effect[0].read ||
 	    buffer->effect[0].read_before_write ||
 	    !buffer->effect[0].write ||
@@ -1596,6 +1579,7 @@ accel_program_validate_device_producer(
 	    trip->left >= kernel->trip_expression) {
 		return accel_program_error(error, error_size, N_TR("device producer has an invalid trip expression"));
 	}
+
 	difference = &program->size_expression[trip->left];
 	if (difference->opcode != ACCEL_SIZE_SUB ||
 	    difference->left != kernel->stop_expression ||
@@ -1608,19 +1592,21 @@ accel_program_validate_device_producer(
 		instruction = &kernel->ir->instruction[i];
 		if (instruction->opcode == ACCEL_IR_GLOBAL_INDEX) {
 			if (global_index_value != ACCEL_IR_VALUE_NONE) {
-				return accel_program_error(
-					error,
-					error_size,
-					N_TR("device producer has multiple invocation indices"));
+				return accel_program_error(error,
+							   error_size,
+							   N_TR("device producer has multiple invocation indices"));
 			}
+
 			global_index_value = instruction->result;
 			continue;
 		}
+
 		if (instruction->reference != buffer_index)
 			continue;
 		if (instruction->opcode == ACCEL_IR_BUFFER_LOAD) {
 			return accel_program_error(error, error_size, N_TR("device producer reads before definition"));
 		}
+
 		if (instruction->opcode != ACCEL_IR_BUFFER_STORE)
 			continue;
 		store_count++;
@@ -1645,6 +1631,7 @@ accel_program_validate_device_producer(
 			}
 		}
 	}
+
 	if (!later_read)
 		return accel_program_error(error, error_size, N_TR("device buffer has no later consumer"));
 

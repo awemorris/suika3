@@ -233,7 +233,6 @@ hir_loop_summary_free(
 
 void
 hir_loop_summary_dump(
-	FILE *fp,
 	const struct hir_loop_summary *summary,
 	const char *prefix);
 
@@ -260,7 +259,6 @@ hir_dosum_classify(
 bool
 hir_parallel_diagnose_func(
 	struct hir_block *func,
-	FILE *fp,
 	const char *prefix);
 
 #endif
