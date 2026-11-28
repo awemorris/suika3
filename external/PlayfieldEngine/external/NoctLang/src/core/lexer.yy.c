@@ -1178,11 +1178,13 @@ YY_DECL
 		if ( ! yyg->yy_start )
 			yyg->yy_start = 1;	/* first start state */
 
+/*
 		if ( ! yyin )
 			yyin = stdin;
 
 		if ( ! yyout )
 			yyout = stdout;
+*/
 
 		if ( ! YY_CURRENT_BUFFER ) {
 			yyensure_buffer_stack (yyscanner);
@@ -2916,7 +2918,7 @@ static void yynoreturn yy_fatal_error (const char* msg , yyscan_t yyscanner)
 {
 	struct yyguts_t * yyg = (struct yyguts_t*)yyscanner;
 	(void)yyg;
-	fprintf( stderr, "%s\n", msg );
+	(void)msg;
 	exit( YY_EXIT_FAILURE );
 }
 
@@ -3163,8 +3165,10 @@ static int yy_init_globals (yyscan_t yyscanner)
 
 /* Defined in main.c */
 #ifdef YY_STDINIT
+/*
     yyin = stdin;
     yyout = stdout;
+*/
 #else
     yyin = NULL;
     yyout = NULL;

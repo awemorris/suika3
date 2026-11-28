@@ -19,6 +19,8 @@
 #include <inttypes.h>
 #include <stdio.h>
 
+extern bool init_aot_code(NoctEnv *env);
+
 /* Implementation of print() (scalar values only). */
 static bool
 cfunc_print(

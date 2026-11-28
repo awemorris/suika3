@@ -196,19 +196,17 @@ accel_compile_func(
 	state.status = ACCEL_COMPILE_APPLIED;
 
 	if (func_block == NULL) {
-		accel_compile_error(
-			&state,
-			0,
-			N_TR("Invalid accelerator function HIR."));
+		accel_compile_error(&state, 0, N_TR("Invalid accelerator function HIR."));
 		return ACCEL_COMPILE_ERROR;
 	}
+
 	if (func_block->type != HIR_BLOCK_FUNC) {
-		accel_compile_error(
-			&state,
-			func_block->line,
-			N_TR("Invalid accelerator function HIR."));
+		accel_compile_error(&state,
+				    func_block->line,
+				    N_TR("Invalid accelerator function HIR."));
 		return ACCEL_COMPILE_ERROR;
 	}
+
 	if (!func_block->val.func.is_accel)
 		return accel_compile_decline(&state, ACCEL_DECLINE_NOT_ACCEL);
 	if (func_block->val.func.return_type != HIR_TYPE_VOID)
@@ -219,26 +217,31 @@ accel_compile_func(
 		accel_compile_cleanup(&state);
 		return status;
 	}
+
 	if (!accel_compile_catalog(&state)) {
 		status = state.status;
 		accel_compile_cleanup(&state);
 		return status;
 	}
+
 	if (!accel_compile_find_loops(&state)) {
 		status = state.status;
 		accel_compile_cleanup(&state);
 		return status;
 	}
+
 	if (!accel_compile_analyze_loops(&state)) {
 		status = state.status;
 		accel_compile_cleanup(&state);
 		return status;
 	}
+
 	if (!accel_compile_rebuild_regions(&state)) {
 		status = state.status;
 		accel_compile_cleanup(&state);
 		return status;
 	}
+
 	if (!accel_compile_build_plan(&state)) {
 		status = state.status;
 		accel_compile_cleanup(&state);
@@ -302,11 +305,10 @@ accel_compile_decline(
 
 	reason_name = accel_decline_reason_string(reason);
 	if (reason_name == NULL) {
-		return accel_compile_error(
-			state,
-			state->base.func_block != NULL ?
-				state->base.func_block->line : 0,
-			N_TR("Invalid accelerator decline reason."));
+		return accel_compile_error(state,
+					   state->base.func_block != NULL ?
+						   state->base.func_block->line : 0,
+					   N_TR("Invalid accelerator decline reason."));
 	}
 
 	state->base.decline_reason = reason;
@@ -378,6 +380,7 @@ accel_compile_parameters(
 			accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 			return false;
 		}
+
 		if (local->index < 0 || local->index >= ACCEL_MAX_LOCALS) {
 			accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 			return false;
@@ -390,10 +393,9 @@ accel_compile_parameters(
 	/* Classify every function parameter from its checked annotation. */
 	for (i = 0; i < func_block->val.func.param_count; i++) {
 		if (func_block->val.func.param_name[i] == NULL) {
-			accel_compile_error(
-				state,
-				func_block->line,
-				N_TR("Invalid accelerator parameter metadata."));
+			accel_compile_error(state,
+					    func_block->line,
+					    N_TR("Invalid accelerator parameter metadata."));
 			return false;
 		}
 
@@ -401,27 +403,21 @@ accel_compile_parameters(
 		if (packed_type >= 0) {
 			ir_type = accel_compile_ir_type_for_packed(packed_type);
 			if (ir_type == ACCEL_IR_VOID) {
-				accel_compile_decline(
-					state,
-					ACCEL_DECLINE_PARAMETER_TYPE);
+				accel_compile_decline(state, ACCEL_DECLINE_PARAMETER_TYPE);
 				return false;
 			}
+
 			if (!func_block->val.func.param_restricted[i]) {
-				accel_compile_decline(
-					state,
-					ACCEL_DECLINE_PARAMETER_ALIAS);
+				accel_compile_decline(state, ACCEL_DECLINE_PARAMETER_ALIAS);
 				return false;
 			}
 
 			continue;
 		}
 
-		ir_type = accel_compile_ir_type_for_noct(
-			func_block->val.func.param_type[i]);
+		ir_type = accel_compile_ir_type_for_noct(func_block->val.func.param_type[i]);
 		if (ir_type != ACCEL_IR_I32 && ir_type != ACCEL_IR_F32) {
-			accel_compile_decline(
-				state,
-				ACCEL_DECLINE_PARAMETER_TYPE);
+			accel_compile_decline(state, ACCEL_DECLINE_PARAMETER_TYPE);
 			return false;
 		}
 
@@ -446,12 +442,11 @@ accel_compile_catalog(
 	uint32_t i;
 	int slot;
 
-	if (!hir_memory_catalog_build_func(
-		state->base.func_block,
-		&state->catalog)) {
+	if (!hir_memory_catalog_build_func(state->base.func_block, &state->catalog)) {
 		accel_compile_decline(state, ACCEL_DECLINE_MEMORY_CATALOG);
 		return false;
 	}
+
 	if (state->catalog.count > ACCEL_MAX_BUFFER_BINDINGS) {
 		accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 		return false;
@@ -464,9 +459,7 @@ accel_compile_catalog(
 		object = &state->catalog.object[i];
 		state->buffer[i].object = object;
 		state->buffer[i].program_binding = -1;
-		slot = accel_compile_param_slot(
-			state->base.func_block,
-			object->symbol);
+		slot = accel_compile_param_slot(state->base.func_block, object->symbol);
 		state->buffer[i].args_slot = slot;
 	}
 
@@ -494,13 +487,13 @@ accel_compile_find_loops(
 		/* Reject a cycle in the top-level successor chain. */
 		for (i = 0; i < visited_count; i++) {
 			if (visited[i] == block) {
-				accel_compile_error(
-					state,
-					block->line,
-					N_TR("Malformed accelerator function control flow."));
+				accel_compile_error(state,
+						    block->line,
+						    N_TR("Malformed accelerator function control flow."));
 				return false;
 			}
 		}
+
 		if (visited_count >= ACCEL_COMPILE_MAX_VISITED) {
 			accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 			return false;
@@ -510,10 +503,9 @@ accel_compile_find_loops(
 
 		/* Require every traversed block to belong to this function. */
 		if (block->parent != state->base.func_block) {
-			accel_compile_error(
-				state,
-				block->line,
-				N_TR("Malformed accelerator function control flow."));
+			accel_compile_error(state,
+					    block->line,
+					    N_TR("Malformed accelerator function control flow."));
 			return false;
 		}
 
@@ -529,11 +521,10 @@ accel_compile_find_loops(
 			}
 		} else if (block->type == HIR_BLOCK_FOR) {
 			if (!block->val.for_.is_ranged) {
-				accel_compile_decline(
-					state,
-					ACCEL_DECLINE_CONTROL_FLOW);
+				accel_compile_decline(state, ACCEL_DECLINE_CONTROL_FLOW);
 				return false;
 			}
+
 			if (state->candidate_loop_count >= ACCEL_MAX_KERNELS) {
 				accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 				return false;
@@ -542,11 +533,10 @@ accel_compile_find_loops(
 			/* Start a new source-ordered region after a CPU boundary. */
 			if (!region_started) {
 				if (state->region_count >= ACCEL_MAX_KERNELS) {
-					accel_compile_decline(
-						state,
-						ACCEL_DECLINE_LIMIT);
+					accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 					return false;
 				}
+
 				region = &state->region[state->region_count];
 				region->first_loop = state->candidate_loop_count;
 				region_started = true;
@@ -554,9 +544,7 @@ accel_compile_find_loops(
 
 			state->candidate_loop[state->candidate_loop_count++] = block;
 		} else {
-			accel_compile_decline(
-				state,
-				ACCEL_DECLINE_CONTROL_FLOW);
+			accel_compile_decline(state, ACCEL_DECLINE_CONTROL_FLOW);
 			return false;
 		}
 
@@ -592,45 +580,38 @@ accel_compile_analyze_loops(
 	/* Analyze and classify selected loops in source order. */
 	for (i = 0; i < state->candidate_loop_count; i++) {
 		summary = NULL;
-		if (!hir_loop_analyze(
-			state->base.func_block,
-			state->candidate_loop[i],
-			&state->catalog,
-			&summary)) {
-			accel_compile_error(
-				state,
-				state->candidate_loop[i]->line,
-				N_TR("Failed to analyze accelerator loop."));
+		if (!hir_loop_analyze(state->base.func_block,
+				      state->candidate_loop[i],
+				      &state->catalog,
+				      &summary)) {
+			accel_compile_error(state,
+					    state->candidate_loop[i]->line,
+					    N_TR("Failed to analyze accelerator loop."));
 			return false;
 		}
 
 		state->candidate_summary[i] = summary;
 		if (summary->analysis_status != HIR_ANALYSIS_COMPLETE) {
-			accel_compile_decline(
-				state,
-				ACCEL_DECLINE_LOOP_ANALYSIS);
+			accel_compile_decline(state, ACCEL_DECLINE_LOOP_ANALYSIS);
 			return false;
 		}
+
 		if (summary->has_nested_loop || summary->has_while_loop) {
-			accel_compile_decline(
-				state,
-				ACCEL_DECLINE_CONTROL_FLOW);
+			accel_compile_decline(state, ACCEL_DECLINE_CONTROL_FLOW);
 			return false;
 		}
+
 		if (!hir_doall_classify(summary, &doall)) {
-			accel_compile_error(
-				state,
-				state->candidate_loop[i]->line,
-				N_TR("Failed to classify accelerator loop."));
+			accel_compile_error(state,
+					    state->candidate_loop[i]->line,
+					    N_TR("Failed to classify accelerator loop."));
 			return false;
 		}
 
 		/* Accept an independent loop before considering a reduction. */
 		if (doall.classification == HIR_PAR_CLASS_DOALL) {
 			if (doall.alias_requirement_count != 0) {
-				accel_compile_decline(
-					state,
-					ACCEL_DECLINE_PARAMETER_ALIAS);
+				accel_compile_decline(state, ACCEL_DECLINE_PARAMETER_ALIAS);
 				return false;
 			}
 
@@ -642,28 +623,29 @@ accel_compile_analyze_loops(
 		/* Reuse the canonical optimizer reduction classifier. */
 		memset(&dosum, 0, sizeof(dosum));
 		if (!hir_dosum_classify(summary, &dosum)) {
-			accel_compile_error(
-				state,
-				state->candidate_loop[i]->line,
-				N_TR("Failed to classify accelerator reduction."));
+			accel_compile_error(state,
+					    state->candidate_loop[i]->line,
+					    N_TR("Failed to classify accelerator reduction."));
 			return false;
 		}
+
 		if (dosum.classification != HIR_PAR_CLASS_DOSUM ||
 		    dosum.operator_ != HIR_REDUCTION_ADD) {
 			accel_compile_decline(state, ACCEL_DECLINE_NOT_DOALL);
 			return false;
 		}
+
 		if (dosum.value_type != HIR_DECL_SCALAR_INT32 &&
 		    dosum.value_type != HIR_DECL_SCALAR_UINT32) {
 			accel_compile_decline(state, ACCEL_DECLINE_NOT_DOALL);
 			return false;
 		}
+
 		if (dosum.accumulator_symbol == NULL ||
 		    dosum.mapped_expr == NULL) {
-			accel_compile_error(
-				state,
-				state->candidate_loop[i]->line,
-				N_TR("Invalid accelerator reduction metadata."));
+			accel_compile_error(state,
+					    state->candidate_loop[i]->line,
+					    N_TR("Invalid accelerator reduction metadata."));
 			return false;
 		}
 
@@ -689,10 +671,9 @@ accel_compile_validate_dosum_initializer(
 	struct hir_stmt *statement;
 
 	if (candidate_index >= state->candidate_loop_count) {
-		accel_compile_error(
-			state,
-			state->base.func_block->line,
-			N_TR("Invalid accelerator reduction metadata."));
+		accel_compile_error(state,
+				    state->base.func_block->line,
+				    N_TR("Invalid accelerator reduction metadata."));
 		return false;
 	}
 
@@ -706,16 +687,13 @@ accel_compile_validate_dosum_initializer(
 	    state->candidate_summary[candidate_index]->func !=
 		state->base.func_block ||
 	    state->candidate_summary[candidate_index]->loop != loop) {
-		accel_compile_error(
-			state,
-			state->base.func_block->line,
-			N_TR("Invalid accelerator reduction metadata."));
+		accel_compile_error(state,
+				    state->base.func_block->line,
+				    N_TR("Invalid accelerator reduction metadata."));
 		return false;
 	}
 
-	local = accel_compile_find_local(
-		state->base.func_block,
-		dosum->accumulator_symbol);
+	local = accel_compile_find_local(state->base.func_block, dosum->accumulator_symbol);
 
 	/* Require the classifier result to name one mutable function local. */
 	if (local == NULL ||
@@ -740,6 +718,7 @@ accel_compile_validate_dosum_initializer(
 		accel_compile_decline(state, ACCEL_DECLINE_NOT_DOALL);
 		return false;
 	}
+
 	if (block->parent != state->base.func_block ||
 	    block->type != HIR_BLOCK_BASIC) {
 		accel_compile_decline(state, ACCEL_DECLINE_NOT_DOALL);
@@ -790,10 +769,9 @@ accel_compile_rebuild_regions(
 			transparent = false;
 			if (region_started &&
 			    candidate_index < state->candidate_loop_count) {
-				transparent = accel_compile_is_transparent_initializer(
-					state,
-					block,
-					candidate_index);
+				transparent = accel_compile_is_transparent_initializer(state,
+										       block,
+										       candidate_index);
 			}
 
 			/* Close the region at every nontransparent CPU statement. */
@@ -809,19 +787,16 @@ accel_compile_rebuild_regions(
 		} else if (block->type == HIR_BLOCK_FOR) {
 			if (candidate_index >= state->candidate_loop_count ||
 			    state->candidate_loop[candidate_index] != block) {
-				accel_compile_error(
-					state,
-					block->line,
-					N_TR("Malformed accelerator function control flow."));
+				accel_compile_error(state,
+						    block->line,
+						    N_TR("Malformed accelerator function control flow."));
 				return false;
 			}
 
 			/* Start a new region after a retained CPU boundary. */
 			if (!region_started) {
 				if (state->region_count >= ACCEL_MAX_KERNELS) {
-					accel_compile_decline(
-						state,
-						ACCEL_DECLINE_LIMIT);
+					accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 					return false;
 				}
 
@@ -832,10 +807,9 @@ accel_compile_rebuild_regions(
 
 			candidate_index++;
 		} else {
-			accel_compile_error(
-				state,
-				block->line,
-				N_TR("Malformed accelerator function control flow."));
+			accel_compile_error(state,
+					    block->line,
+					    N_TR("Malformed accelerator function control flow."));
 			return false;
 		}
 
@@ -851,10 +825,9 @@ accel_compile_rebuild_regions(
 
 	if (candidate_index != state->candidate_loop_count ||
 	    state->region_count == 0) {
-		accel_compile_error(
-			state,
-			state->base.func_block->line,
-			N_TR("Malformed accelerator function control flow."));
+		accel_compile_error(state,
+				    state->base.func_block->line,
+				    N_TR("Malformed accelerator function control flow."));
 		return false;
 	}
 
@@ -876,6 +849,7 @@ accel_compile_is_transparent_initializer(
 	    HIR_PAR_CLASS_DOSUM) {
 		return false;
 	}
+
 	if (state->candidate_initializer[candidate_index] != block)
 		return false;
 
@@ -900,10 +874,7 @@ accel_compile_scan_function(
 
 	memset(&scan, 0, sizeof(scan));
 	scan.state = state;
-	if (!accel_compile_scan_block(
-		&scan,
-		state->base.func_block->val.func.inner,
-		false)) {
+	if (!accel_compile_scan_block(&scan, state->base.func_block->val.func.inner, false)) {
 		return false;
 	}
 
@@ -912,27 +883,23 @@ accel_compile_scan_function(
 		if (!state->buffer[i].gpu_read && !state->buffer[i].gpu_write)
 			continue;
 
-		residency = accel_residency_classify_buffer(
-			state->buffer[i].object,
-			state->buffer[i].reassigned);
+		residency = accel_residency_classify_buffer(state->buffer[i].object,
+							    state->buffer[i].reassigned);
 		if (residency == ACCEL_RESIDENCY_LOCAL_HOST) {
 			accel_compile_device_local_facts(state, i, &facts);
-			residency = accel_residency_classify_device_local(
-				state->buffer[i].object,
-				&facts);
+			residency = accel_residency_classify_device_local(state->buffer[i].object,
+									  &facts);
 		}
+
 		state->buffer[i].residency = residency;
 		if (residency == ACCEL_RESIDENCY_UNSUPPORTED) {
-			accel_compile_decline(
-				state,
-				ACCEL_DECLINE_BUFFER_ESCAPE);
+			accel_compile_decline(state, ACCEL_DECLINE_BUFFER_ESCAPE);
 			return false;
 		}
+
 		if ((residency == ACCEL_RESIDENCY_LOCAL_HOST ||
 		     residency == ACCEL_RESIDENCY_LOCAL_DEVICE) &&
-		    !accel_compile_local_constructor_valid(
-			state,
-			state->buffer[i].object)) {
+		    !accel_compile_local_constructor_valid(state, state->buffer[i].object)) {
 			accel_compile_decline(state, ACCEL_DECLINE_LOCAL_BUFFER);
 			return false;
 		}
@@ -1080,9 +1047,7 @@ accel_compile_local_constructor_valid(
 	const char *object_name;
 	const char *function_name;
 
-	local = accel_compile_find_local(
-		state->base.func_block,
-		object->symbol);
+	local = accel_compile_find_local(state->base.func_block, object->symbol);
 	if (local == NULL)
 		return false;
 
@@ -1124,9 +1089,7 @@ accel_compile_device_local_facts(
 
 	memset(facts, 0, sizeof(*facts));
 	buffer = &state->buffer[buffer_index];
-	facts->exact_constructor = accel_compile_local_constructor_valid(
-		state,
-		buffer->object);
+	facts->exact_constructor = accel_compile_local_constructor_valid(state, buffer->object);
 	facts->unique_region = true;
 	facts->cpu_read = buffer->cpu_read;
 	facts->cpu_write = buffer->cpu_write;
@@ -1138,27 +1101,20 @@ accel_compile_device_local_facts(
 	/* Locate the removable declaration and its original size expression. */
 	declaration = NULL;
 	extent = NULL;
-	facts->declaration_adjacent = accel_compile_device_declaration(
-		state,
-		buffer_index,
-		&declaration,
-		&extent);
+	facts->declaration_adjacent = accel_compile_device_declaration(state,
+								       buffer_index,
+								       &declaration,
+								       &extent);
 	if (!facts->declaration_adjacent)
 		return;
 
 	/* Restrict allocation size to one positive literal or immutable I32 input. */
-	facts->immutable_extent = accel_compile_device_extent_supported(
-		state,
-		extent);
+	facts->immutable_extent = accel_compile_device_extent_supported(state, extent);
 	if (!facts->immutable_extent)
 		return;
 
 	/* Prove a complete first-kernel definition followed by a GPU consumer. */
-	if (!accel_compile_device_first_kernel(
-		state,
-		buffer_index,
-		extent,
-		facts)) {
+	if (!accel_compile_device_first_kernel(state, buffer_index, extent, facts)) {
 		return;
 	}
 
@@ -1183,9 +1139,7 @@ accel_compile_device_declaration(
 	*declaration = NULL;
 	*extent = NULL;
 	buffer = &state->buffer[buffer_index];
-	local = accel_compile_find_local(
-		state->base.func_block,
-		buffer->object->symbol);
+	local = accel_compile_find_local(state->base.func_block, buffer->object->symbol);
 
 	/* Require the exact direct one-argument constructor already recognized. */
 	if (local == NULL || local->declaration_stmt == NULL)
@@ -1203,6 +1157,7 @@ accel_compile_device_declaration(
 		    block->val.basic.stmt_list == local->declaration_stmt) {
 			break;
 		}
+
 		block = block->succ;
 	}
 
@@ -1295,6 +1250,7 @@ accel_compile_device_first_kernel(
 			facts->first_kernel_reads = true;
 			continue;
 		}
+
 		if (access->kind != HIR_MEMORY_WRITE)
 			return false;
 
@@ -1325,9 +1281,7 @@ accel_compile_device_first_kernel(
 		return false;
 	if (start != 0)
 		return false;
-	if (!accel_compile_extent_equal(
-		state->loop[0]->val.for_.stop,
-		extent)) {
+	if (!accel_compile_extent_equal(state->loop[0]->val.for_.stop, extent)) {
 		return false;
 	}
 
@@ -1445,99 +1399,91 @@ accel_compile_scan_block(
 
 		/* Scan every statement in source order. */
 		while (statement != NULL) {
-			if (!accel_compile_scan_statement(
-				scan,
-				statement,
-				in_gpu_loop)) {
+			if (!accel_compile_scan_statement(scan, statement, in_gpu_loop)) {
 				return false;
 			}
+
 			statement = statement->next;
 		}
+
 		break;
 	case HIR_BLOCK_IF:
 		chain = block;
 
 		/* Scan every arm in the conditional chain. */
 		while (chain != NULL) {
-			if (!accel_compile_scan_expression(
-				scan,
-				chain->val.if_.cond,
-				false,
-				false,
-				false,
-				in_gpu_loop)) {
+			if (!accel_compile_scan_expression(scan,
+							   chain->val.if_.cond,
+							   false,
+							   false,
+							   false,
+							   in_gpu_loop)) {
 				return false;
 			}
-			if (!accel_compile_scan_block(
-				scan,
-				chain->val.if_.inner,
-				in_gpu_loop)) {
+
+			if (!accel_compile_scan_block(scan, chain->val.if_.inner, in_gpu_loop)) {
 				return false;
 			}
+
 			chain = chain->val.if_.chain_next;
 		}
+
 		break;
 	case HIR_BLOCK_FOR:
-		if (!accel_compile_scan_expression(
-			scan,
-			block->val.for_.start,
-			false,
-			false,
-			false,
-			in_gpu_loop)) {
+		if (!accel_compile_scan_expression(scan,
+						   block->val.for_.start,
+						   false,
+						   false,
+						   false,
+						   in_gpu_loop)) {
 			return false;
 		}
-		if (!accel_compile_scan_expression(
-			scan,
-			block->val.for_.stop,
-			false,
-			false,
-			false,
-			in_gpu_loop)) {
+
+		if (!accel_compile_scan_expression(scan,
+						   block->val.for_.stop,
+						   false,
+						   false,
+						   false,
+						   in_gpu_loop)) {
 			return false;
 		}
-		if (!accel_compile_scan_expression(
-			scan,
-			block->val.for_.collection,
-			false,
-			false,
-			false,
-			in_gpu_loop)) {
+
+		if (!accel_compile_scan_expression(scan,
+						   block->val.for_.collection,
+						   false,
+						   false,
+						   false,
+						   in_gpu_loop)) {
 			return false;
 		}
 
 		child_gpu_loop = in_gpu_loop;
 		if (accel_compile_is_selected_loop(scan->state, block))
 			child_gpu_loop = true;
-		if (!accel_compile_scan_block(
-			scan,
-			block->val.for_.inner,
-			child_gpu_loop)) {
+		if (!accel_compile_scan_block(scan, block->val.for_.inner, child_gpu_loop)) {
 			return false;
 		}
+
 		break;
 	case HIR_BLOCK_WHILE:
-		if (!accel_compile_scan_expression(
-			scan,
-			block->val.while_.cond,
-			false,
-			false,
-			false,
-			in_gpu_loop)) {
+		if (!accel_compile_scan_expression(scan,
+						   block->val.while_.cond,
+						   false,
+						   false,
+						   false,
+						   in_gpu_loop)) {
 			return false;
 		}
-		if (!accel_compile_scan_block(
-			scan,
-			block->val.while_.inner,
-			in_gpu_loop)) {
+
+		if (!accel_compile_scan_block(scan, block->val.while_.inner, in_gpu_loop)) {
 			return false;
 		}
+
 		break;
 	default:
-		accel_compile_error(
-			scan->state,
-			block->line,
-			N_TR("Malformed accelerator function control flow."));
+		accel_compile_error(scan->state,
+				    block->line,
+				    N_TR("Malformed accelerator function control flow."));
 		return false;
 	}
 
@@ -1562,30 +1508,26 @@ accel_compile_scan_statement(
 			returned = true;
 	}
 
-	if (!accel_compile_scan_expression(
-		scan,
-		statement->rhs,
-		false,
-		false,
-		returned,
-		in_gpu_loop)) {
+	if (!accel_compile_scan_expression(scan,
+					   statement->rhs,
+					   false,
+					   false,
+					   returned,
+					   in_gpu_loop)) {
 		return false;
 	}
 
 	/* A declaration initializes its binding; it is not a reassignment. */
-	local = accel_compile_find_local(
-		scan->state->base.func_block,
-		left_symbol);
+	local = accel_compile_find_local(scan->state->base.func_block, left_symbol);
 	if (local != NULL && local->declaration_stmt == statement)
 		return true;
 
-	return accel_compile_scan_expression(
-		scan,
-		statement->lhs,
-		true,
-		false,
-		false,
-		in_gpu_loop);
+	return accel_compile_scan_expression(scan,
+					     statement->lhs,
+					     true,
+					     false,
+					     false,
+					     in_gpu_loop);
 }
 
 /* Scan one expression while preserving direct buffer-use context. */
@@ -1653,24 +1595,22 @@ accel_compile_scan_expression(
 					state->buffer[buffer_index].cpu_read = true;
 			}
 		} else {
-			if (!accel_compile_scan_expression(
-				scan,
-				expression->val.binary.expr[0],
-				false,
-				call_argument,
-				returned,
-				in_gpu_loop)) {
+			if (!accel_compile_scan_expression(scan,
+							   expression->val.binary.expr[0],
+							   false,
+							   call_argument,
+							   returned,
+							   in_gpu_loop)) {
 				return false;
 			}
 		}
 
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.binary.expr[1],
-			false,
-			false,
-			false,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.binary.expr[1],
+						     false,
+						     false,
+						     false,
+						     in_gpu_loop);
 	case HIR_EXPR_PLOAD8U:
 	case HIR_EXPR_PLOAD8S:
 	case HIR_EXPR_PLOAD16U:
@@ -1708,13 +1648,12 @@ accel_compile_scan_expression(
 			}
 		}
 
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.binary.expr[1],
-			false,
-			false,
-			false,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.binary.expr[1],
+						     false,
+						     false,
+						     false,
+						     in_gpu_loop);
 	case HIR_EXPR_LT:
 	case HIR_EXPR_LTE:
 	case HIR_EXPR_GT:
@@ -1736,88 +1675,80 @@ accel_compile_scan_expression(
 	case HIR_EXPR_PCHECK:
 	case HIR_EXPR_TYPEIS:
 	case HIR_EXPR_VINDUCTF32:
-		if (!accel_compile_scan_expression(
-			scan,
-			expression->val.binary.expr[0],
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop)) {
+		if (!accel_compile_scan_expression(scan,
+						   expression->val.binary.expr[0],
+						   false,
+						   call_argument,
+						   returned,
+						   in_gpu_loop)) {
 			return false;
 		}
 
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.binary.expr[1],
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.binary.expr[1],
+						     false,
+						     call_argument,
+						     returned,
+						     in_gpu_loop);
 	case HIR_EXPR_NEG:
 	case HIR_EXPR_NOT:
 	case HIR_EXPR_PAR:
 	case HIR_EXPR_PBASE:
 	case HIR_EXPR_PLEN:
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.unary.expr,
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.unary.expr,
+						     false,
+						     call_argument,
+						     returned,
+						     in_gpu_loop);
 	case HIR_EXPR_DOT:
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.dot.obj,
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.dot.obj,
+						     false,
+						     call_argument,
+						     returned,
+						     in_gpu_loop);
 	case HIR_EXPR_CALL:
-		if (!accel_compile_scan_expression(
-			scan,
-			expression->val.call.func,
-			false,
-			false,
-			false,
-			in_gpu_loop)) {
+		if (!accel_compile_scan_expression(scan,
+						   expression->val.call.func,
+						   false,
+						   false,
+						   false,
+						   in_gpu_loop)) {
 			return false;
 		}
 
 		/* Mark every buffer argument as an unknown-call escape. */
 		for (i = 0; i < expression->val.call.arg_count; i++) {
-			if (!accel_compile_scan_expression(
-				scan,
-				expression->val.call.arg[i],
-				false,
-				true,
-				false,
-				in_gpu_loop)) {
+			if (!accel_compile_scan_expression(scan,
+							   expression->val.call.arg[i],
+							   false,
+							   true,
+							   false,
+							   in_gpu_loop)) {
 				return false;
 			}
 		}
 
 		return true;
 	case HIR_EXPR_THISCALL:
-		if (!accel_compile_scan_expression(
-			scan,
-			expression->val.thiscall.obj,
-			false,
-			false,
-			false,
-			in_gpu_loop)) {
+		if (!accel_compile_scan_expression(scan,
+						   expression->val.thiscall.obj,
+						   false,
+						   false,
+						   false,
+						   in_gpu_loop)) {
 			return false;
 		}
 
 		/* Mark every method argument as an unknown-call escape. */
 		for (i = 0; i < expression->val.thiscall.arg_count; i++) {
-			if (!accel_compile_scan_expression(
-				scan,
-				expression->val.thiscall.arg[i],
-				false,
-				true,
-				false,
-				in_gpu_loop)) {
+			if (!accel_compile_scan_expression(scan,
+							   expression->val.thiscall.arg[i],
+							   false,
+							   true,
+							   false,
+							   in_gpu_loop)) {
 				return false;
 			}
 		}
@@ -1826,13 +1757,12 @@ accel_compile_scan_expression(
 	case HIR_EXPR_ARRAY:
 		/* Scan every array element as a value escape. */
 		for (i = 0; i < expression->val.array.elem_count; i++) {
-			if (!accel_compile_scan_expression(
-				scan,
-				expression->val.array.elem[i],
-				false,
-				true,
-				returned,
-				in_gpu_loop)) {
+			if (!accel_compile_scan_expression(scan,
+							   expression->val.array.elem[i],
+							   false,
+							   true,
+							   returned,
+							   in_gpu_loop)) {
 				return false;
 			}
 		}
@@ -1841,67 +1771,60 @@ accel_compile_scan_expression(
 	case HIR_EXPR_DICT:
 		/* Scan every dictionary value as a value escape. */
 		for (i = 0; i < expression->val.dict.kv_count; i++) {
-			if (!accel_compile_scan_expression(
-				scan,
-				expression->val.dict.value[i],
-				false,
-				true,
-				returned,
-				in_gpu_loop)) {
+			if (!accel_compile_scan_expression(scan,
+							   expression->val.dict.value[i],
+							   false,
+							   true,
+							   returned,
+							   in_gpu_loop)) {
 				return false;
 			}
 		}
 
 		return true;
 	case HIR_EXPR_NEW:
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.new_.init,
-			false,
-			true,
-			returned,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.new_.init,
+						     false,
+						     true,
+						     returned,
+						     in_gpu_loop);
 	case HIR_EXPR_CAPTURE:
-		scalar_index = accel_compile_scalar_index(
-			state,
-			expression->val.capture.symbol);
+		scalar_index = accel_compile_scalar_index(state, expression->val.capture.symbol);
 		if (scalar_index >= 0)
 			state->scalar[scalar_index].reassigned = true;
 
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.capture.expr,
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.capture.expr,
+						     false,
+						     call_argument,
+						     returned,
+						     in_gpu_loop);
 	case HIR_EXPR_SELECT:
-		if (!accel_compile_scan_expression(
-			scan,
-			expression->val.select.cond,
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop)) {
-			return false;
-		}
-		if (!accel_compile_scan_expression(
-			scan,
-			expression->val.select.if_true,
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop)) {
+		if (!accel_compile_scan_expression(scan,
+						   expression->val.select.cond,
+						   false,
+						   call_argument,
+						   returned,
+						   in_gpu_loop)) {
 			return false;
 		}
 
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.select.if_false,
-			false,
-			call_argument,
-			returned,
-			in_gpu_loop);
+		if (!accel_compile_scan_expression(scan,
+						   expression->val.select.if_true,
+						   false,
+						   call_argument,
+						   returned,
+						   in_gpu_loop)) {
+			return false;
+		}
+
+		return accel_compile_scan_expression(scan,
+						     expression->val.select.if_false,
+						     false,
+						     call_argument,
+						     returned,
+						     in_gpu_loop);
 	case HIR_EXPR_PMASKSTORE32:
 		symbol = accel_compile_term_symbol(expression->val.mask_store.base);
 		buffer_index = accel_compile_buffer_catalog_index(state, symbol);
@@ -1911,23 +1834,22 @@ accel_compile_scan_expression(
 			else
 				state->buffer[buffer_index].cpu_write = true;
 		}
-		if (!accel_compile_scan_expression(
-			scan,
-			expression->val.mask_store.offset,
-			false,
-			false,
-			false,
-			in_gpu_loop)) {
+
+		if (!accel_compile_scan_expression(scan,
+						   expression->val.mask_store.offset,
+						   false,
+						   false,
+						   false,
+						   in_gpu_loop)) {
 			return false;
 		}
 
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.mask_store.mask,
-			false,
-			false,
-			false,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.mask_store.mask,
+						     false,
+						     false,
+						     false,
+						     in_gpu_loop);
 	case HIR_EXPR_PGATHER32:
 		symbol = accel_compile_term_symbol(expression->val.gather.base);
 		buffer_index = accel_compile_buffer_catalog_index(state, symbol);
@@ -1938,18 +1860,16 @@ accel_compile_scan_expression(
 				state->buffer[buffer_index].cpu_read = true;
 		}
 
-		return accel_compile_scan_expression(
-			scan,
-			expression->val.gather.index,
-			false,
-			false,
-			false,
-			in_gpu_loop);
+		return accel_compile_scan_expression(scan,
+						     expression->val.gather.index,
+						     false,
+						     false,
+						     false,
+						     in_gpu_loop);
 	default:
-		accel_compile_error(
-			state,
-			state->base.func_block->line,
-			N_TR("Malformed accelerator expression HIR."));
+		accel_compile_error(state,
+				    state->base.func_block->line,
+				    N_TR("Malformed accelerator expression HIR."));
 		return false;
 	}
 }
@@ -2000,26 +1920,24 @@ accel_compile_build_plan(
 	func_block = state->base.func_block;
 	if (func_block->val.func.file_name == NULL ||
 	    func_block->val.func.name == NULL) {
-		accel_compile_error(
-			state,
-			func_block->line,
-			N_TR("Invalid accelerator function metadata."));
+		accel_compile_error(state,
+				    func_block->line,
+				    N_TR("Invalid accelerator function metadata."));
 		return false;
 	}
+
 	if (!accel_compile_source_function_index(func_block, &function_index)) {
-		accel_compile_error(
-			state,
-			func_block->line,
-			N_TR("Accelerator function is not registered in the HIR table."));
+		accel_compile_error(state,
+				    func_block->line,
+				    N_TR("Accelerator function is not registered in the HIR table."));
 		return false;
 	}
 
 	state->base.plan = accel_function_plan_create();
 	if (state->base.plan == NULL) {
-		accel_compile_error(
-			state,
-			func_block->line,
-			N_TR("Out of memory while planning accelerator function."));
+		accel_compile_error(state,
+				    func_block->line,
+				    N_TR("Out of memory while planning accelerator function."));
 		return false;
 	}
 
@@ -2076,9 +1994,8 @@ accel_compile_reset_region_state(
 	for (i = 0; i < state->buffer_count; i++) {
 		state->buffer[i].device_extent = NULL;
 		state->buffer[i].device_declaration = NULL;
-		state->buffer[i].args_slot = accel_compile_param_slot(
-			state->base.func_block,
-			state->buffer[i].object->symbol);
+		state->buffer[i].args_slot = accel_compile_param_slot(state->base.func_block,
+								      state->buffer[i].object->symbol);
 		state->buffer[i].program_binding = -1;
 		state->buffer[i].residency = ACCEL_RESIDENCY_UNSUPPORTED;
 		state->buffer[i].gpu_read = false;
@@ -2112,29 +2029,27 @@ accel_compile_build_region(
 		if (state->buffer[i].residency != ACCEL_RESIDENCY_LOCAL_DEVICE)
 			continue;
 		if (state->buffer[i].device_declaration == NULL) {
-			accel_compile_error(
-				state,
-				state->buffer[i].object->source_line,
-				N_TR("Invalid accelerator device-local declaration."));
+			accel_compile_error(state,
+					    state->buffer[i].object->source_line,
+					    N_TR("Invalid accelerator device-local declaration."));
 			return false;
 		}
+
 		first_block_id = state->buffer[i].device_declaration->id;
 	}
 
-	state->program = accel_program_create(
-		func_block->val.func.file_name,
-		func_block->val.func.name,
-		func_block->line,
-		function_index,
-		func_block->val.func.param_count,
-		region_index,
-		first_block_id,
-		state->loop[state->loop_count - 1]->id);
+	state->program = accel_program_create(func_block->val.func.file_name,
+					      func_block->val.func.name,
+					      func_block->line,
+					      function_index,
+					      func_block->val.func.param_count,
+					      region_index,
+					      first_block_id,
+					      state->loop[state->loop_count - 1]->id);
 	if (state->program == NULL) {
-		accel_compile_error(
-			state,
-			func_block->line,
-			N_TR("Out of memory while planning accelerator region."));
+		accel_compile_error(state,
+				    func_block->line,
+				    N_TR("Out of memory while planning accelerator region."));
 		return false;
 	}
 
@@ -2152,20 +2067,16 @@ accel_compile_build_region(
 		return false;
 
 	if (!accel_program_validate(state->program, error, sizeof(error))) {
-		accel_compile_error(
-			state,
-			func_block->line,
-			N_TR("Accelerator program validation failed."));
+		accel_compile_error(state,
+				    func_block->line,
+				    N_TR("Accelerator program validation failed."));
 		return false;
 	}
 
-	if (!accel_function_plan_add_region(
-		state->base.plan,
-		state->program)) {
-		accel_compile_error(
-			state,
-			func_block->line,
-			N_TR("Out of memory while recording accelerator region."));
+	if (!accel_function_plan_add_region(state->base.plan, state->program)) {
+		accel_compile_error(state,
+				    func_block->line,
+				    N_TR("Out of memory while recording accelerator region."));
 		return false;
 	}
 
@@ -2191,17 +2102,16 @@ accel_compile_add_scalar_bindings(
 		binding.value_type = state->scalar[i].value_type;
 
 		if (!accel_program_add_scalar(state->program, &binding, &index)) {
-			accel_compile_error(
-				state,
-				state->base.func_block->line,
-				N_TR("Out of memory while recording accelerator scalar."));
+			accel_compile_error(state,
+					    state->base.func_block->line,
+					    N_TR("Out of memory while recording accelerator scalar."));
 			return false;
 		}
+
 		if (index != state->scalar[i].binding_index) {
-			accel_compile_error(
-				state,
-				state->base.func_block->line,
-				N_TR("Nondeterministic accelerator scalar binding."));
+			accel_compile_error(state,
+					    state->base.func_block->line,
+					    N_TR("Nondeterministic accelerator scalar binding."));
 			return false;
 		}
 	}
@@ -2237,10 +2147,9 @@ accel_compile_mark_gpu_buffers(
 			}
 
 			if (buffer_index < 0) {
-				accel_compile_error(
-					state,
-					access->line,
-					N_TR("Accelerator access references an unknown buffer."));
+				accel_compile_error(state,
+						    access->line,
+						    N_TR("Accelerator access references an unknown buffer."));
 				return false;
 			}
 
@@ -2249,10 +2158,9 @@ accel_compile_mark_gpu_buffers(
 			else if (access->kind == HIR_MEMORY_WRITE)
 				state->buffer[buffer_index].gpu_write = true;
 			else {
-				accel_compile_error(
-					state,
-					access->line,
-					N_TR("Accelerator access has an invalid effect."));
+				accel_compile_error(state,
+						    access->line,
+						    N_TR("Accelerator access has an invalid effect."));
 				return false;
 			}
 		}
@@ -2285,19 +2193,21 @@ accel_compile_add_buffer_bindings(
 			accel_compile_decline(state, ACCEL_DECLINE_BUFFER_ESCAPE);
 			return false;
 		}
+
 		if (residency == ACCEL_RESIDENCY_PARAMETER_HOST &&
 		    state->buffer[i].args_slot < 0) {
-			accel_compile_error(
-				state,
-				state->buffer[i].object->source_line,
-				N_TR("Accelerator buffer has no runtime argument slot."));
+			accel_compile_error(state,
+					    state->buffer[i].object->source_line,
+					    N_TR("Accelerator buffer has no runtime argument slot."));
 			return false;
 		}
+
 		if (residency == ACCEL_RESIDENCY_LOCAL_HOST) {
 			if (next_args_slot >= HIR_PARAM_SIZE) {
 				accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 				return false;
 			}
+
 			state->buffer[i].args_slot = (int)next_args_slot;
 			next_args_slot++;
 		}
@@ -2331,6 +2241,7 @@ accel_compile_add_buffer_bindings(
 			binding.kernel_required_end_expression[j] =
 				ACCEL_PROGRAM_INDEX_NONE;
 		}
+
 		binding.host_visible =
 			residency != ACCEL_RESIDENCY_LOCAL_DEVICE;
 		binding.cpu_read = state->buffer[i].cpu_read;
@@ -2341,10 +2252,9 @@ accel_compile_add_buffer_bindings(
 		binding.reassigned = state->buffer[i].reassigned;
 
 		if (!accel_program_add_buffer(state->program, &binding, &index)) {
-			accel_compile_error(
-				state,
-				state->buffer[i].object->source_line,
-				N_TR("Out of memory while recording accelerator buffer."));
+			accel_compile_error(state,
+					    state->buffer[i].object->source_line,
+					    N_TR("Out of memory while recording accelerator buffer."));
 			return false;
 		}
 
@@ -2402,21 +2312,17 @@ accel_compile_add_scalar_results(
 		result.producer_kernel = i;
 		result.gpu_consumer_mask = 0;
 		result.cpu_publication = state->dosum[i].post_loop_use;
-		if (!accel_program_add_scalar_result(
-			state->program,
-			&result,
-			&result_entry_id)) {
-			accel_compile_error(
-				state,
-				state->dosum[i].line,
-				N_TR("Out of memory while recording accelerator scalar result."));
+		if (!accel_program_add_scalar_result(state->program, &result, &result_entry_id)) {
+			accel_compile_error(state,
+					    state->dosum[i].line,
+					    N_TR("Out of memory while recording accelerator scalar result."));
 			return false;
 		}
+
 		if (result_entry_id != state->program->scalar_result_count - 1) {
-			accel_compile_error(
-				state,
-				state->dosum[i].line,
-				N_TR("Nondeterministic accelerator scalar result."));
+			accel_compile_error(state,
+					    state->dosum[i].line,
+					    N_TR("Nondeterministic accelerator scalar result."));
 			return false;
 		}
 
@@ -2445,16 +2351,11 @@ accel_compile_add_kernels(
 
 	/* Lower every selected loop into one deterministic kernel entry. */
 	for (i = 0; i < state->loop_count; i++) {
-		if (!accel_compile_size_from_hir(
-			state,
-			state->loop[i]->val.for_.start,
-			&start)) {
+		if (!accel_compile_size_from_hir(state, state->loop[i]->val.for_.start, &start)) {
 			return false;
 		}
-		if (!accel_compile_size_from_hir(
-			state,
-			state->loop[i]->val.for_.stop,
-			&stop)) {
+
+		if (!accel_compile_size_from_hir(state, state->loop[i]->val.for_.stop, &stop)) {
 			return false;
 		}
 
@@ -2465,6 +2366,7 @@ accel_compile_add_kernels(
 				    ACCEL_BUFFER_LOCAL_DEVICE) {
 					continue;
 				}
+
 				state->program->buffer[j].extent_expression = stop;
 			}
 		}
@@ -2474,10 +2376,7 @@ accel_compile_add_kernels(
 		expression.left = stop;
 		expression.right = start;
 		expression.reference = ACCEL_PROGRAM_INDEX_NONE;
-		if (!accel_compile_add_size_expression(
-			state,
-			&expression,
-			&difference)) {
+		if (!accel_compile_add_size_expression(state, &expression, &difference)) {
 			return false;
 		}
 
@@ -2486,10 +2385,7 @@ accel_compile_add_kernels(
 		expression.left = difference;
 		expression.right = ACCEL_PROGRAM_INDEX_NONE;
 		expression.reference = ACCEL_PROGRAM_INDEX_NONE;
-		if (!accel_compile_add_size_expression(
-			state,
-			&expression,
-			&trip)) {
+		if (!accel_compile_add_size_expression(state, &expression, &trip)) {
 			return false;
 		}
 
@@ -2509,22 +2405,18 @@ accel_compile_add_kernels(
 		kernel.trip_expression = trip;
 		kernel.ir = ir;
 
-		if (!accel_program_add_kernel(
-			state->program,
-			&kernel,
-			&kernel_index)) {
+		if (!accel_program_add_kernel(state->program, &kernel, &kernel_index)) {
 			accel_ir_kernel_destroy(ir);
-			accel_compile_error(
-				state,
-				state->loop[i]->line,
-				N_TR("Out of memory while recording accelerator kernel."));
+			accel_compile_error(state,
+					    state->loop[i]->line,
+					    N_TR("Out of memory while recording accelerator kernel."));
 			return false;
 		}
+
 		if (kernel_index != i) {
-			accel_compile_error(
-				state,
-				state->loop[i]->line,
-				N_TR("Nondeterministic accelerator kernel index."));
+			accel_compile_error(state,
+					    state->loop[i]->line,
+					    N_TR("Nondeterministic accelerator kernel index."));
 			return false;
 		}
 	}
@@ -2549,10 +2441,9 @@ accel_compile_finalize_buffers(
 		buffer = &state->program->buffer[i];
 		if (buffer->required_first_expression == ACCEL_PROGRAM_INDEX_NONE ||
 		    buffer->required_end_expression == ACCEL_PROGRAM_INDEX_NONE) {
-			accel_compile_error(
-				state,
-				buffer->source_line,
-				N_TR("Accelerator buffer has no required range."));
+			accel_compile_error(state,
+					    buffer->source_line,
+					    N_TR("Accelerator buffer has no required range."));
 			return false;
 		}
 
@@ -2565,12 +2456,10 @@ accel_compile_finalize_buffers(
 		expression.right = ACCEL_PROGRAM_INDEX_NONE;
 		expression.reference = ACCEL_PROGRAM_INDEX_NONE;
 		expression.value = buffer->element_width;
-		if (!accel_compile_add_size_expression(
-			state,
-			&expression,
-			&byte_end)) {
+		if (!accel_compile_add_size_expression(state, &expression, &byte_end)) {
 			return false;
 		}
+
 		buffer->required_byte_end_expression = byte_end;
 
 		/* Keep a device-only allocation outside every host transfer path. */
@@ -2611,14 +2500,10 @@ accel_compile_add_size_expression(
 		return false;
 	}
 
-	if (!accel_program_add_size_expression(
-		state->program,
-		expression,
-		index)) {
-		accel_compile_error(
-			state,
-			state->base.func_block->line,
-			N_TR("Out of memory while recording accelerator range."));
+	if (!accel_program_add_size_expression(state->program, expression, index)) {
+		accel_compile_error(state,
+				    state->base.func_block->line,
+				    N_TR("Out of memory while recording accelerator range."));
 		return false;
 	}
 
@@ -2657,10 +2542,7 @@ accel_compile_size_from_hir(
 		size_expression.reference = ACCEL_PROGRAM_INDEX_NONE;
 		size_expression.value = constant;
 
-		return accel_compile_add_size_expression(
-			state,
-			&size_expression,
-			index);
+		return accel_compile_add_size_expression(state, &size_expression, index);
 	}
 
 	/* Ignore only redundant parentheses in a dynamic range expression. */
@@ -2678,6 +2560,7 @@ accel_compile_size_from_hir(
 			accel_compile_decline(state, ACCEL_DECLINE_RANGE);
 			return false;
 		}
+
 		if (state->scalar[scalar_index].value_type != ACCEL_IR_I32 ||
 		    state->scalar[scalar_index].reassigned) {
 			accel_compile_decline(state, ACCEL_DECLINE_RANGE);
@@ -2691,10 +2574,7 @@ accel_compile_size_from_hir(
 		size_expression.reference =
 			state->scalar[scalar_index].binding_index;
 
-		return accel_compile_add_size_expression(
-			state,
-			&size_expression,
-			index);
+		return accel_compile_add_size_expression(state, &size_expression, index);
 	}
 
 	if (expression->type != HIR_EXPR_PLUS &&
@@ -2703,16 +2583,11 @@ accel_compile_size_from_hir(
 		return false;
 	}
 
-	if (!accel_compile_size_from_hir(
-		state,
-		expression->val.binary.expr[0],
-		&left)) {
+	if (!accel_compile_size_from_hir(state, expression->val.binary.expr[0], &left)) {
 		return false;
 	}
-	if (!accel_compile_size_from_hir(
-		state,
-		expression->val.binary.expr[1],
-		&right)) {
+
+	if (!accel_compile_size_from_hir(state, expression->val.binary.expr[1], &right)) {
 		return false;
 	}
 
@@ -2725,10 +2600,7 @@ accel_compile_size_from_hir(
 	size_expression.right = right;
 	size_expression.reference = ACCEL_PROGRAM_INDEX_NONE;
 
-	return accel_compile_add_size_expression(
-		state,
-		&size_expression,
-		index);
+	return accel_compile_add_size_expression(state, &size_expression, index);
 }
 
 /* Add or subtract one signed affine constant from a size expression. */
@@ -2791,13 +2663,12 @@ accel_compile_size_affine(
 
 	adjusted = base;
 	if (affine->invariant_symbol != NULL) {
-		scalar_index = accel_compile_scalar_index(
-			state,
-			affine->invariant_symbol);
+		scalar_index = accel_compile_scalar_index(state, affine->invariant_symbol);
 		if (scalar_index < 0) {
 			accel_compile_decline(state, ACCEL_DECLINE_RANGE);
 			return false;
 		}
+
 		if (state->scalar[scalar_index].value_type != ACCEL_IR_I32 ||
 		    state->scalar[scalar_index].reassigned) {
 			accel_compile_decline(state, ACCEL_DECLINE_RANGE);
@@ -2810,10 +2681,7 @@ accel_compile_size_affine(
 		expression.right = ACCEL_PROGRAM_INDEX_NONE;
 		expression.reference =
 			state->scalar[scalar_index].binding_index;
-		if (!accel_compile_add_size_expression(
-			state,
-			&expression,
-			&invariant)) {
+		if (!accel_compile_add_size_expression(state, &expression, &invariant)) {
 			return false;
 		}
 
@@ -2825,19 +2693,12 @@ accel_compile_size_affine(
 		expression.left = adjusted;
 		expression.right = invariant;
 		expression.reference = ACCEL_PROGRAM_INDEX_NONE;
-		if (!accel_compile_add_size_expression(
-			state,
-			&expression,
-			&adjusted)) {
+		if (!accel_compile_add_size_expression(state, &expression, &adjusted)) {
 			return false;
 		}
 	}
 
-	return accel_compile_size_adjust(
-		state,
-		adjusted,
-		affine->offset,
-		index);
+	return accel_compile_size_adjust(state, adjusted, affine->offset, index);
 }
 
 /* Build required ranges and memory effects for one kernel summary. */
@@ -2867,40 +2728,31 @@ accel_compile_add_kernel_ranges(
 	/* Convert every shared-analysis access into range and effect metadata. */
 	for (i = 0; i < summary->access_count; i++) {
 		access = &summary->access[i];
-		program_index = accel_compile_buffer_program_index(
-			state,
-			access->object_id);
+		program_index = accel_compile_buffer_program_index(state, access->object_id);
 		if (program_index < 0) {
-			accel_compile_error(
-				state,
-				access->line,
-				N_TR("Accelerator access has no buffer binding."));
+			accel_compile_error(state,
+					    access->line,
+					    N_TR("Accelerator access has no buffer binding."));
 			return false;
 		}
+
 		buffer_index = (uint32_t)program_index;
 		buffer = &state->program->buffer[buffer_index];
 		effect = &buffer->effect[kernel_index];
 
-		if (!accel_compile_size_affine(
-			state,
-			start,
-			&access->index,
-			&first)) {
+		if (!accel_compile_size_affine(state, start, &access->index, &first)) {
 			return false;
 		}
-		if (!accel_compile_size_affine(
-			state,
-			stop,
-			&access->index,
-			&end)) {
+
+		if (!accel_compile_size_affine(state, stop, &access->index, &end)) {
 			return false;
 		}
-		if (!accel_compile_merge_range(
-			state,
-			buffer_index,
-			kernel_index,
-			first,
-			end)) {
+
+		if (!accel_compile_merge_range(state,
+					       buffer_index,
+					       kernel_index,
+					       first,
+					       end)) {
 			return false;
 		}
 
@@ -2914,10 +2766,9 @@ accel_compile_add_kernel_ranges(
 			if (access->index.kind == HIR_AFFINE_COUNTER_OFFSET)
 				exact_write[buffer_index] = true;
 		} else {
-			accel_compile_error(
-				state,
-				access->line,
-				N_TR("Accelerator access has an invalid effect."));
+			accel_compile_error(state,
+					    access->line,
+					    N_TR("Accelerator access has an invalid effect."));
 			return false;
 		}
 	}
@@ -2943,36 +2794,33 @@ accel_compile_merge_range(
 	struct accel_buffer_binding *buffer;
 
 	if (kernel_index >= ACCEL_MAX_KERNELS) {
-		accel_compile_error(
-			state,
-			state->base.func_block->line,
-			N_TR("Invalid accelerator kernel index."));
+		accel_compile_error(state,
+				    state->base.func_block->line,
+				    N_TR("Invalid accelerator kernel index."));
 		return false;
 	}
 
 	if (buffer_index >= state->program->buffer_count) {
-		accel_compile_error(
-			state,
-			state->base.func_block->line,
-			N_TR("Invalid accelerator buffer binding."));
+		accel_compile_error(state,
+				    state->base.func_block->line,
+				    N_TR("Invalid accelerator buffer binding."));
 		return false;
 	}
 
 	buffer = &state->program->buffer[buffer_index];
-	if (!accel_compile_merge_range_pair(
-		state,
-		&buffer->required_first_expression,
-		&buffer->required_end_expression,
-		first,
-		end)) {
+	if (!accel_compile_merge_range_pair(state,
+					    &buffer->required_first_expression,
+					    &buffer->required_end_expression,
+					    first,
+					    end)) {
 		return false;
 	}
-	if (!accel_compile_merge_range_pair(
-		state,
-		&buffer->kernel_required_first_expression[kernel_index],
-		&buffer->kernel_required_end_expression[kernel_index],
-		first,
-		end)) {
+
+	if (!accel_compile_merge_range_pair(state,
+					    &buffer->kernel_required_first_expression[kernel_index],
+					    &buffer->kernel_required_end_expression[kernel_index],
+					    first,
+					    end)) {
 		return false;
 	}
 
@@ -2999,12 +2847,10 @@ accel_compile_merge_range_pair(
 		expression.left = *required_first;
 		expression.right = first;
 		expression.reference = ACCEL_PROGRAM_INDEX_NONE;
-		if (!accel_compile_add_size_expression(
-			state,
-			&expression,
-			&merged)) {
+		if (!accel_compile_add_size_expression(state, &expression, &merged)) {
 			return false;
 		}
+
 		*required_first = merged;
 	}
 
@@ -3016,12 +2862,10 @@ accel_compile_merge_range_pair(
 		expression.left = *required_end;
 		expression.right = end;
 		expression.reference = ACCEL_PROGRAM_INDEX_NONE;
-		if (!accel_compile_add_size_expression(
-			state,
-			&expression,
-			&merged)) {
+		if (!accel_compile_add_size_expression(state, &expression, &merged)) {
 			return false;
 		}
+
 		*required_end = merged;
 	}
 
@@ -3044,41 +2888,36 @@ accel_compile_build_kernel(
 	int value_type;
 
 	*result = NULL;
-	length = snprintf(
-		name,
-		sizeof(name),
-		"%s$accel$%u",
-		state->base.func_block->val.func.name,
-		(unsigned int)kernel_index);
+	length = snprintf(name,
+			  sizeof(name),
+			  "%s$accel$%u",
+			  state->base.func_block->val.func.name,
+			  (unsigned int)kernel_index);
 	if (length < 0 || (size_t)length >= sizeof(name)) {
 		accel_compile_decline(state, ACCEL_DECLINE_LIMIT);
 		return false;
 	}
 
-	kernel = accel_ir_kernel_create(
-		name,
-		state->loop[kernel_index]->line,
-		state->loop[kernel_index]->id,
-		state->program->scalar_count,
-		state->program->buffer_count);
+	kernel = accel_ir_kernel_create(name,
+					state->loop[kernel_index]->line,
+					state->loop[kernel_index]->id,
+					state->program->scalar_count,
+					state->program->buffer_count);
 	if (kernel == NULL) {
-		accel_compile_error(
-			state,
-			state->loop[kernel_index]->line,
-			N_TR("Out of memory while allocating accelerator kernel."));
+		accel_compile_error(state,
+				    state->loop[kernel_index]->line,
+				    N_TR("Out of memory while allocating accelerator kernel."));
 		return false;
 	}
 
 	/* Copy each program buffer's scalar storage type into the kernel. */
 	for (i = 0; i < state->program->buffer_count; i++) {
-		value_type = accel_compile_ir_type_for_packed(
-			state->program->buffer[i].element_kind);
+		value_type = accel_compile_ir_type_for_packed(state->program->buffer[i].element_kind);
 		if (!accel_ir_kernel_set_buffer_type(kernel, i, value_type)) {
 			accel_ir_kernel_destroy(kernel);
-			accel_compile_error(
-				state,
-				state->loop[kernel_index]->line,
-				N_TR("Invalid accelerator kernel buffer type."));
+			accel_compile_error(state,
+					    state->loop[kernel_index]->line,
+					    N_TR("Invalid accelerator kernel buffer type."));
 			return false;
 		}
 	}
@@ -3098,10 +2937,9 @@ accel_compile_build_kernel(
 
 	if (!accel_ir_kernel_validate(kernel, error, sizeof(error))) {
 		accel_ir_kernel_destroy(kernel);
-		accel_compile_error(
-			state,
-			state->loop[kernel_index]->line,
-			N_TR("Generated accelerator IR failed validation."));
+		accel_compile_error(state,
+				    state->loop[kernel_index]->line,
+				    N_TR("Generated accelerator IR failed validation."));
 		return false;
 	}
 
@@ -3128,32 +2966,26 @@ accel_lower_block(
 		/* Reject a premature cycle in the loop-body chain. */
 		for (i = 0; i < visited_count; i++) {
 			if (visited[i] == block) {
-				accel_compile_decline(
-					lower->state,
-					ACCEL_DECLINE_CONTROL_FLOW);
+				accel_compile_decline(lower->state, ACCEL_DECLINE_CONTROL_FLOW);
 				return false;
 			}
 		}
+
 		if (visited_count >= ACCEL_COMPILE_MAX_VISITED) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_LIMIT);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_LIMIT);
 			return false;
 		}
 
 		visited[visited_count++] = block;
 		if (block->type != HIR_BLOCK_BASIC || block->parent != lower->loop) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_CONTROL_FLOW);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_CONTROL_FLOW);
 			return false;
 		}
+
 		if (block->is_return_edge ||
 		    block->is_break_edge ||
 		    block->is_continue_edge) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_CONTROL_FLOW);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_CONTROL_FLOW);
 			return false;
 		}
 
@@ -3168,9 +3000,7 @@ accel_lower_block(
 
 		if (block->stop) {
 			if (block->succ != lower->loop->val.for_.inner) {
-				accel_compile_decline(
-					lower->state,
-					ACCEL_DECLINE_CONTROL_FLOW);
+				accel_compile_decline(lower->state, ACCEL_DECLINE_CONTROL_FLOW);
 				return false;
 			}
 
@@ -3180,10 +3010,9 @@ accel_lower_block(
 		block = block->succ;
 	}
 
-	accel_compile_error(
-		lower->state,
-		lower->loop->line,
-		N_TR("Malformed accelerator loop body."));
+	accel_compile_error(lower->state,
+			    lower->loop->line,
+			    N_TR("Malformed accelerator loop body."));
 
 	return false;
 }
@@ -3205,9 +3034,7 @@ accel_lower_statement(
 	int expected_type;
 
 	if (statement->lhs == NULL) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
@@ -3222,101 +3049,75 @@ accel_lower_statement(
 			result_entry_id = lower->state->scalar_result_entry[
 				lower->kernel_index];
 			if (result_entry_id == ACCEL_PROGRAM_INDEX_NONE) {
-				accel_compile_error(
-					lower->state,
-					statement->line,
-					N_TR("Accelerator reduction has no result entry."));
-				return false;
-			}
-			if (!accel_lower_expression(
-				lower,
-				dosum->mapped_expr,
-				ACCEL_IR_I32,
-				&value)) {
+				accel_compile_error(lower->state,
+						    statement->line,
+						    N_TR("Accelerator reduction has no result entry."));
 				return false;
 			}
 
-			return accel_lower_emit_atomic_add(
-				lower,
-				result_entry_id,
-				value);
+			if (!accel_lower_expression(lower,
+						    dosum->mapped_expr,
+						    ACCEL_IR_I32,
+						    &value)) {
+				return false;
+			}
+
+			return accel_lower_emit_atomic_add(lower, result_entry_id, value);
 		}
 	}
 
 	if (statement->lhs->type == HIR_EXPR_SUBSCR) {
-		symbol = accel_compile_term_symbol(
-			statement->lhs->val.binary.expr[0]);
-		buffer_catalog_index = accel_compile_buffer_catalog_index(
-			lower->state,
-			symbol);
+		symbol = accel_compile_term_symbol(statement->lhs->val.binary.expr[0]);
+		buffer_catalog_index = accel_compile_buffer_catalog_index(lower->state, symbol);
 		if (buffer_catalog_index < 0) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
 
 		buffer_program_index = lower->state->buffer[
 			buffer_catalog_index].program_binding;
 		if (buffer_program_index < 0) {
-			accel_compile_error(
-				lower->state,
-				statement->line,
-				N_TR("Accelerator store has no buffer binding."));
+			accel_compile_error(lower->state,
+					    statement->line,
+					    N_TR("Accelerator store has no buffer binding."));
 			return false;
 		}
 
-		expected_type = accel_compile_ir_type_for_packed(
-			lower->state->buffer[buffer_catalog_index].object->element_kind);
-		if (!accel_lower_index(
-			lower,
-			statement->lhs->val.binary.expr[1],
-			&index)) {
-			return false;
-		}
-		if (!accel_lower_expression(
-			lower,
-			statement->rhs,
-			expected_type,
-			&value)) {
+		expected_type = accel_compile_ir_type_for_packed(lower->state->buffer[buffer_catalog_index].object->element_kind);
+		if (!accel_lower_index(lower, statement->lhs->val.binary.expr[1], &index)) {
 			return false;
 		}
 
-		return accel_lower_emit_store(
-			lower,
-			(uint32_t)buffer_program_index,
-			index,
-			value);
+		if (!accel_lower_expression(lower, statement->rhs, expected_type, &value)) {
+			return false;
+		}
+
+		return accel_lower_emit_store(lower, (uint32_t)buffer_program_index, index, value);
 	}
 
 	symbol = accel_compile_term_symbol(statement->lhs);
 	if (symbol == NULL) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
+
 	if (strcmp(symbol, "$return") == 0) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_CONTROL_FLOW);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_CONTROL_FLOW);
 		return false;
 	}
 
 	local = accel_compile_find_local(lower->state->base.func_block, symbol);
 	if (local == NULL) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
+
 	if (local->is_parameter ||
 	    local->declaration_kind == HIR_LOCAL_DECL_LOOP_COUNTER) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_NOT_DOALL);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_NOT_DOALL);
 		return false;
 	}
+
 	if (local->index < 0 || local->index >= ACCEL_MAX_LOCALS) {
 		accel_compile_decline(lower->state, ACCEL_DECLINE_LIMIT);
 		return false;
@@ -3326,18 +3127,13 @@ accel_lower_statement(
 	if (expected_type != ACCEL_IR_I32 && expected_type != ACCEL_IR_F32) {
 		expected_type = accel_compile_ir_type_for_noct(local->proven_type);
 	}
+
 	if (expected_type != ACCEL_IR_I32 && expected_type != ACCEL_IR_F32) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
-	if (!accel_lower_expression(
-		lower,
-		statement->rhs,
-		expected_type,
-		&value)) {
+	if (!accel_lower_expression(lower, statement->rhs, expected_type, &value)) {
 		return false;
 	}
 
@@ -3362,9 +3158,7 @@ accel_lower_expression(
 	const char *symbol;
 
 	if (expression == NULL) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
@@ -3376,10 +3170,9 @@ accel_lower_expression(
 	case HIR_EXPR_TERM:
 		term = expression->val.term.term;
 		if (term == NULL) {
-			accel_compile_error(
-				lower->state,
-				lower->loop->line,
-				N_TR("Malformed accelerator term HIR."));
+			accel_compile_error(lower->state,
+					    lower->loop->line,
+					    N_TR("Malformed accelerator term HIR."));
 			return false;
 		}
 
@@ -3399,50 +3192,44 @@ accel_lower_expression(
 				return false;
 			break;
 		default:
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
+
 		break;
 	case HIR_EXPR_PAR:
-		return accel_lower_expression(
-			lower,
-			expression->val.unary.expr,
-			expected_type,
-			result);
+		return accel_lower_expression(lower,
+					      expression->val.unary.expr,
+					      expected_type,
+					      result);
 	case HIR_EXPR_NEG:
-		if (!accel_lower_expression(
-			lower,
-			expression->val.unary.expr,
-			ACCEL_IR_VOID,
-			&value)) {
+		if (!accel_lower_expression(lower,
+					    expression->val.unary.expr,
+					    ACCEL_IR_VOID,
+					    &value)) {
 			return false;
 		}
+
 		if (value.type == ACCEL_IR_I32) {
 			if (!accel_lower_constant_i32(lower, 0, &zero))
 				return false;
 		} else if (value.type == ACCEL_IR_F32) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		} else {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
 
-		if (!accel_lower_emit_binary(
-			lower,
-			ACCEL_IR_SUB,
-			value.type,
-			zero,
-			value,
-			&value)) {
+		if (!accel_lower_emit_binary(lower,
+					     ACCEL_IR_SUB,
+					     value.type,
+					     zero,
+					     value,
+					     &value)) {
 			return false;
 		}
+
 		break;
 	case HIR_EXPR_SUBSCR:
 		if (!accel_lower_subscript(lower, expression, &value))
@@ -3467,18 +3254,13 @@ accel_lower_expression(
 	case HIR_EXPR_XOR:
 	case HIR_EXPR_SHL:
 	case HIR_EXPR_SHR:
-		if (!accel_lower_binary(
-			lower,
-			expression,
-			expected_type,
-			&value)) {
+		if (!accel_lower_binary(lower, expression, expected_type, &value)) {
 			return false;
 		}
+
 		break;
 	default:
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
@@ -3498,40 +3280,28 @@ accel_lower_binary(
 	int64_t constant;
 	int opcode;
 
-	if (!accel_lower_expression(
-		lower,
-		expression->val.binary.expr[0],
-		ACCEL_IR_VOID,
-		&left)) {
+	if (!accel_lower_expression(lower, expression->val.binary.expr[0], ACCEL_IR_VOID, &left)) {
 		return false;
 	}
 
 	if (expression->type == HIR_EXPR_DIV ||
 	    expression->type == HIR_EXPR_MOD) {
 		if (left.type != ACCEL_IR_I32) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
-		if (!hir_opt_expr_constant_i64(
-			expression->val.binary.expr[1],
-			&constant)) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+
+		if (!hir_opt_expr_constant_i64(expression->val.binary.expr[1], &constant)) {
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
+
 		if (constant <= 0 || constant > INT_MAX) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
-		if (!accel_lower_constant_i32(
-			lower,
-			(int32_t)constant,
-			&right)) {
+
+		if (!accel_lower_constant_i32(lower, (int32_t)constant, &right)) {
 			return false;
 		}
 
@@ -3542,29 +3312,21 @@ accel_lower_binary(
 	} else if (expression->type == HIR_EXPR_SHL ||
 		   expression->type == HIR_EXPR_SHR) {
 		if (left.type != ACCEL_IR_I32) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
-		if (!hir_opt_expr_constant_i64(
-			expression->val.binary.expr[1],
-			&constant)) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+
+		if (!hir_opt_expr_constant_i64(expression->val.binary.expr[1], &constant)) {
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
+
 		if (constant < 0 || constant > 31) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
-		if (!accel_lower_constant_i32(
-			lower,
-			(int32_t)constant,
-			&right)) {
+
+		if (!accel_lower_constant_i32(lower, (int32_t)constant, &right)) {
 			return false;
 		}
 
@@ -3573,17 +3335,15 @@ accel_lower_binary(
 		else
 			opcode = ACCEL_IR_SHIFT_RIGHT_LOGICAL;
 	} else {
-		if (!accel_lower_expression(
-			lower,
-			expression->val.binary.expr[1],
-			ACCEL_IR_VOID,
-			&right)) {
+		if (!accel_lower_expression(lower,
+					    expression->val.binary.expr[1],
+					    ACCEL_IR_VOID,
+					    &right)) {
 			return false;
 		}
+
 		if (left.type != right.type) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
 
@@ -3608,19 +3368,16 @@ accel_lower_binary(
 			opcode = ACCEL_IR_BIT_XOR;
 			break;
 		default:
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
 	}
 
 	if (left.type != ACCEL_IR_I32 && left.type != ACCEL_IR_F32) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
+
 	if ((opcode == ACCEL_IR_BIT_AND ||
 	     opcode == ACCEL_IR_BIT_OR ||
 	     opcode == ACCEL_IR_BIT_XOR ||
@@ -3629,19 +3386,16 @@ accel_lower_binary(
 	     opcode == ACCEL_IR_DIV_I32 ||
 	     opcode == ACCEL_IR_MOD_I32) &&
 	    left.type != ACCEL_IR_I32) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
-	if (!accel_lower_emit_binary(
-		lower,
-		opcode,
-		left.type,
-		left,
-		right,
-		result)) {
+	if (!accel_lower_emit_binary(lower,
+				     opcode,
+				     left.type,
+				     left,
+				     right,
+				     result)) {
 		return false;
 	}
 
@@ -3659,30 +3413,21 @@ accel_lower_comparison(
 	struct accel_lower_value right;
 	int opcode;
 
-	if (!accel_lower_expression(
-		lower,
-		expression->val.binary.expr[0],
-		ACCEL_IR_VOID,
-		&left)) {
+	if (!accel_lower_expression(lower, expression->val.binary.expr[0], ACCEL_IR_VOID, &left)) {
 		return false;
 	}
-	if (!accel_lower_expression(
-		lower,
-		expression->val.binary.expr[1],
-		ACCEL_IR_VOID,
-		&right)) {
+
+	if (!accel_lower_expression(lower, expression->val.binary.expr[1], ACCEL_IR_VOID, &right)) {
 		return false;
 	}
+
 	if (left.type != right.type) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
+
 	if (left.type != ACCEL_IR_I32 && left.type != ACCEL_IR_F32) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
@@ -3707,20 +3452,18 @@ accel_lower_comparison(
 		opcode = ACCEL_IR_COMPARE_GTE;
 		break;
 	default:
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator comparison HIR."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator comparison HIR."));
 		return false;
 	}
 
-	return accel_lower_emit_binary(
-		lower,
-		opcode,
-		ACCEL_IR_BOOL,
-		left,
-		right,
-		result);
+	return accel_lower_emit_binary(lower,
+				       opcode,
+				       ACCEL_IR_BOOL,
+				       left,
+				       right,
+				       result);
 }
 
 /* Lower one supported Packed element read. */
@@ -3739,36 +3482,28 @@ accel_lower_subscript(
 	symbol = accel_compile_term_symbol(expression->val.binary.expr[0]);
 	catalog_index = accel_compile_buffer_catalog_index(lower->state, symbol);
 	if (catalog_index < 0) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
 	program_index = lower->state->buffer[catalog_index].program_binding;
 	if (program_index < 0) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Accelerator load has no buffer binding."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Accelerator load has no buffer binding."));
 		return false;
 	}
 
-	value_type = accel_compile_ir_type_for_packed(
-		lower->state->buffer[catalog_index].object->element_kind);
-	if (!accel_lower_index(
-		lower,
-		expression->val.binary.expr[1],
-		&index)) {
+	value_type = accel_compile_ir_type_for_packed(lower->state->buffer[catalog_index].object->element_kind);
+	if (!accel_lower_index(lower, expression->val.binary.expr[1], &index)) {
 		return false;
 	}
 
-	return accel_lower_emit_load(
-		lower,
-		(uint32_t)program_index,
-		value_type,
-		index,
-		result);
+	return accel_lower_emit_load(lower,
+				     (uint32_t)program_index,
+				     value_type,
+				     index,
+				     result);
 }
 
 /* Lower one counter-affine source index into checked dispatch arithmetic. */
@@ -3786,16 +3521,13 @@ accel_lower_index(
 	int64_t constant;
 	int scalar_index;
 
-	if (!hir_opt_normalize_index(
-		expression,
-		lower->loop->val.for_.counter_symbol,
-		&affine)) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Failed to normalize accelerator index."));
+	if (!hir_opt_normalize_index(expression, lower->loop->val.for_.counter_symbol, &affine)) {
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Failed to normalize accelerator index."));
 		return false;
 	}
+
 	if (affine.kind != HIR_AFFINE_COUNTER_OFFSET) {
 		accel_compile_decline(lower->state, ACCEL_DECLINE_RANGE);
 		return false;
@@ -3810,19 +3542,17 @@ accel_lower_index(
 			accel_compile_decline(lower->state, ACCEL_DECLINE_RANGE);
 			return false;
 		}
+
 		if (constant != 0) {
-			if (!accel_lower_constant_i32(
-				lower,
-				(int32_t)constant,
-				&adjustment)) {
+			if (!accel_lower_constant_i32(lower, (int32_t)constant, &adjustment)) {
 				return false;
 			}
-			if (!accel_lower_index_adjust(
-				lower,
-				index,
-				adjustment,
-				false,
-				&index)) {
+
+			if (!accel_lower_index_adjust(lower,
+						      index,
+						      adjustment,
+						      false,
+						      &index)) {
 				return false;
 			}
 		}
@@ -3836,67 +3566,60 @@ accel_lower_index(
 			accel_compile_decline(lower->state, ACCEL_DECLINE_RANGE);
 			return false;
 		}
+
 		if (lower->state->scalar[scalar_index].value_type != ACCEL_IR_I32) {
 			accel_compile_decline(lower->state, ACCEL_DECLINE_RANGE);
 			return false;
 		}
-		if (!accel_lower_uniform(
-			lower,
-			(uint32_t)scalar_index,
-			&adjustment)) {
+
+		if (!accel_lower_uniform(lower, (uint32_t)scalar_index, &adjustment)) {
 			return false;
 		}
-		if (!accel_lower_index_adjust(
-			lower,
-			index,
-			adjustment,
-			false,
-			&index)) {
+
+		if (!accel_lower_index_adjust(lower,
+					      index,
+					      adjustment,
+					      false,
+					      &index)) {
 			return false;
 		}
 	}
 
 	if (affine.invariant_symbol != NULL) {
-		scalar_index = accel_compile_scalar_index(
-			lower->state,
-			affine.invariant_symbol);
+		scalar_index = accel_compile_scalar_index(lower->state, affine.invariant_symbol);
 		if (scalar_index < 0 || lower->state->scalar[scalar_index].reassigned) {
 			accel_compile_decline(lower->state, ACCEL_DECLINE_RANGE);
 			return false;
 		}
+
 		if (lower->state->scalar[scalar_index].value_type != ACCEL_IR_I32) {
 			accel_compile_decline(lower->state, ACCEL_DECLINE_RANGE);
 			return false;
 		}
-		if (!accel_lower_uniform(
-			lower,
-			(uint32_t)scalar_index,
-			&adjustment)) {
+
+		if (!accel_lower_uniform(lower, (uint32_t)scalar_index, &adjustment)) {
 			return false;
 		}
-		if (!accel_lower_index_adjust(
-			lower,
-			index,
-			adjustment,
-			affine.invariant_sign < 0,
-			&index)) {
+
+		if (!accel_lower_index_adjust(lower,
+					      index,
+					      adjustment,
+					      affine.invariant_sign < 0,
+					      &index)) {
 			return false;
 		}
 	}
 
 	if (affine.offset != 0) {
-		if (!accel_lower_constant_i32(
-			lower,
-			(int32_t)affine.offset,
-			&adjustment)) {
+		if (!accel_lower_constant_i32(lower, (int32_t)affine.offset, &adjustment)) {
 			return false;
 		}
-		if (!accel_lower_index_adjust(
-			lower,
-			index,
-			adjustment,
-			false,
-			&index)) {
+
+		if (!accel_lower_index_adjust(lower,
+					      index,
+					      adjustment,
+					      false,
+					      &index)) {
 			return false;
 		}
 	}
@@ -3918,56 +3641,43 @@ accel_lower_symbol(
 	int scalar_index;
 
 	if (symbol == NULL) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Malformed accelerator symbol HIR."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Malformed accelerator symbol HIR."));
 		return false;
 	}
+
 	if (strcmp(symbol, lower->loop->val.for_.counter_symbol) == 0) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
 	scalar_index = accel_compile_scalar_index(lower->state, symbol);
 	if (scalar_index >= 0) {
 		if (lower->state->scalar[scalar_index].reassigned) {
-			accel_compile_decline(
-				lower->state,
-				ACCEL_DECLINE_EXPRESSION);
+			accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 			return false;
 		}
 
-		return accel_lower_uniform(
-			lower,
-			(uint32_t)scalar_index,
-			result);
+		return accel_lower_uniform(lower, (uint32_t)scalar_index, result);
 	}
 
 	/* Resolve scalar reductions produced by an earlier kernel in this region. */
 	result_entry_id = accel_lower_scalar_result_index(lower, symbol);
 	if (result_entry_id >= 0) {
-		return accel_lower_scalar_result(
-			lower,
-			(uint32_t)result_entry_id,
-			result);
+		return accel_lower_scalar_result(lower, (uint32_t)result_entry_id, result);
 	}
 
 	local = accel_compile_find_local(lower->state->base.func_block, symbol);
 	if (local == NULL ||
 	    local->index < 0 ||
 	    local->index >= ACCEL_MAX_LOCALS) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
+
 	if (!lower->has_local[local->index]) {
-		accel_compile_decline(
-			lower->state,
-			ACCEL_DECLINE_EXPRESSION);
+		accel_compile_decline(lower->state, ACCEL_DECLINE_EXPRESSION);
 		return false;
 	}
 
@@ -4012,10 +3722,9 @@ accel_lower_uniform(
 	uint32_t binding_index;
 
 	if (scalar_index >= lower->state->scalar_count) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator scalar binding."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator scalar binding."));
 		return false;
 	}
 
@@ -4026,10 +3735,9 @@ accel_lower_uniform(
 		return true;
 	}
 
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_UNIFORM,
-		lower->state->scalar[scalar_index].value_type);
+	accel_lower_instruction_init(&instruction,
+				     ACCEL_IR_UNIFORM,
+				     lower->state->scalar[scalar_index].value_type);
 	instruction.reference = binding_index;
 	if (!accel_lower_append(lower, &instruction, result))
 		return false;
@@ -4051,26 +3759,21 @@ accel_lower_scalar_result(
 	struct accel_scalar_result *scalar_result;
 
 	if (result_entry_id >= lower->state->program->scalar_result_count) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator scalar result binding."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator scalar result binding."));
 		return false;
 	}
 
 	scalar_result = &lower->state->program->scalar_result[result_entry_id];
 	if (scalar_result->producer_kernel >= lower->kernel_index) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Accelerator scalar result is not available."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Accelerator scalar result is not available."));
 		return false;
 	}
 
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_LOAD_RESULT_I32,
-		ACCEL_IR_I32);
+	accel_lower_instruction_init(&instruction, ACCEL_IR_LOAD_RESULT_I32, ACCEL_IR_I32);
 	instruction.reference = result_entry_id;
 	if (!accel_lower_append(lower, &instruction, result))
 		return false;
@@ -4095,10 +3798,7 @@ accel_lower_global_index(
 		return true;
 	}
 
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_GLOBAL_INDEX,
-		ACCEL_IR_INDEX_U32);
+	accel_lower_instruction_init(&instruction, ACCEL_IR_GLOBAL_INDEX, ACCEL_IR_INDEX_U32);
 	if (!accel_lower_append(lower, &instruction, result))
 		return false;
 
@@ -4121,10 +3821,9 @@ accel_lower_index_adjust(
 
 	if (base.type != ACCEL_IR_INDEX_U32 ||
 	    adjustment.type != ACCEL_IR_I32) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator index arithmetic."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator index arithmetic."));
 		return false;
 	}
 
@@ -4133,13 +3832,12 @@ accel_lower_index_adjust(
 	else
 		opcode = ACCEL_IR_ADD;
 
-	return accel_lower_emit_binary(
-		lower,
-		opcode,
-		ACCEL_IR_INDEX_U32,
-		base,
-		adjustment,
-		result);
+	return accel_lower_emit_binary(lower,
+				       opcode,
+				       ACCEL_IR_INDEX_U32,
+				       base,
+				       adjustment,
+				       result);
 }
 
 /* Emit one exact signed 32-bit constant. */
@@ -4151,10 +3849,7 @@ accel_lower_constant_i32(
 {
 	struct accel_ir_instruction instruction;
 
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_CONST_I32,
-		ACCEL_IR_I32);
+	accel_lower_instruction_init(&instruction, ACCEL_IR_CONST_I32, ACCEL_IR_I32);
 	instruction.literal_bits = (uint32_t)value;
 
 	return accel_lower_append(lower, &instruction, result);
@@ -4171,10 +3866,7 @@ accel_lower_constant_f32(
 	uint32_t bits;
 
 	memcpy(&bits, &value, sizeof(bits));
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_CONST_F32,
-		ACCEL_IR_F32);
+	accel_lower_instruction_init(&instruction, ACCEL_IR_CONST_F32, ACCEL_IR_F32);
 	instruction.literal_bits = bits;
 
 	return accel_lower_append(lower, &instruction, result);
@@ -4211,17 +3903,13 @@ accel_lower_emit_load(
 	struct accel_ir_instruction instruction;
 
 	if (index.type != ACCEL_IR_INDEX_U32) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator buffer index type."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator buffer index type."));
 		return false;
 	}
 
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_BUFFER_LOAD,
-		result_type);
+	accel_lower_instruction_init(&instruction, ACCEL_IR_BUFFER_LOAD, result_type);
 	instruction.operand[0] = index.value;
 	instruction.reference = buffer_index;
 
@@ -4240,17 +3928,13 @@ accel_lower_emit_store(
 	struct accel_lower_value unused;
 
 	if (index.type != ACCEL_IR_INDEX_U32) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator buffer index type."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator buffer index type."));
 		return false;
 	}
 
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_BUFFER_STORE,
-		ACCEL_IR_VOID);
+	accel_lower_instruction_init(&instruction, ACCEL_IR_BUFFER_STORE, ACCEL_IR_VOID);
 	instruction.operand[0] = index.value;
 	instruction.operand[1] = value.value;
 	instruction.reference = buffer_index;
@@ -4269,24 +3953,20 @@ accel_lower_emit_atomic_add(
 	struct accel_lower_value unused;
 
 	if (value.type != ACCEL_IR_I32) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator reduction value type."));
-		return false;
-	}
-	if (result_entry_id >= lower->state->program->scalar_result_count) {
-		accel_compile_error(
-			lower->state,
-			lower->loop->line,
-			N_TR("Invalid accelerator reduction result entry."));
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator reduction value type."));
 		return false;
 	}
 
-	accel_lower_instruction_init(
-		&instruction,
-		ACCEL_IR_ATOMIC_ADD_I32,
-		ACCEL_IR_VOID);
+	if (result_entry_id >= lower->state->program->scalar_result_count) {
+		accel_compile_error(lower->state,
+				    lower->loop->line,
+				    N_TR("Invalid accelerator reduction result entry."));
+		return false;
+	}
+
+	accel_lower_instruction_init(&instruction, ACCEL_IR_ATOMIC_ADD_I32, ACCEL_IR_VOID);
 	instruction.operand[0] = value.value;
 	instruction.reference = result_entry_id;
 
@@ -4316,10 +3996,7 @@ accel_lower_coerce(
 		if (!accel_lower_constant_i32(lower, 0, &zero))
 			return false;
 
-		accel_lower_instruction_init(
-			&instruction,
-			ACCEL_IR_SELECT,
-			ACCEL_IR_I32);
+		accel_lower_instruction_init(&instruction, ACCEL_IR_SELECT, ACCEL_IR_I32);
 		instruction.operand[0] = value.value;
 		instruction.operand[1] = one.value;
 		instruction.operand[2] = zero.value;
@@ -4345,10 +4022,9 @@ accel_lower_append(
 		if (lower->builder.limit_exceeded) {
 			accel_compile_decline(lower->state, ACCEL_DECLINE_LIMIT);
 		} else {
-			accel_compile_error(
-				lower->state,
-				lower->loop->line,
-				N_TR("Out of memory while building accelerator IR."));
+			accel_compile_error(lower->state,
+					    lower->loop->line,
+					    N_TR("Out of memory while building accelerator IR."));
 		}
 
 		return false;

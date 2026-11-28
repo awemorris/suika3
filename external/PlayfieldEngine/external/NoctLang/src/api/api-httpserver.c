@@ -264,13 +264,12 @@ noct_register_api_httpserver(
 			param[j] = ffi_items[i].param[j];
 
 		/* Register the native function globally. */
-		if (!noct_register_cfunc(
-			env,
-			ffi_items[i].global_name,
-			ffi_items[i].param_count,
-			param,
-			ffi_items[i].cfunc,
-			NULL)) {
+		if (!noct_register_cfunc(env,
+					 ffi_items[i].global_name,
+					 ffi_items[i].param_count,
+					 param,
+					 ffi_items[i].cfunc,
+					 NULL)) {
 			return false;
 		}
 
@@ -539,9 +538,7 @@ poller_add_entry(
 	/* Grows the dense registration table when it is full. */
 	if (poller->entry_count == poller->entry_alloc) {
 		new_alloc = poller->entry_alloc == 0 ? 16 : poller->entry_alloc * 2;
-		new_entry = noct_realloc(
-			poller->entry,
-			new_alloc * sizeof(struct poller_entry));
+		new_entry = noct_realloc(poller->entry, new_alloc * sizeof(struct poller_entry));
 
 		/* Reports a failed registration-table allocation. */
 		if (new_entry == NULL) {
@@ -610,9 +607,7 @@ poller_sync(
 			new_alloc *= 2;
 
 		/* Reallocates the platform poll array. */
-		new_pfd = noct_realloc(
-			poller->pfd,
-			new_alloc * sizeof(sock_pollfd_t));
+		new_pfd = noct_realloc(poller->pfd, new_alloc * sizeof(sock_pollfd_t));
 
 		/* Reports a failed poll-array allocation. */
 		if (new_pfd == NULL) {
@@ -744,11 +739,7 @@ cfunc_HttpServer_listen(
 	hints.ai_family = AF_UNSPEC;
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE;
-	if (getaddrinfo(
-		host_s[0] == '\0' ? NULL : host_s,
-		port_s,
-		&hints,
-		&res) != 0) {
+	if (getaddrinfo(host_s[0] == '\0' ? NULL : host_s, port_s, &hints, &res) != 0) {
 		noct_error(env, N_TR("Cannot resolve the address %s."), host_s);
 		return false;
 	}
@@ -757,10 +748,7 @@ cfunc_HttpServer_listen(
 	fd = SOCK_INVALID;
 	for (ai = res; ai != NULL; ai = ai->ai_next) {
 		/* Opens a socket for this address candidate. */
-		fd = socket(
-			ai->ai_family,
-			ai->ai_socktype,
-			ai->ai_protocol);
+		fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
 
 		/* Skips an address whose socket could not be opened. */
 		if (fd == SOCK_INVALID)
@@ -768,18 +756,10 @@ cfunc_HttpServer_listen(
 
 		/* Enables immediate reuse of the listening address. */
 		on = 1;
-		setsockopt(
-			fd,
-			SOL_SOCKET,
-			SO_REUSEADDR,
-			(const char *)&on,
-			sizeof(on));
+		setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
 
 		/* Stops after binding a usable address. */
-		if (bind(
-			fd,
-			ai->ai_addr,
-			(socklen_arg_t)ai->ai_addrlen) == 0) {
+		if (bind(fd, ai->ai_addr, (socklen_arg_t)ai->ai_addrlen) == 0) {
 			break;
 		}
 
@@ -793,12 +773,7 @@ cfunc_HttpServer_listen(
 
 	/* Reports that no resolved address could be bound. */
 	if (fd == SOCK_INVALID) {
-		noct_error(
-			env,
-			N_TR("Cannot bind to %s:%d. (%s)"),
-			host_s,
-			port_i,
-			strerror(errno));
+		noct_error(env, N_TR("Cannot bind to %s:%d. (%s)"), host_s, port_i, strerror(errno));
 		return false;
 	}
 
@@ -885,20 +860,14 @@ cfunc_HttpServer_connect(
 		/* Connects the first usable resolved address. */
 		for (ai = res; ai != NULL; ai = ai->ai_next) {
 			/* Opens a socket for this address candidate. */
-			fd = socket(
-				ai->ai_family,
-				ai->ai_socktype,
-				ai->ai_protocol);
+			fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
 
 			/* Skips an address whose socket could not be opened. */
 			if (fd == SOCK_INVALID)
 				continue;
 
 			/* Stops after connecting a usable address. */
-			if (connect(
-				fd,
-				ai->ai_addr,
-				(socklen_arg_t)ai->ai_addrlen) == 0) {
+			if (connect(fd, ai->ai_addr, (socklen_arg_t)ai->ai_addrlen) == 0) {
 				break;
 			}
 
@@ -922,12 +891,7 @@ cfunc_HttpServer_connect(
 
 	/* Disables Nagle buffering for request and response traffic. */
 	on = 1;
-	setsockopt(
-		fd,
-		IPPROTO_TCP,
-		TCP_NODELAY,
-		(const char *)&on,
-		sizeof(on));
+	setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof(on));
 
 	/* Wraps the connected descriptor in a managed handle. */
 	if (!make_socket_handle(env, &handle, fd)) {
@@ -1021,12 +985,7 @@ cfunc_HttpServer_accept(
 
 	/* Disable Nagle: responses are written in one shot. */
 	on = 1;
-	setsockopt(
-		conn_fd,
-		IPPROTO_TCP,
-		TCP_NODELAY,
-		(const char *)&on,
-		sizeof(on));
+	setsockopt(conn_fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof(on));
 
 	/* Wraps the accepted descriptor in a managed handle. */
 	if (!make_socket_handle(env, &handle, conn_fd)) {
@@ -1464,18 +1423,14 @@ cfunc_HttpServer_getPeer(
 	serv[0] = '\0';
 
 	/* Formats a numeric peer address when the query succeeds. */
-	if (getpeername(
-		sock->fd,
-		(struct sockaddr *)&addr,
-		&addr_len) == 0) {
-		getnameinfo(
-			(struct sockaddr *)&addr,
-			addr_len,
-			host,
-			sizeof(host),
-			serv,
-			sizeof(serv),
-			NI_NUMERICHOST | NI_NUMERICSERV);
+	if (getpeername(sock->fd, (struct sockaddr *)&addr, &addr_len) == 0) {
+		getnameinfo((struct sockaddr *)&addr,
+			    addr_len,
+			    host,
+			    sizeof(host),
+			    serv,
+			    sizeof(serv),
+			    NI_NUMERICHOST | NI_NUMERICSERV);
 	}
 
 	/* Creates the peer result dictionary. */
@@ -1852,10 +1807,7 @@ cfunc_HttpServer_waitPoller(
 
 	/* Retries an interrupted platform poll operation. */
 	for (;;) {
-		poll_ret = sock_poll(
-			poller->pfd,
-			(unsigned int)poller->entry_count,
-			timeout_i);
+		poll_ret = sock_poll(poller->pfd, (unsigned int)poller->entry_count, timeout_i);
 
 		/* Stops after a successful poll operation. */
 		if (poll_ret >= 0)

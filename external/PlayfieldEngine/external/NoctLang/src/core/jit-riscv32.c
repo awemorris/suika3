@@ -79,7 +79,7 @@
 static bool jit_visit_bytecode(struct rt_jit_context *ctx);
 static bool jit_patch_branch(struct rt_jit_context *ctx, int patch_index);
 static bool jit_put_fsw(struct rt_jit_context *ctx, uint32_t fs,
-                        uint32_t imm, uint32_t rs);
+			uint32_t imm, uint32_t rs);
 
 /*
  * Generate a JIT-compiled code for a function.
@@ -90,8 +90,8 @@ jit_build(
 	  struct rt_func *func)
 {
 	return rt_jit_build_standard(env, func, 0, "riscv32",
-                                  jit_visit_bytecode,
-                                  jit_patch_branch);
+				  jit_visit_bytecode,
+				  jit_patch_branch);
 }
 
 /*
@@ -445,14 +445,17 @@ jit_put_far_jump(
 	int32_t hi20;
 	int32_t lo12;
 
+	/* Split the 32-bit PC-relative offset into AUIPC and JALR parts. */
 	hi20 = (rel + 0x800) >> 12;
 	lo12 = rel - (hi20 << 12);
-	if (!jit_put_word(ctx,
-			  (((uint32_t)hi20 & 0xfffff) << 12) |
-			  (REG_T2 << 7) | 0x17))
+
+	/* Emit AUIPC followed by JALR to reach any 32-bit PC-relative target. */
+	if (!jit_put_word(ctx, (((uint32_t)hi20 & 0xfffff) << 12) | (REG_T2 << 7) | 0x17))
 		return false;
 	if (!jit_put_jalr(ctx, REG_ZERO, (uint32_t)lo12, REG_T2))
 		return false;
+
+	/* Succeeded: far jump emitted. */
 	return true;
 }
 
@@ -624,8 +627,10 @@ jit_visit_lineinfo_op(
 		/* s10: env */
 		/* s11: &env->frame->tmpvar[0] */
 
-		/* env->line = line; (offset 4 on 32-bit: after a 4-byte
-		   frame pointer; also use LI_32 so lines > 2047 survive) */
+		/*
+		 * env->line = line; (offset 4 on 32-bit: after a 4-byte
+		 * frame pointer; also use LI_32 so lines > 2047 survive).
+		 */
 		LI_32	(REG_T0, IMM32(line));
 		SW	(REG_T0, 4, REG_S10);
 	}
@@ -821,7 +826,8 @@ jit_visit_sconst_op(
 {
 	int dst;
 	const char *val;
-	uint32_t len, hash;
+	uint32_t len;
+	uint32_t hash;
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_STRING(val, len, hash);
@@ -959,8 +965,10 @@ jit_visit_inc_op(
 	return true;
 }
 
+/* Visit a OP_VINDEX_HINT instruction. */
 static INLINE bool
-jit_visit_vindex_hint_op(struct rt_jit_context *ctx)
+jit_visit_vindex_hint_op(
+	struct rt_jit_context *ctx)
 {
 	int a;
 	int b;
@@ -986,8 +994,10 @@ jit_visit_vindex_hint_op(struct rt_jit_context *ctx)
 	return true;
 }
 
+/* Visit a OP_VORI32X4I instruction. */
 static INLINE bool
-jit_visit_vori32x4i_op(struct rt_jit_context *ctx)
+jit_visit_vori32x4i_op(
+	struct rt_jit_context *ctx)
 {
 	int a;
 	int b;
@@ -1007,8 +1017,10 @@ jit_visit_vori32x4i_op(struct rt_jit_context *ctx)
 	return false;
 }
 
+/* Visit a OP_VFMAF32X4 instruction. */
 static INLINE bool
-jit_visit_vfmaf32x4_op(struct rt_jit_context *ctx)
+jit_visit_vfmaf32x4_op(
+	struct rt_jit_context *ctx)
 {
 	int a;
 	int b;
@@ -1028,8 +1040,10 @@ jit_visit_vfmaf32x4_op(struct rt_jit_context *ctx)
 	return false;
 }
 
+/* Visit a OP_SUBJNZ instruction. */
 static INLINE bool
-jit_visit_subjnz_op(struct rt_jit_context *ctx)
+jit_visit_subjnz_op(
+	struct rt_jit_context *ctx)
 {
 	int value;
 	int decrement;
@@ -1039,10 +1053,13 @@ jit_visit_subjnz_op(struct rt_jit_context *ctx)
 	CONSUME_IMM8(decrement);
 	CONSUME_IMM32(target_lpc);
 
+	/* Reject an out-of-range branch target. */
 	if (target_lpc >= (uint32_t)(ctx->func->bytecode_size + 1)) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		return false;
 	}
+
+	/* Decrement the loop counter in place. */
 	value *= (int)sizeof(struct rt_value);
 	ASM {
 		ORI(REG_T0, REG_ZERO, IMM12(value));
@@ -1053,16 +1070,23 @@ jit_visit_subjnz_op(struct rt_jit_context *ctx)
 		ADDI(REG_T0, REG_T1, IMM12(0));
 		ORI(REG_T1, REG_ZERO, IMM12(0));
 	}
+
+	/* Record a conditional branch patch for the loop back-edge. */
 	ctx->branch_patch[ctx->branch_patch_count].code = ctx->code;
 	ctx->branch_patch[ctx->branch_patch_count].lpc = target_lpc;
 	ctx->branch_patch[ctx->branch_patch_count].type = PATCH_BNE;
 	ctx->branch_patch_count++;
+
+	/* Emit the placeholder branch and reserve two far-jump NOP slots. */
 	ASM {
 		BNE(REG_T0, REG_T1, IMM13(0));
 	}
-	if (!jit_put_word(ctx, 0x00000013) || !jit_put_word(ctx, 0x00000013))
+	if (!jit_put_word(ctx, 0x00000013))
+		return false;
+	if (!jit_put_word(ctx, 0x00000013))
 		return false;
 
+	/* Succeeded: OP_SUBJNZ lowered. */
 	return true;
 }
 
@@ -1221,39 +1245,39 @@ jit_visit_xor_op(
 /* Visit a OP_SHL instruction. */
 static INLINE bool
 jit_visit_shl_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        /* if (!jit_shl_helper(env, dst, src1, src2)) return false; */
-        ASM_BINARY_OP(ex_shl_helper);
+	/* if (!jit_shl_helper(env, dst, src1, src2)) return false; */
+	ASM_BINARY_OP(ex_shl_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_SHR instruction. */
 static INLINE bool
 jit_visit_shr_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        /* if (!jit_shr_helper(env, dst, src1, src2)) return false; */
-        ASM_BINARY_OP(ex_shr_helper);
+	/* if (!jit_shr_helper(env, dst, src1, src2)) return false; */
+	ASM_BINARY_OP(ex_shr_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_NEG instruction. */
@@ -1541,7 +1565,9 @@ jit_visit_loadsymbol_op(
 {
 	int dst;
 	const char *src_s;
-	uint32_t len, hash, src;
+	uint32_t len;
+	uint32_t hash;
+	uint32_t src;
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_STRING(src_s, len, hash);
@@ -1584,7 +1610,9 @@ jit_visit_storesymbol_op(
 	struct rt_jit_context *ctx)
 {
 	const char *dst_s;
-	uint32_t len, hash, dst;
+	uint32_t len;
+	uint32_t hash;
+	uint32_t dst;
 	int src;
 
 	CONSUME_STRING(dst_s, len, hash);
@@ -1630,7 +1658,9 @@ jit_visit_loaddot_op(
 	int dst;
 	int dict;
 	const char *field_s;
-	uint32_t len, hash, field;
+	uint32_t len;
+	uint32_t hash;
+	uint32_t field;
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(dict);
@@ -1678,7 +1708,9 @@ jit_visit_storedot_op(
 {
 	int dict;
 	const char *field_s;
-	uint32_t len, hash, field;
+	uint32_t len;
+	uint32_t hash;
+	uint32_t field;
 	int src;
 
 	CONSUME_TMPVAR(dict);
@@ -1721,7 +1753,7 @@ jit_visit_storedot_op(
 }
 
 /* Visit a OP_CALL instruction. */
-static inline bool
+static INLINE bool
 jit_visit_call_op(
 	struct rt_jit_context *ctx)
 {
@@ -1787,14 +1819,15 @@ jit_visit_call_op(
 }
 
 /* Visit a OP_THISCALL instruction. */
-static inline bool
+static INLINE bool
 jit_visit_thiscall_op(
 	struct rt_jit_context *ctx)
 {
 	int dst;
 	int obj;
 	const char *symbol;
-	uint32_t len, hash;
+	uint32_t len;
+	uint32_t hash;
 	int arg_count;
 	int arg_tmp;
 	int arg[NOCT_ARG_MAX];
@@ -1864,7 +1897,7 @@ jit_visit_thiscall_op(
 }
 
 /* Visit a OP_JMP instruction. */
-static inline bool
+static INLINE bool
 jit_visit_jmp_op(
 	struct rt_jit_context *ctx)
 {
@@ -1896,7 +1929,7 @@ jit_visit_jmp_op(
 }
 
 /* Visit a OP_JMPIFTRUE instruction. */
-static inline bool
+static INLINE bool
 jit_visit_jmpiftrue_op(
 	struct rt_jit_context *ctx)
 {
@@ -1932,9 +1965,11 @@ jit_visit_jmpiftrue_op(
 	ctx->branch_patch_count++;
 
 	ASM {
-		/* Patched later (two slots: a far target needs an
-		   inverted branch + JAL pair; B-type reaches only
-		   +-4KiB). */
+		/*
+		 * Patched later (two slots: a far target needs an
+		 * inverted branch + JAL pair; B-type reaches only
+		 * +-4KiB).
+		 */
 		BNE	(REG_T0, REG_T1, IMM13(0));
 	}
 	if (!jit_put_word(ctx, 0x00000013))	/* nop */
@@ -1946,7 +1981,7 @@ jit_visit_jmpiftrue_op(
 }
 
 /* Visit a OP_JMPIFFALSE instruction. */
-static inline bool
+static INLINE bool
 jit_visit_jmpiffalse_op(
 	struct rt_jit_context *ctx)
 {
@@ -1982,9 +2017,11 @@ jit_visit_jmpiffalse_op(
 	ctx->branch_patch_count++;
 
 	ASM {
-		/* Patched later (two slots: a far target needs an
-		   inverted branch + JAL pair; B-type reaches only
-		   +-4KiB). */
+		/*
+		 * Patched later (two slots: a far target needs an
+		 * inverted branch + JAL pair; B-type reaches only
+		 * +-4KiB).
+		 */
 		BEQ	(REG_T0, REG_T1, IMM13(0));
 	}
 	if (!jit_put_word(ctx, 0x00000013))	/* nop */
@@ -1996,7 +2033,7 @@ jit_visit_jmpiffalse_op(
 }
 
 /* Visit a OP_JMPIFEQ instruction. */
-static inline bool
+static INLINE bool
 jit_visit_jmpifeq_op(
 	struct rt_jit_context *ctx)
 {
@@ -2020,9 +2057,11 @@ jit_visit_jmpifeq_op(
 		/* s10: env */
 		/* s11: &env->frame->tmpvar[0] */
 
-		/* Patched later (two slots: a far target needs an
-		   inverted branch + JAL pair; B-type reaches only
-		   +-4KiB). */
+		/*
+		 * Patched later (two slots: a far target needs an
+		 * inverted branch + JAL pair; B-type reaches only
+		 * +-4KiB).
+		 */
 		BEQ	(REG_T0, REG_T1, IMM13(0));
 	}
 	if (!jit_put_word(ctx, 0x00000013))	/* nop */
@@ -2057,17 +2096,19 @@ jit_visit_safepoint_op(
 	return true;
 }
 
-/* Visit a OP_PBASE instruction. (ABCE; inline machine code, rv32.)
+/*
+ * Visit a OP_PBASE instruction. (ABCE; inline machine code, rv32.)
  * The guard has proven the operand is a packed.  The 64-bit base
  * value stores the 32-bit pointer in the low word; the high word is
- * zeroed. */
+ * zeroed.
+ */
 static INLINE bool
 jit_visit_pbase_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src;
-        int base_id;
+	int dst;
+	int src;
+	int base_id;
 	uint32_t buf_ofs;
 
 	CONSUME_TMPVAR(dst);
@@ -2097,56 +2138,56 @@ jit_visit_pbase_op(
 /* Visit a OP_PLEN instruction. (ABCE; helper-call implementation.) */
 static INLINE bool
 jit_visit_plen_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src;
+	int dst;
+	int src;
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src);
 
-        /* if (!ex_plen_helper(env, dst, src)) return false; */
-        ASM_UNARY_OP(ex_plen_helper);
+	/* if (!ex_plen_helper(env, dst, src)) return false; */
+	ASM_UNARY_OP(ex_plen_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_PCHECK instruction. (ABCE; helper-call implementation.) */
 static INLINE bool
 jit_visit_pcheck_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_IMM8(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_IMM8(src2);
 
-        /* if (!ex_pcheck_helper(env, dst, src, type)) return false; */
-        ASM_BINARY_OP(ex_pcheck_helper);
+	/* if (!ex_pcheck_helper(env, dst, src, type)) return false; */
+	ASM_BINARY_OP(ex_pcheck_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_TYPEIS instruction. (ABCE; helper-call implementation.) */
 static INLINE bool
 jit_visit_typeis_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_IMM8(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_IMM8(src2);
 
-        /* if (!ex_typeis_helper(env, dst, src, type)) return false; */
-        ASM_BINARY_OP(ex_typeis_helper);
+	/* if (!ex_typeis_helper(env, dst, src, type)) return false; */
+	ASM_BINARY_OP(ex_typeis_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_PLOAD8U instruction. (ABCE; inline machine code, rv32.) */
@@ -2218,18 +2259,18 @@ jit_visit_pstore8_op(
 /* Visit a OP_CHECKTYPE instruction. (Typed entry check.) */
 static INLINE bool
 jit_visit_checktype_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src;
+	int dst;
+	int src;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_IMM8(src);
+	CONSUME_TMPVAR(dst);
+	CONSUME_IMM8(src);
 
-        /* if (!ex_checktype_helper(env, slot, type)) return false; */
-        ASM_UNARY_OP(ex_checktype_helper);
+	/* if (!ex_checktype_helper(env, slot, type)) return false; */
+	ASM_UNARY_OP(ex_checktype_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_PLOAD8S instruction. (ABCE; inline machine code, rv32.) */
@@ -2382,20 +2423,20 @@ jit_visit_pload32_op(
 /* Visit a OP_PLOAD64 instruction. (ABCE width op; helper-call.) */
 static INLINE bool
 jit_visit_pload64_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        /* if (!ex_pload64_helper(env, a, b, c)) return false; */
-        ASM_BINARY_OP(ex_pload64_helper);
+	/* if (!ex_pload64_helper(env, a, b, c)) return false; */
+	ASM_BINARY_OP(ex_pload64_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_PSTORE16 instruction. (ABCE; inline, rv32. Int source per ABCE rules.) */
@@ -2463,1440 +2504,1422 @@ jit_visit_pstore32_op(
 /* Visit a OP_PSTORE64 instruction. (ABCE width op; helper-call.) */
 static INLINE bool
 jit_visit_pstore64_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        /* if (!ex_pstore64_helper(env, a, b, c)) return false; */
-        ASM_BINARY_OP(ex_pstore64_helper);
+	/* if (!ex_pstore64_helper(env, a, b, c)) return false; */
+	ASM_BINARY_OP(ex_pstore64_helper);
 
-        return true;
+	return true;
 }
 
 /* Visit a OP_PLOADF32 instruction. (ABCE float32 width op; helper-call.) */
 static INLINE bool
 jit_visit_ploadf32_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_ploadf32_helper);
-        return true;
+	ASM_BINARY_OP(ex_ploadf32_helper);
+	return true;
 }
 
 /* Visit a OP_PSTOREF32 instruction. (ABCE float32 width op; helper-call.) */
 static INLINE bool
 jit_visit_pstoref32_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_pstoref32_helper);
-        return true;
+	ASM_BINARY_OP(ex_pstoref32_helper);
+	return true;
 }
 
 /* Visit an OP_IADD instruction. */
 static INLINE bool
 jit_visit_iadd_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_iadd_helper);
-        return true;
+	ASM_BINARY_OP(ex_iadd_helper);
+	return true;
 }
 
 /* Visit an OP_ISUB instruction. */
 static INLINE bool
 jit_visit_isub_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_isub_helper);
-        return true;
+	ASM_BINARY_OP(ex_isub_helper);
+	return true;
 }
 
 /* Visit an OP_IMUL instruction. */
 static INLINE bool
 jit_visit_imul_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_imul_helper);
-        return true;
+	ASM_BINARY_OP(ex_imul_helper);
+	return true;
 }
 
 /* Visit an OP_IDIV instruction. */
 static INLINE bool
 jit_visit_idiv_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_idiv_helper);
-        return true;
+	ASM_BINARY_OP(ex_idiv_helper);
+	return true;
 }
 
 /* Visit an OP_IMOD instruction. */
 static INLINE bool
 jit_visit_imod_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_imod_helper);
-        return true;
+	ASM_BINARY_OP(ex_imod_helper);
+	return true;
 }
 
 /* Visit an OP_IAND instruction. */
 static INLINE bool
 jit_visit_iand_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_iand_helper);
-        return true;
+	ASM_BINARY_OP(ex_iand_helper);
+	return true;
 }
 
 /* Visit an OP_IOR instruction. */
 static INLINE bool
 jit_visit_ior_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_ior_helper);
-        return true;
+	ASM_BINARY_OP(ex_ior_helper);
+	return true;
 }
 
 /* Visit an OP_IXOR instruction. */
 static INLINE bool
 jit_visit_ixor_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_ixor_helper);
-        return true;
+	ASM_BINARY_OP(ex_ixor_helper);
+	return true;
 }
 
 /* Visit an OP_ISHL instruction. */
 static INLINE bool
 jit_visit_ishl_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_IMM8(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_IMM8(src2);
 
-        ASM_BINARY_OP(ex_ishl_helper);
-        return true;
+	ASM_BINARY_OP(ex_ishl_helper);
+	return true;
 }
 
 /* Visit an OP_ISHR instruction. */
 static INLINE bool
 jit_visit_ishr_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_IMM8(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_IMM8(src2);
 
-        ASM_BINARY_OP(ex_ishr_helper);
-        return true;
+	ASM_BINARY_OP(ex_ishr_helper);
+	return true;
 }
 
 /* Visit an OP_ILT instruction. */
 static INLINE bool
 jit_visit_ilt_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_ilt_helper);
-        return true;
+	ASM_BINARY_OP(ex_ilt_helper);
+	return true;
 }
 
 /* Visit an OP_ILTE instruction. */
 static INLINE bool
 jit_visit_ilte_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_ilte_helper);
-        return true;
+	ASM_BINARY_OP(ex_ilte_helper);
+	return true;
 }
 
 /* Visit an OP_IGT instruction. */
 static INLINE bool
 jit_visit_igt_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_igt_helper);
-        return true;
+	ASM_BINARY_OP(ex_igt_helper);
+	return true;
 }
 
 /* Visit an OP_IGTE instruction. */
 static INLINE bool
 jit_visit_igte_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_igte_helper);
-        return true;
+	ASM_BINARY_OP(ex_igte_helper);
+	return true;
 }
 
 /* Visit an OP_FADD instruction. */
 static INLINE bool
 jit_visit_fadd_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_fadd_helper);
-        return true;
+	ASM_BINARY_OP(ex_fadd_helper);
+	return true;
 }
 
 /* Visit an OP_FSUB instruction. */
 static INLINE bool
 jit_visit_fsub_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_fsub_helper);
-        return true;
+	ASM_BINARY_OP(ex_fsub_helper);
+	return true;
 }
 
 /* Visit an OP_FMUL instruction. */
 static INLINE bool
 jit_visit_fmul_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_fmul_helper);
-        return true;
+	ASM_BINARY_OP(ex_fmul_helper);
+	return true;
 }
 
 /* Visit an OP_FDIV instruction. */
 static INLINE bool
 jit_visit_fdiv_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_fdiv_helper);
-        return true;
+	ASM_BINARY_OP(ex_fdiv_helper);
+	return true;
 }
 
 /* Visit an OP_FLT instruction. */
 static INLINE bool
 jit_visit_flt_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_flt_helper);
-        return true;
+	ASM_BINARY_OP(ex_flt_helper);
+	return true;
 }
 
 /* Visit an OP_FLTE instruction. */
 static INLINE bool
 jit_visit_flte_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_flte_helper);
-        return true;
+	ASM_BINARY_OP(ex_flte_helper);
+	return true;
 }
 
 /* Visit an OP_FGT instruction. */
 static INLINE bool
 jit_visit_fgt_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_fgt_helper);
-        return true;
+	ASM_BINARY_OP(ex_fgt_helper);
+	return true;
 }
 
 /* Visit an OP_FGTE instruction. */
 static INLINE bool
 jit_visit_fgte_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_fgte_helper);
-        return true;
+	ASM_BINARY_OP(ex_fgte_helper);
+	return true;
 }
 
 /* Visit an OP_IDIV_CHECKED instruction. */
 static INLINE bool
 jit_visit_idiv_checked_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_idiv_helper);
-        return true;
+	ASM_BINARY_OP(ex_idiv_helper);
+	return true;
 }
 
 /* Visit an OP_IMOD_CHECKED instruction. */
 static INLINE bool
 jit_visit_imod_checked_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        int dst;
-        int src1;
-        int src2;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_TMPVAR(dst);
-        CONSUME_TMPVAR(src1);
-        CONSUME_TMPVAR(src2);
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src1);
+	CONSUME_TMPVAR(src2);
 
-        ASM_BINARY_OP(ex_imod_helper);
-        return true;
+	ASM_BINARY_OP(ex_imod_helper);
+	return true;
 }
 
 /*
  * 128-bit vector ops use direct scalar lane operations over env->vreg.
  */
 
+/* Emit a RISC-V FSW (floating-point store word) instruction. */
 static bool
-jit_put_fsw(struct rt_jit_context *ctx, uint32_t fs, uint32_t imm,
-	    uint32_t rs)
+jit_put_fsw(
+	struct rt_jit_context *ctx,
+	uint32_t fs,
+	uint32_t imm,
+	uint32_t rs)
 {
-	return jit_put_word(ctx, (((imm & 0xfff) >> 5) << 25) |
-			    (fs << 20) | (rs << 15) | (2 << 12) |
-			    ((imm & 0x1f) << 7) | 0x27);
+	uint32_t word;
+
+	/* Encode the S-type FSW instruction word. */
+	word = (((imm & 0xfff) >> 5) << 25) |
+	       (fs << 20) |
+	       (rs << 15) |
+	       (2 << 12) |
+	       ((imm & 0x1f) << 7) |
+	       0x27;
+	if (!jit_put_word(ctx, word))
+		return false;
+
+	/* Succeeded: FSW emitted. */
+	return true;
 }
 
 /* Visit an OP_VLOADI32X4 instruction. */
 static INLINE bool
 jit_visit_vloadi32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int base_tmp;
-        int ofs_tmp;
-        int lane;
-        int base;
-        int ofs;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int base_tmp;
+	int ofs_tmp;
+	int lane;
+	int base;
+	int ofs;
 
-        CONSUME_IMM8(vd);
-        CONSUME_TMPVAR(base_tmp);
-        CONSUME_TMPVAR(ofs_tmp);
+	CONSUME_IMM8(vd);
+	CONSUME_TMPVAR(base_tmp);
+	CONSUME_TMPVAR(ofs_tmp);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        base = base_tmp * (int)sizeof(struct rt_value) + 8;
-        ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
-        LW(REG_T0, IMM12(base), REG_S11);
-        LW(REG_T1, IMM12(ofs), REG_S11);
-        SLLI(REG_T1, REG_T1, 2);
-        ADD(REG_T0, REG_T0, REG_T1);
-        for (lane = 0; lane < 4; lane++) {
-                LW(REG_T2, lane * 4, REG_T0);
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	base = base_tmp * (int)sizeof(struct rt_value) + 8;
+	ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
+	LW(REG_T0, IMM12(base), REG_S11);
+	LW(REG_T1, IMM12(ofs), REG_S11);
+	SLLI(REG_T1, REG_T1, 2);
+	ADD(REG_T0, REG_T0, REG_T1);
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T2, lane * 4, REG_T0);
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VSTOREI32X4 instruction. */
 static INLINE bool
 jit_visit_vstorei32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int base_tmp;
-        int ofs_tmp;
-        int vs;
-        int lane;
-        int base;
-        int ofs;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int base_tmp;
+	int ofs_tmp;
+	int vs;
+	int lane;
+	int base;
+	int ofs;
 
-        CONSUME_TMPVAR(base_tmp);
-        CONSUME_TMPVAR(ofs_tmp);
-        CONSUME_IMM8(vs);
+	CONSUME_TMPVAR(base_tmp);
+	CONSUME_TMPVAR(ofs_tmp);
+	CONSUME_IMM8(vs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        base = base_tmp * (int)sizeof(struct rt_value) + 8;
-        ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
-        LW(REG_T0, IMM12(base), REG_S11);
-        LW(REG_T1, IMM12(ofs), REG_S11);
-        SLLI(REG_T1, REG_T1, 2);
-        ADD(REG_T0, REG_T0, REG_T1);
-        for (lane = 0; lane < 4; lane++) {
-                LW(REG_T2, vs * 16 + lane * 4, REG_T4);
-                SW(REG_T2, lane * 4, REG_T0);
-        }
-        return true;
+	base = base_tmp * (int)sizeof(struct rt_value) + 8;
+	ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
+	LW(REG_T0, IMM12(base), REG_S11);
+	LW(REG_T1, IMM12(ofs), REG_S11);
+	SLLI(REG_T1, REG_T1, 2);
+	ADD(REG_T0, REG_T0, REG_T1);
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T2, vs * 16 + lane * 4, REG_T4);
+		SW(REG_T2, lane * 4, REG_T0);
+	}
+	return true;
 }
 
 /* Visit an OP_VSPLATI32 instruction. */
 static INLINE bool
 jit_visit_vsplati32_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int src_tmp;
-        int lane;
-        int src;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int src_tmp;
+	int lane;
+	int src;
 
-        CONSUME_IMM8(vd);
-        CONSUME_TMPVAR(src_tmp);
+	CONSUME_IMM8(vd);
+	CONSUME_TMPVAR(src_tmp);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        src = src_tmp * (int)sizeof(struct rt_value) + 8;
-        LW(REG_T2, IMM12(src), REG_S11);
-        for (lane = 0; lane < 4; lane++)
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        return true;
+	src = src_tmp * (int)sizeof(struct rt_value) + 8;
+	LW(REG_T2, IMM12(src), REG_S11);
+	for (lane = 0; lane < 4; lane++)
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	return true;
 }
 
 /* Visit an OP_VGETLANEI32 instruction. */
 static INLINE bool
 jit_visit_vgetlanei32_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int dst_tmp;
-        int vs;
-        int lane_index;
-        int d;
-        uint32_t tag;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int dst_tmp;
+	int vs;
+	int lane_index;
+	int d;
+	uint32_t tag;
 
-        CONSUME_TMPVAR(dst_tmp);
-        CONSUME_IMM8(vs);
-        CONSUME_IMM8(lane_index);
+	CONSUME_TMPVAR(dst_tmp);
+	CONSUME_IMM8(vs);
+	CONSUME_IMM8(lane_index);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        d = dst_tmp * (int)sizeof(struct rt_value);
-        tag = (uint32_t)(NOCT_VALUE_INT);
-        LW(REG_T2, vs * 16 + lane_index * 4, REG_T4);
-        ORI(REG_T3, REG_ZERO, tag);
-        SW(REG_T3, IMM12(d), REG_S11);
-        SW(REG_T2, IMM12(d + 8), REG_S11);
-        return true;
+	d = dst_tmp * (int)sizeof(struct rt_value);
+	tag = (uint32_t)(NOCT_VALUE_INT);
+	LW(REG_T2, vs * 16 + lane_index * 4, REG_T4);
+	ORI(REG_T3, REG_ZERO, tag);
+	SW(REG_T3, IMM12(d), REG_S11);
+	SW(REG_T2, IMM12(d + 8), REG_S11);
+	return true;
 }
 
 /* Visit an OP_VMOV128 instruction. */
 static INLINE bool
 jit_visit_vmov128_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int vs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int vs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(vs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(vs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                LW(REG_T2, vs * 16 + lane * 4, REG_T4);
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T2, vs * 16 + lane * 4, REG_T4);
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VADDI32X4 instruction. */
 static INLINE bool
 jit_visit_vaddi32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t word;
-
-                LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
-                LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
-                word = 0x006283b3;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	/* Apply the operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
+		LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
+		word = 0x006283b3;
+		if (!jit_put_word(ctx, word))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VSUBI32X4 instruction. */
 static INLINE bool
 jit_visit_vsubi32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t word;
-
-                LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
-                LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
-                word = 0x406283b3;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	/* Apply the operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
+		LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
+		word = 0x406283b3;
+		if (!jit_put_word(ctx, word))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VMULI32X4 instruction. */
 static INLINE bool
 jit_visit_vmuli32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t word;
-
-                LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
-                LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
-                word = 0x026283b3;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	/* Apply the operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
+		LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
+		word = 0x026283b3;
+		if (!jit_put_word(ctx, word))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VAND128 instruction. */
 static INLINE bool
 jit_visit_vand128_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t word;
-
-                LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
-                LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
-                word = 0x0062f3b3;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	/* Apply the operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
+		LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
+		word = 0x0062f3b3;
+		if (!jit_put_word(ctx, word))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VOR128 instruction. */
 static INLINE bool
 jit_visit_vor128_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t word;
-
-                LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
-                LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
-                word = 0x0062e3b3;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	/* Apply the operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
+		LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
+		word = 0x0062e3b3;
+		if (!jit_put_word(ctx, word))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VXOR128 instruction. */
 static INLINE bool
 jit_visit_vxor128_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t word;
-
-                LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
-                LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
-                word = 0x0062c3b3;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	/* Apply the operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, lhs * 16 + lane * 4, REG_T4);
+		LW(REG_T1, rhs * 16 + lane * 4, REG_T4);
+		word = 0x0062c3b3;
+		if (!jit_put_word(ctx, word))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VSHLI32X4 instruction. */
 static INLINE bool
 jit_visit_vshli32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int vs;
-        int shift;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int vs;
+	int shift;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(vs);
-        CONSUME_IMM8(shift);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(vs);
+	CONSUME_IMM8(shift);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        ORI(REG_T3, REG_ZERO, (uint32_t)shift & 31u);
-        for (lane = 0; lane < 4; lane++) {
-                LW(REG_T0, vs * 16 + lane * 4, REG_T4);
-                if (!jit_put_word(ctx, 0x01c293b3))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	ORI(REG_T3, REG_ZERO, (uint32_t)shift & 31u);
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, vs * 16 + lane * 4, REG_T4);
+		if (!jit_put_word(ctx, 0x01c293b3))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VSHRI32X4 instruction. */
 static INLINE bool
 jit_visit_vshri32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int vs;
-        int shift;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int vs;
+	int shift;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(vs);
-        CONSUME_IMM8(shift);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(vs);
+	CONSUME_IMM8(shift);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        ORI(REG_T3, REG_ZERO, (uint32_t)shift & 31u);
-        for (lane = 0; lane < 4; lane++) {
-                LW(REG_T0, vs * 16 + lane * 4, REG_T4);
-                if (!jit_put_word(ctx, 0x01c2d3b3))
-                        return false;
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	ORI(REG_T3, REG_ZERO, (uint32_t)shift & 31u);
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T0, vs * 16 + lane * 4, REG_T4);
+		if (!jit_put_word(ctx, 0x01c2d3b3))
+			return false;
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VLOADF32X4 instruction. */
 static INLINE bool
 jit_visit_vloadf32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int base_tmp;
-        int ofs_tmp;
-        int lane;
-        int base;
-        int ofs;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int base_tmp;
+	int ofs_tmp;
+	int lane;
+	int base;
+	int ofs;
 
-        CONSUME_IMM8(vd);
-        CONSUME_TMPVAR(base_tmp);
-        CONSUME_TMPVAR(ofs_tmp);
+	CONSUME_IMM8(vd);
+	CONSUME_TMPVAR(base_tmp);
+	CONSUME_TMPVAR(ofs_tmp);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        base = base_tmp * (int)sizeof(struct rt_value) + 8;
-        ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
-        LW(REG_T0, IMM12(base), REG_S11);
-        LW(REG_T1, IMM12(ofs), REG_S11);
-        SLLI(REG_T1, REG_T1, 2);
-        ADD(REG_T0, REG_T0, REG_T1);
-        for (lane = 0; lane < 4; lane++) {
-                LW(REG_T2, lane * 4, REG_T0);
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        }
-        return true;
+	base = base_tmp * (int)sizeof(struct rt_value) + 8;
+	ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
+	LW(REG_T0, IMM12(base), REG_S11);
+	LW(REG_T1, IMM12(ofs), REG_S11);
+	SLLI(REG_T1, REG_T1, 2);
+	ADD(REG_T0, REG_T0, REG_T1);
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T2, lane * 4, REG_T0);
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	}
+	return true;
 }
 
 /* Visit an OP_VSTOREF32X4 instruction. */
 static INLINE bool
 jit_visit_vstoref32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int base_tmp;
-        int ofs_tmp;
-        int vs;
-        int lane;
-        int base;
-        int ofs;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int base_tmp;
+	int ofs_tmp;
+	int vs;
+	int lane;
+	int base;
+	int ofs;
 
-        CONSUME_TMPVAR(base_tmp);
-        CONSUME_TMPVAR(ofs_tmp);
-        CONSUME_IMM8(vs);
+	CONSUME_TMPVAR(base_tmp);
+	CONSUME_TMPVAR(ofs_tmp);
+	CONSUME_IMM8(vs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        base = base_tmp * (int)sizeof(struct rt_value) + 8;
-        ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
-        LW(REG_T0, IMM12(base), REG_S11);
-        LW(REG_T1, IMM12(ofs), REG_S11);
-        SLLI(REG_T1, REG_T1, 2);
-        ADD(REG_T0, REG_T0, REG_T1);
-        for (lane = 0; lane < 4; lane++) {
-                LW(REG_T2, vs * 16 + lane * 4, REG_T4);
-                SW(REG_T2, lane * 4, REG_T0);
-        }
-        return true;
+	base = base_tmp * (int)sizeof(struct rt_value) + 8;
+	ofs = ofs_tmp * (int)sizeof(struct rt_value) + 8;
+	LW(REG_T0, IMM12(base), REG_S11);
+	LW(REG_T1, IMM12(ofs), REG_S11);
+	SLLI(REG_T1, REG_T1, 2);
+	ADD(REG_T0, REG_T0, REG_T1);
+	for (lane = 0; lane < 4; lane++) {
+		LW(REG_T2, vs * 16 + lane * 4, REG_T4);
+		SW(REG_T2, lane * 4, REG_T0);
+	}
+	return true;
 }
 
 /* Visit an OP_VSPLATF32 instruction. */
 static INLINE bool
 jit_visit_vsplatf32_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int src_tmp;
-        int lane;
-        int src;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int src_tmp;
+	int lane;
+	int src;
 
-        CONSUME_IMM8(vd);
-        CONSUME_TMPVAR(src_tmp);
+	CONSUME_IMM8(vd);
+	CONSUME_TMPVAR(src_tmp);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        src = src_tmp * (int)sizeof(struct rt_value) + 8;
-        LW(REG_T2, IMM12(src), REG_S11);
-        for (lane = 0; lane < 4; lane++)
-                SW(REG_T2, vd * 16 + lane * 4, REG_T4);
-        return true;
+	src = src_tmp * (int)sizeof(struct rt_value) + 8;
+	LW(REG_T2, IMM12(src), REG_S11);
+	for (lane = 0; lane < 4; lane++)
+		SW(REG_T2, vd * 16 + lane * 4, REG_T4);
+	return true;
 }
 
 /* Visit an OP_VGETLANEF32 instruction. */
 static INLINE bool
 jit_visit_vgetlanef32_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int dst_tmp;
-        int vs;
-        int lane_index;
-        int d;
-        uint32_t tag;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int dst_tmp;
+	int vs;
+	int lane_index;
+	int d;
+	uint32_t tag;
 
-        CONSUME_TMPVAR(dst_tmp);
-        CONSUME_IMM8(vs);
-        CONSUME_IMM8(lane_index);
+	CONSUME_TMPVAR(dst_tmp);
+	CONSUME_IMM8(vs);
+	CONSUME_IMM8(lane_index);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        d = dst_tmp * (int)sizeof(struct rt_value);
-        tag = (uint32_t)(NOCT_VALUE_FLOAT);
-        LW(REG_T2, vs * 16 + lane_index * 4, REG_T4);
-        ORI(REG_T3, REG_ZERO, tag);
-        SW(REG_T3, IMM12(d), REG_S11);
-        SW(REG_T2, IMM12(d + 8), REG_S11);
-        return true;
+	d = dst_tmp * (int)sizeof(struct rt_value);
+	tag = (uint32_t)(NOCT_VALUE_FLOAT);
+	LW(REG_T2, vs * 16 + lane_index * 4, REG_T4);
+	ORI(REG_T3, REG_ZERO, tag);
+	SW(REG_T3, IMM12(d), REG_S11);
+	SW(REG_T2, IMM12(d + 8), REG_S11);
+	return true;
 }
 
 /* Visit an OP_VADDF32X4 instruction. */
 static INLINE bool
 jit_visit_vaddf32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t a;
+	uint32_t b;
+	uint32_t d;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t a;
-                uint32_t b;
-                uint32_t d;
-                uint32_t word;
-
-                a = (uint32_t)(lhs * 16 + lane * 4);
-                b = (uint32_t)(rhs * 16 + lane * 4);
-                d = (uint32_t)(vd * 16 + lane * 4);
-                if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | 0x07))
-                        return false;
-                if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | (1 << 7) | 0x07))
-                        return false;
-                word = 0x00107153;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                if (!jit_put_fsw(ctx, 2, d, REG_T4))
-                        return false;
-        }
-        return true;
+	/* Apply the floating-point operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		a = (uint32_t)(lhs * 16 + lane * 4);
+		b = (uint32_t)(rhs * 16 + lane * 4);
+		d = (uint32_t)(vd * 16 + lane * 4);
+		if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) | (2 << 12) | 0x07))
+			return false;
+		if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) | (2 << 12) | (1 << 7) | 0x07))
+			return false;
+		word = 0x00107153;
+		if (!jit_put_word(ctx, word))
+			return false;
+		if (!jit_put_fsw(ctx, 2, d, REG_T4))
+			return false;
+	}
+	return true;
 }
 
 /* Visit an OP_VSUBF32X4 instruction. */
 static INLINE bool
 jit_visit_vsubf32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t a;
+	uint32_t b;
+	uint32_t d;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t a;
-                uint32_t b;
-                uint32_t d;
-                uint32_t word;
-
-                a = (uint32_t)(lhs * 16 + lane * 4);
-                b = (uint32_t)(rhs * 16 + lane * 4);
-                d = (uint32_t)(vd * 16 + lane * 4);
-                if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | 0x07))
-                        return false;
-                if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | (1 << 7) | 0x07))
-                        return false;
-                word = 0x08107153;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                if (!jit_put_fsw(ctx, 2, d, REG_T4))
-                        return false;
-        }
-        return true;
+	/* Apply the floating-point operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		a = (uint32_t)(lhs * 16 + lane * 4);
+		b = (uint32_t)(rhs * 16 + lane * 4);
+		d = (uint32_t)(vd * 16 + lane * 4);
+		if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) | (2 << 12) | 0x07))
+			return false;
+		if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) | (2 << 12) | (1 << 7) | 0x07))
+			return false;
+		word = 0x08107153;
+		if (!jit_put_word(ctx, word))
+			return false;
+		if (!jit_put_fsw(ctx, 2, d, REG_T4))
+			return false;
+	}
+	return true;
 }
 
 /* Visit an OP_VMULF32X4 instruction. */
 static INLINE bool
 jit_visit_vmulf32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t a;
+	uint32_t b;
+	uint32_t d;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t a;
-                uint32_t b;
-                uint32_t d;
-                uint32_t word;
-
-                a = (uint32_t)(lhs * 16 + lane * 4);
-                b = (uint32_t)(rhs * 16 + lane * 4);
-                d = (uint32_t)(vd * 16 + lane * 4);
-                if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | 0x07))
-                        return false;
-                if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | (1 << 7) | 0x07))
-                        return false;
-                word = 0x10107153;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                if (!jit_put_fsw(ctx, 2, d, REG_T4))
-                        return false;
-        }
-        return true;
+	/* Apply the floating-point operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		a = (uint32_t)(lhs * 16 + lane * 4);
+		b = (uint32_t)(rhs * 16 + lane * 4);
+		d = (uint32_t)(vd * 16 + lane * 4);
+		if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) | (2 << 12) | 0x07))
+			return false;
+		if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) | (2 << 12) | (1 << 7) | 0x07))
+			return false;
+		word = 0x10107153;
+		if (!jit_put_word(ctx, word))
+			return false;
+		if (!jit_put_fsw(ctx, 2, d, REG_T4))
+			return false;
+	}
+	return true;
 }
 
 /* Visit an OP_VDIVF32X4 instruction. */
 static INLINE bool
 jit_visit_vdivf32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
-        int lane;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	uint32_t a;
+	uint32_t b;
+	uint32_t d;
+	uint32_t word;
+	int vd;
+	int lhs;
+	int rhs;
+	int lane;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        for (lane = 0; lane < 4; lane++) {
-                uint32_t a;
-                uint32_t b;
-                uint32_t d;
-                uint32_t word;
-
-                a = (uint32_t)(lhs * 16 + lane * 4);
-                b = (uint32_t)(rhs * 16 + lane * 4);
-                d = (uint32_t)(vd * 16 + lane * 4);
-                if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | 0x07))
-                        return false;
-                if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) |
-                                  (2 << 12) | (1 << 7) | 0x07))
-                        return false;
-                word = 0x18107153;
-                if (!jit_put_word(ctx, word))
-                        return false;
-                if (!jit_put_fsw(ctx, 2, d, REG_T4))
-                        return false;
-        }
-        return true;
+	/* Apply the floating-point operation to each 32-bit lane. */
+	for (lane = 0; lane < 4; lane++) {
+		a = (uint32_t)(lhs * 16 + lane * 4);
+		b = (uint32_t)(rhs * 16 + lane * 4);
+		d = (uint32_t)(vd * 16 + lane * 4);
+		if (!jit_put_word(ctx, (a << 20) | (REG_T4 << 15) | (2 << 12) | 0x07))
+			return false;
+		if (!jit_put_word(ctx, (b << 20) | (REG_T4 << 15) | (2 << 12) | (1 << 7) | 0x07))
+			return false;
+		word = 0x18107153;
+		if (!jit_put_word(ctx, word))
+			return false;
+		if (!jit_put_fsw(ctx, 2, d, REG_T4))
+			return false;
+	}
+	return true;
 }
 
 /* Visit an OP_VCVTI32F32X4 instruction. */
 static INLINE bool
 jit_visit_vcvti32f32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int vs;
-        int dst;
-        int src1;
-        int src2;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int vs;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(vs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(vs);
 
-        dst = vd;
-        src1 = vs;
-        src2 = 0;
+	dst = vd;
+	src1 = vs;
+	src2 = 0;
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        ASM_BINARY_OP(noct_ex_vcvti32f32x4_helper);
-        return true;
+	ASM_BINARY_OP(noct_ex_vcvti32f32x4_helper);
+	return true;
 }
 
 /* Visit an OP_VCVTF32I32X4 instruction. */
 static INLINE bool
 jit_visit_vcvtf32i32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int vs;
-        int dst;
-        int src1;
-        int src2;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int vs;
+	int dst;
+	int src1;
+	int src2;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(vs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(vs);
 
-        dst = vd;
-        src1 = vs;
-        src2 = 0;
+	dst = vd;
+	src1 = vs;
+	src2 = 0;
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        ASM_BINARY_OP(noct_ex_vcvtf32i32x4_helper);
-        return true;
+	ASM_BINARY_OP(noct_ex_vcvtf32i32x4_helper);
+	return true;
 }
 
 /* Visit an OP_VMINS32X4 instruction. */
 static INLINE bool
 jit_visit_vmins32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int lhs;
+	int rhs;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        assert(NEVER_COME_HERE);
+	assert(NEVER_COME_HERE);
 
-        return false;
+	return false;
 }
 
 /* Visit an OP_VMAXS32X4 instruction. */
 static INLINE bool
 jit_visit_vmaxs32x4_op(
-        struct rt_jit_context *ctx)
+	struct rt_jit_context *ctx)
 {
-        uint32_t vreg_ofs;
-        uint32_t vreg_upper;
-        uint32_t vreg_lower;
-        int vd;
-        int lhs;
-        int rhs;
+	uint32_t vreg_ofs;
+	uint32_t vreg_upper;
+	uint32_t vreg_lower;
+	int vd;
+	int lhs;
+	int rhs;
 
-        CONSUME_IMM8(vd);
-        CONSUME_IMM8(lhs);
-        CONSUME_IMM8(rhs);
+	CONSUME_IMM8(vd);
+	CONSUME_IMM8(lhs);
+	CONSUME_IMM8(rhs);
 
-        vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
-        vreg_upper = (vreg_ofs + 0x800) >> 12;
-        vreg_lower = vreg_ofs & 0xfff;
-        if (!jit_put_word(ctx, (vreg_upper << 12) |
-                          (REG_T4 << 7) | 0x37))
-                return false;
-        ADDI(REG_T4, REG_T4, vreg_lower);
-        ADD(REG_T4, REG_S10, REG_T4);
+	vreg_ofs = (uint32_t)offsetof(struct rt_env, vreg);
+	vreg_upper = (vreg_ofs + 0x800) >> 12;
+	vreg_lower = vreg_ofs & 0xfff;
+	if (!jit_put_word(ctx, (vreg_upper << 12) | (REG_T4 << 7) | 0x37))
+		return false;
+	ADDI(REG_T4, REG_T4, vreg_lower);
+	ADD(REG_T4, REG_S10, REG_T4);
 
-        assert(NEVER_COME_HERE);
+	assert(NEVER_COME_HERE);
 
-        return false;
+	return false;
 }
 
 /* Visit a bytecode of a function. */
@@ -4023,14 +4046,14 @@ jit_visit_bytecode(
 			if (!jit_visit_xor_op(ctx))
 				return false;
 			break;
-                case OP_SHL:
-                        if (!jit_visit_shl_op(ctx))
-                                return false;
-                        break;
-                case OP_SHR:
-                        if (!jit_visit_shr_op(ctx))
-                                return false;
-                        break;
+		case OP_SHL:
+			if (!jit_visit_shl_op(ctx))
+				return false;
+			break;
+		case OP_SHR:
+			if (!jit_visit_shr_op(ctx))
+				return false;
+			break;
 		case OP_NEG:
 			if (!jit_visit_neg_op(ctx))
 				return false;
@@ -4077,11 +4100,11 @@ jit_visit_bytecode(
 			break;
 		case OP_LEN:
 			if (!jit_visit_len_op(ctx))
-			return false;
+				return false;
 			break;
 		case OP_GETDICTKEYBYINDEX:
 			if (!jit_visit_getdictkeybyindex_op(ctx))
-			return false;
+				return false;
 			break;
 		case OP_GETDICTVALBYINDEX:
 			if (!jit_visit_getdictvalbyindex_op(ctx))
@@ -4127,304 +4150,304 @@ jit_visit_bytecode(
 			if (!jit_visit_jmpifeq_op(ctx))
 				return false;
 			break;
-                case OP_SAFEPOINT:
+		case OP_SAFEPOINT:
 #if defined(NOCT_USE_MULTITHREAD)
-                        if (!jit_visit_safepoint_op(ctx))
-                                return false;
+			if (!jit_visit_safepoint_op(ctx))
+				return false;
 #endif
-                        break;
-                case OP_PBASE:
-                        if (!jit_visit_pbase_op(ctx))
-                                return false;
-                        break;
-                case OP_PLEN:
-                        if (!jit_visit_plen_op(ctx))
-                                return false;
-                        break;
-                case OP_PCHECK:
-                        if (!jit_visit_pcheck_op(ctx))
-                                return false;
-                        break;
-                case OP_TYPEIS:
-                        if (!jit_visit_typeis_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOAD8U:
-                        if (!jit_visit_pload8u_op(ctx))
-                                return false;
-                        break;
-                case OP_PSTORE8:
-                        if (!jit_visit_pstore8_op(ctx))
-                                return false;
-                        break;
-                case OP_CHECKTYPE:
-                        if (!jit_visit_checktype_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOAD8S:
-                        if (!jit_visit_pload8s_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOAD16U:
-                        if (!jit_visit_pload16u_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOAD16S:
-                        if (!jit_visit_pload16s_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOAD32:
-                        if (!jit_visit_pload32_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOAD64:
-                        if (!jit_visit_pload64_op(ctx))
-                                return false;
-                        break;
-                case OP_PSTORE16:
-                        if (!jit_visit_pstore16_op(ctx))
-                                return false;
-                        break;
-                case OP_PSTORE32:
-                        if (!jit_visit_pstore32_op(ctx))
-                                return false;
-                        break;
-                case OP_PSTORE64:
-                        if (!jit_visit_pstore64_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOADF32:
-                        if (!jit_visit_ploadf32_op(ctx))
-                                return false;
-                        break;
-                case OP_PSTOREF32:
-                        if (!jit_visit_pstoref32_op(ctx))
-                                return false;
-                        break;
-                case OP_VINDEX_HINT:
-                        if (!jit_visit_vindex_hint_op(ctx))
-                                return false;
-                        break;
-                case OP_PLOOP_HINT:
-                        if (!rt_jit_visit_ploop_hint_op(ctx))
-                                return false;
-                        break;
-                case OP_TMPVAR_TYPE:
-                        if (!rt_jit_visit_tmpvar_type_op(ctx))
-                                return false;
-                        break;
-                case OP_MATERIALIZE_TYPE:
-                        if (!rt_jit_visit_materialize_type_metadata_op(ctx))
-                                return false;
-                        break;
-                case OP_SUBJNZ:
-                        if (!jit_visit_subjnz_op(ctx))
-                                return false;
-                        break;
-                case OP_VORI32X4I:
-                        if (!jit_visit_vori32x4i_op(ctx))
-                                return false;
-                        break;
-                case OP_VFMAF32X4:
-                        if (!jit_visit_vfmaf32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_IADD:
-                        if (!jit_visit_iadd_op(ctx))
-                                return false;
-                        break;
-                case OP_ISUB:
-                        if (!jit_visit_isub_op(ctx))
-                                return false;
-                        break;
-                case OP_IMUL:
-                        if (!jit_visit_imul_op(ctx))
-                                return false;
-                        break;
-                case OP_IDIV:
-                        if (!jit_visit_idiv_op(ctx))
-                                return false;
-                        break;
-                case OP_IMOD:
-                        if (!jit_visit_imod_op(ctx))
-                                return false;
-                        break;
-                case OP_IAND:
-                        if (!jit_visit_iand_op(ctx))
-                                return false;
-                        break;
-                case OP_IOR:
-                        if (!jit_visit_ior_op(ctx))
-                                return false;
-                        break;
-                case OP_IXOR:
-                        if (!jit_visit_ixor_op(ctx))
-                                return false;
-                        break;
-                case OP_ISHL:
-                        if (!jit_visit_ishl_op(ctx))
-                                return false;
-                        break;
-                case OP_ISHR:
-                        if (!jit_visit_ishr_op(ctx))
-                                return false;
-                        break;
-                case OP_ILT:
-                        if (!jit_visit_ilt_op(ctx))
-                                return false;
-                        break;
-                case OP_ILTE:
-                        if (!jit_visit_ilte_op(ctx))
-                                return false;
-                        break;
-                case OP_IGT:
-                        if (!jit_visit_igt_op(ctx))
-                                return false;
-                        break;
-                case OP_IGTE:
-                        if (!jit_visit_igte_op(ctx))
-                                return false;
-                        break;
-                case OP_FADD:
-                        if (!jit_visit_fadd_op(ctx))
-                                return false;
-                        break;
-                case OP_FSUB:
-                        if (!jit_visit_fsub_op(ctx))
-                                return false;
-                        break;
-                case OP_FMUL:
-                        if (!jit_visit_fmul_op(ctx))
-                                return false;
-                        break;
-                case OP_FDIV:
-                        if (!jit_visit_fdiv_op(ctx))
-                                return false;
-                        break;
-                case OP_FLT:
-                        if (!jit_visit_flt_op(ctx))
-                                return false;
-                        break;
-                case OP_FLTE:
-                        if (!jit_visit_flte_op(ctx))
-                                return false;
-                        break;
-                case OP_FGT:
-                        if (!jit_visit_fgt_op(ctx))
-                                return false;
-                        break;
-                case OP_FGTE:
-                        if (!jit_visit_fgte_op(ctx))
-                                return false;
-                        break;
-                case OP_IDIV_CHECKED:
-                        if (!jit_visit_idiv_checked_op(ctx))
-                                return false;
-                        break;
-                case OP_IMOD_CHECKED:
-                        if (!jit_visit_imod_checked_op(ctx))
-                                return false;
-                        break;
-                case OP_VLOADI32X4:
-                        if (!jit_visit_vloadi32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VSTOREI32X4:
-                        if (!jit_visit_vstorei32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VSPLATI32:
-                        if (!jit_visit_vsplati32_op(ctx))
-                                return false;
-                        break;
-                case OP_VGETLANEI32:
-                        if (!jit_visit_vgetlanei32_op(ctx))
-                                return false;
-                        break;
-                case OP_VMOV128:
-                        if (!jit_visit_vmov128_op(ctx))
-                                return false;
-                        break;
-                case OP_VADDI32X4:
-                        if (!jit_visit_vaddi32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VSUBI32X4:
-                        if (!jit_visit_vsubi32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VMULI32X4:
-                        if (!jit_visit_vmuli32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VAND128:
-                        if (!jit_visit_vand128_op(ctx))
-                                return false;
-                        break;
-                case OP_VOR128:
-                        if (!jit_visit_vor128_op(ctx))
-                                return false;
-                        break;
-                case OP_VXOR128:
-                        if (!jit_visit_vxor128_op(ctx))
-                                return false;
-                        break;
-                case OP_VSHLI32X4:
-                        if (!jit_visit_vshli32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VSHRI32X4:
-                        if (!jit_visit_vshri32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VLOADF32X4:
-                        if (!jit_visit_vloadf32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VSTOREF32X4:
-                        if (!jit_visit_vstoref32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VSPLATF32:
-                        if (!jit_visit_vsplatf32_op(ctx))
-                                return false;
-                        break;
-                case OP_VGETLANEF32:
-                        if (!jit_visit_vgetlanef32_op(ctx))
-                                return false;
-                        break;
-                case OP_VADDF32X4:
-                        if (!jit_visit_vaddf32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VSUBF32X4:
-                        if (!jit_visit_vsubf32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VMULF32X4:
-                        if (!jit_visit_vmulf32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VDIVF32X4:
-                        if (!jit_visit_vdivf32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VCVTI32F32X4:
-                        if (!jit_visit_vcvti32f32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VCVTF32I32X4:
-                        if (!jit_visit_vcvtf32i32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VMINS32X4:
-                        if (!jit_visit_vmins32x4_op(ctx))
-                                return false;
-                        break;
-                case OP_VMAXS32X4:
-                        if (!jit_visit_vmaxs32x4_op(ctx))
-                                return false;
-                        break;
+			break;
+		case OP_PBASE:
+			if (!jit_visit_pbase_op(ctx))
+				return false;
+			break;
+		case OP_PLEN:
+			if (!jit_visit_plen_op(ctx))
+				return false;
+			break;
+		case OP_PCHECK:
+			if (!jit_visit_pcheck_op(ctx))
+				return false;
+			break;
+		case OP_TYPEIS:
+			if (!jit_visit_typeis_op(ctx))
+				return false;
+			break;
+		case OP_PLOAD8U:
+			if (!jit_visit_pload8u_op(ctx))
+				return false;
+			break;
+		case OP_PSTORE8:
+			if (!jit_visit_pstore8_op(ctx))
+				return false;
+			break;
+		case OP_CHECKTYPE:
+			if (!jit_visit_checktype_op(ctx))
+				return false;
+			break;
+		case OP_PLOAD8S:
+			if (!jit_visit_pload8s_op(ctx))
+				return false;
+			break;
+		case OP_PLOAD16U:
+			if (!jit_visit_pload16u_op(ctx))
+				return false;
+			break;
+		case OP_PLOAD16S:
+			if (!jit_visit_pload16s_op(ctx))
+				return false;
+			break;
+		case OP_PLOAD32:
+			if (!jit_visit_pload32_op(ctx))
+				return false;
+			break;
+		case OP_PLOAD64:
+			if (!jit_visit_pload64_op(ctx))
+				return false;
+			break;
+		case OP_PSTORE16:
+			if (!jit_visit_pstore16_op(ctx))
+				return false;
+			break;
+		case OP_PSTORE32:
+			if (!jit_visit_pstore32_op(ctx))
+				return false;
+			break;
+		case OP_PSTORE64:
+			if (!jit_visit_pstore64_op(ctx))
+				return false;
+			break;
+		case OP_PLOADF32:
+			if (!jit_visit_ploadf32_op(ctx))
+				return false;
+			break;
+		case OP_PSTOREF32:
+			if (!jit_visit_pstoref32_op(ctx))
+				return false;
+			break;
+		case OP_VINDEX_HINT:
+			if (!jit_visit_vindex_hint_op(ctx))
+				return false;
+			break;
+		case OP_PLOOP_HINT:
+			if (!rt_jit_visit_ploop_hint_op(ctx))
+				return false;
+			break;
+		case OP_TMPVAR_TYPE:
+			if (!rt_jit_visit_tmpvar_type_op(ctx))
+				return false;
+			break;
+		case OP_MATERIALIZE_TYPE:
+			if (!rt_jit_visit_materialize_type_metadata_op(ctx))
+				return false;
+			break;
+		case OP_SUBJNZ:
+			if (!jit_visit_subjnz_op(ctx))
+				return false;
+			break;
+		case OP_VORI32X4I:
+			if (!jit_visit_vori32x4i_op(ctx))
+				return false;
+			break;
+		case OP_VFMAF32X4:
+			if (!jit_visit_vfmaf32x4_op(ctx))
+				return false;
+			break;
+		case OP_IADD:
+			if (!jit_visit_iadd_op(ctx))
+				return false;
+			break;
+		case OP_ISUB:
+			if (!jit_visit_isub_op(ctx))
+				return false;
+			break;
+		case OP_IMUL:
+			if (!jit_visit_imul_op(ctx))
+				return false;
+			break;
+		case OP_IDIV:
+			if (!jit_visit_idiv_op(ctx))
+				return false;
+			break;
+		case OP_IMOD:
+			if (!jit_visit_imod_op(ctx))
+				return false;
+			break;
+		case OP_IAND:
+			if (!jit_visit_iand_op(ctx))
+				return false;
+			break;
+		case OP_IOR:
+			if (!jit_visit_ior_op(ctx))
+				return false;
+			break;
+		case OP_IXOR:
+			if (!jit_visit_ixor_op(ctx))
+				return false;
+			break;
+		case OP_ISHL:
+			if (!jit_visit_ishl_op(ctx))
+				return false;
+			break;
+		case OP_ISHR:
+			if (!jit_visit_ishr_op(ctx))
+				return false;
+			break;
+		case OP_ILT:
+			if (!jit_visit_ilt_op(ctx))
+				return false;
+			break;
+		case OP_ILTE:
+			if (!jit_visit_ilte_op(ctx))
+				return false;
+			break;
+		case OP_IGT:
+			if (!jit_visit_igt_op(ctx))
+				return false;
+			break;
+		case OP_IGTE:
+			if (!jit_visit_igte_op(ctx))
+				return false;
+			break;
+		case OP_FADD:
+			if (!jit_visit_fadd_op(ctx))
+				return false;
+			break;
+		case OP_FSUB:
+			if (!jit_visit_fsub_op(ctx))
+				return false;
+			break;
+		case OP_FMUL:
+			if (!jit_visit_fmul_op(ctx))
+				return false;
+			break;
+		case OP_FDIV:
+			if (!jit_visit_fdiv_op(ctx))
+				return false;
+			break;
+		case OP_FLT:
+			if (!jit_visit_flt_op(ctx))
+				return false;
+			break;
+		case OP_FLTE:
+			if (!jit_visit_flte_op(ctx))
+				return false;
+			break;
+		case OP_FGT:
+			if (!jit_visit_fgt_op(ctx))
+				return false;
+			break;
+		case OP_FGTE:
+			if (!jit_visit_fgte_op(ctx))
+				return false;
+			break;
+		case OP_IDIV_CHECKED:
+			if (!jit_visit_idiv_checked_op(ctx))
+				return false;
+			break;
+		case OP_IMOD_CHECKED:
+			if (!jit_visit_imod_checked_op(ctx))
+				return false;
+			break;
+		case OP_VLOADI32X4:
+			if (!jit_visit_vloadi32x4_op(ctx))
+				return false;
+			break;
+		case OP_VSTOREI32X4:
+			if (!jit_visit_vstorei32x4_op(ctx))
+				return false;
+			break;
+		case OP_VSPLATI32:
+			if (!jit_visit_vsplati32_op(ctx))
+				return false;
+			break;
+		case OP_VGETLANEI32:
+			if (!jit_visit_vgetlanei32_op(ctx))
+				return false;
+			break;
+		case OP_VMOV128:
+			if (!jit_visit_vmov128_op(ctx))
+				return false;
+			break;
+		case OP_VADDI32X4:
+			if (!jit_visit_vaddi32x4_op(ctx))
+				return false;
+			break;
+		case OP_VSUBI32X4:
+			if (!jit_visit_vsubi32x4_op(ctx))
+				return false;
+			break;
+		case OP_VMULI32X4:
+			if (!jit_visit_vmuli32x4_op(ctx))
+				return false;
+			break;
+		case OP_VAND128:
+			if (!jit_visit_vand128_op(ctx))
+				return false;
+			break;
+		case OP_VOR128:
+			if (!jit_visit_vor128_op(ctx))
+				return false;
+			break;
+		case OP_VXOR128:
+			if (!jit_visit_vxor128_op(ctx))
+				return false;
+			break;
+		case OP_VSHLI32X4:
+			if (!jit_visit_vshli32x4_op(ctx))
+				return false;
+			break;
+		case OP_VSHRI32X4:
+			if (!jit_visit_vshri32x4_op(ctx))
+				return false;
+			break;
+		case OP_VLOADF32X4:
+			if (!jit_visit_vloadf32x4_op(ctx))
+				return false;
+			break;
+		case OP_VSTOREF32X4:
+			if (!jit_visit_vstoref32x4_op(ctx))
+				return false;
+			break;
+		case OP_VSPLATF32:
+			if (!jit_visit_vsplatf32_op(ctx))
+				return false;
+			break;
+		case OP_VGETLANEF32:
+			if (!jit_visit_vgetlanef32_op(ctx))
+				return false;
+			break;
+		case OP_VADDF32X4:
+			if (!jit_visit_vaddf32x4_op(ctx))
+				return false;
+			break;
+		case OP_VSUBF32X4:
+			if (!jit_visit_vsubf32x4_op(ctx))
+				return false;
+			break;
+		case OP_VMULF32X4:
+			if (!jit_visit_vmulf32x4_op(ctx))
+				return false;
+			break;
+		case OP_VDIVF32X4:
+			if (!jit_visit_vdivf32x4_op(ctx))
+				return false;
+			break;
+		case OP_VCVTI32F32X4:
+			if (!jit_visit_vcvti32f32x4_op(ctx))
+				return false;
+			break;
+		case OP_VCVTF32I32X4:
+			if (!jit_visit_vcvtf32i32x4_op(ctx))
+				return false;
+			break;
+		case OP_VMINS32X4:
+			if (!jit_visit_vmins32x4_op(ctx))
+				return false;
+			break;
+		case OP_VMAXS32X4:
+			if (!jit_visit_vmaxs32x4_op(ctx))
+				return false;
+			break;
 		default:
 			return false; /* interpreter fallback for newer bytecode */
 		}
@@ -4449,76 +4472,103 @@ jit_visit_bytecode(
 	return true;
 }
 
+/* Patch a recorded branch site to its resolved native code target. */
 static bool
 jit_patch_branch(
-    struct rt_jit_context *ctx,
-    int patch_index)
+	struct rt_jit_context *ctx,
+	int patch_index)
 {
 	uint32_t *target_code;
 	int offset;
 	int i;
+	bool force_long_branch;
 
+	/* Nothing to patch if no bytecode instructions were emitted. */
 	if (ctx->pc_entry_count == 0)
 		return true;
 
-	/* Search a code addr at lpc. */
+	/* Search for the native code address matching the target LPC. */
 	target_code = NULL;
 	for (i = 0; i < ctx->pc_entry_count; i++) {
 		if (ctx->pc_entry[i].lpc == ctx->branch_patch[patch_index].lpc) {
 			target_code = ctx->pc_entry[i].code;
 			break;
 		}
-
 	}
+
+	/* Reject a branch whose target LPC was not recorded. */
 	if (target_code == NULL) {
 		rt_error(ctx->env, N_TR("Branch target not found."));
 		return false;
 	}
 
-	/* Calc a branch offset. */
+	/* Calculate the PC-relative byte offset from the branch site. */
 	offset = (int)((intptr_t)target_code - (intptr_t)ctx->branch_patch[patch_index].code);
 
-	/* Set the assembler cursor. */
-	ctx->code = ctx->branch_patch[patch_index].code;
+	/* Select whether to force long branch sequences for diagnostics. */
+	force_long_branch = false;
+#ifdef DEBUG_DUMP
+	force_long_branch = true;
+#endif
+
 	/*
-	 * Assemble.  Conditional sites reserve three slots so a far
-	 * target can use inverted-branch + AUIPC/JALR (signed 32-bit
-	 * PC-relative reach).  Unconditional sites reserve two.
+	 * Assemble at the recorded branch site.  Conditional sites reserve
+	 * three slots so a far target can use inverted-branch + AUIPC/JALR
+	 * (signed 32-bit PC-relative reach).  Unconditional sites reserve two.
 	 */
+	ctx->code = ctx->branch_patch[patch_index].code;
 	if (ctx->branch_patch[patch_index].type == PATCH_JAL) {
-		if (getenv("NOCT_JIT_FORCE_LONG_BRANCH") == NULL &&
-		    offset >= -1048576 && offset <= 1048574) {
-			ASM { JAL(REG_ZERO, IMM21(offset)); }
-			if (!jit_put_word(ctx, 0x00000013)) return false;
-		} else if (!jit_put_far_jump(ctx, offset)) {
-			return false;
+		if (!force_long_branch &&
+		    offset >= -1048576 &&
+		    offset <= 1048574) {
+			ASM {
+				JAL	(REG_ZERO, IMM21(offset));
+			}
+			if (!jit_put_word(ctx, 0x00000013))
+				return false;
+		} else {
+			if (!jit_put_far_jump(ctx, offset))
+				return false;
 		}
 	} else if (ctx->branch_patch[patch_index].type == PATCH_BEQ) {
-		if (getenv("NOCT_JIT_FORCE_LONG_BRANCH") == NULL &&
-		    offset >= -4096 && offset <= 4094) {
+		if (!force_long_branch &&
+		    offset >= -4096 &&
+		    offset <= 4094) {
 			ASM {
 				BEQ	(REG_T0, REG_T1, IMM13(offset));
 			}
-			if (!jit_put_word(ctx, 0x00000013)) return false;
-			if (!jit_put_word(ctx, 0x00000013)) return false;
+			if (!jit_put_word(ctx, 0x00000013))
+				return false;
+			if (!jit_put_word(ctx, 0x00000013))
+				return false;
 		} else {
-			ASM { BNE(REG_T0, REG_T1, IMM13(12)); }
-			if (!jit_put_far_jump(ctx, offset - 4)) return false;
+			ASM {
+				BNE	(REG_T0, REG_T1, IMM13(12));
+			}
+			if (!jit_put_far_jump(ctx, offset - 4))
+				return false;
 		}
 	} else if (ctx->branch_patch[patch_index].type == PATCH_BNE) {
-		if (getenv("NOCT_JIT_FORCE_LONG_BRANCH") == NULL &&
-		    offset >= -4096 && offset <= 4094) {
+		if (!force_long_branch &&
+		    offset >= -4096 &&
+		    offset <= 4094) {
 			ASM {
 				BNE	(REG_T0, REG_T1, IMM13(offset));
 			}
-			if (!jit_put_word(ctx, 0x00000013)) return false;
-			if (!jit_put_word(ctx, 0x00000013)) return false;
+			if (!jit_put_word(ctx, 0x00000013))
+				return false;
+			if (!jit_put_word(ctx, 0x00000013))
+				return false;
 		} else {
-			ASM { BEQ(REG_T0, REG_T1, IMM13(12)); }
-			if (!jit_put_far_jump(ctx, offset - 4)) return false;
+			ASM {
+				BEQ	(REG_T0, REG_T1, IMM13(12));
+			}
+			if (!jit_put_far_jump(ctx, offset - 4))
+				return false;
 		}
 	}
 
+	/* Succeeded: branch patch applied. */
 	return true;
 }
 

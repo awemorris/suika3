@@ -41,17 +41,50 @@
 #define NEVER_COME_HERE		0
 #define PINNED_VAR_NOT_FOUND	0
 
+/* Initial capacity of the global variable hash table. */
+#define GLOBAL_START_SIZE	2
+
+/* Synchronization helpers for the global variable table. */
+#if !defined(NOCT_USE_MULTITHREAD)
+
+#define ACQUIRE_GLOBAL()
+#define RELEASE_GLOBAL()
+
+#else
+
+#define ACQUIRE_GLOBAL()								\
+	do {										\
+		int old;								\
+											\
+		while (1) {								\
+			old = atomic_fetch_add_acquire_int(				\
+				&env->vm->global_var_counter, 1);			\
+			if (old == 0)							\
+				break;							\
+			atomic_fetch_sub_release_int(					\
+				&env->vm->global_var_counter, 1);			\
+		}									\
+	} while (0)
+
+#define RELEASE_GLOBAL()								\
+	do {										\
+		atomic_fetch_sub_release_int(&env->vm->global_var_counter, 1);		\
+	} while (0)
+
+#endif
+
 /* Forward declarations. */
-static void rt_free_func(struct rt_env *rt, struct rt_func *func);
+static void rt_free_func(struct rt_env *env, struct rt_func *func);
+static bool rt_enter_frame(struct rt_env *env, struct rt_func *func);
+static void rt_leave_frame(struct rt_env *env);
+static struct rt_dict *rt_get_latest_dict(struct rt_env *env, struct rt_value *dict);
+static bool rt_init_global(struct rt_env *env);
+static void rt_cleanup_global(struct rt_env *env);
+static bool rt_expand_global(struct rt_env *env);
 static bool rt_validate_lir(const struct lir_func *function);
 static void rt_set_error_file(struct rt_env *env, const char *file_name);
 static bool rt_register_lir(struct rt_env *env, const struct lir_func *lir);
 static void rt_cleanup_lir_array(uint32_t function_count, struct lir_func *function[]);
-static bool rt_enter_frame(struct rt_env *env, struct rt_func *func);
-static void rt_leave_frame(struct rt_env *env);
-static bool rt_init_global(struct rt_env *env);
-static void rt_cleanup_global(struct rt_env *env);
-static bool rt_expand_global(struct rt_env *env);
 #if defined(NOCT_USE_JIT)
 static void rt_report_jit_result(struct rt_func *func, bool success, const char *reason);
 static void rt_report_jit_lifecycle(const char *operation, bool success);
@@ -64,7 +97,7 @@ static bool rt_commit_jit(struct rt_env *env);
  */
 
 /*
- * Create a virtual machine.
+ * Creates a virtual machine and its default execution environment.
  */
 bool
 rt_create_vm(
@@ -72,51 +105,56 @@ rt_create_vm(
 	struct rt_env **default_env,
 	struct rt_config *config)
 {
+	/* Clears the output pointers before allocation. */
 	*vm = NULL;
 	*default_env = NULL;
 
-	/* Allocate a struct rt_vm. */
+	/* Allocates the virtual machine descriptor. */
 	*vm = noct_malloc(sizeof(struct rt_vm));
 	if (*vm == NULL) {
 		*default_env = NULL;
 		return false;
 	}
+
 	memset(*vm, 0, sizeof(struct rt_vm));
 
-	/* Copy the config if specified. */
-	if (config != NULL)
+	/* Copies the caller configuration or applies defaults. */
+	if (config != NULL) {
 		memcpy(&(*vm)->config, config, sizeof(struct rt_config));
-	else
+	} else {
 		noct_set_default_config(&(*vm)->config);
+	}
 
-	/* Allocate a struct rt_env. */
+	/* Allocates the default thread environment. */
 	*default_env = noct_malloc(sizeof(struct rt_env));
 	if (*default_env == NULL) {
 		noct_free(*vm);
 		*vm = NULL;
 		return false;
 	}
+
 	memset(*default_env, 0, sizeof(struct rt_env));
 	(*default_env)->vm = *vm;
 	(*vm)->env_list = *default_env;
-	/* Enter the initial stack frame. */
+
+	/* Initializes the root stack frame for the default environment. */
 	(*default_env)->cur_frame_index = 0;
 	(*default_env)->frame = &(*default_env)->frame_alloc[0];
 	(*default_env)->frame->tmpvar = &(*default_env)->frame->tmpvar_alloc[0];
 	(*default_env)->frame->tmpvar_size = RT_TMPVAR_MAX;
 	memset((*default_env)->frame->tmpvar, 0, sizeof(struct rt_value) * RT_TMPVAR_MAX);
 
-	/* Initialize for GC. */
+	/* Registers the default environment with the object model. */
 	om_init_env(*default_env);
 
-	/* Initialize the global variables. */
+	/* Initializes the global variable table. */
 	if (!rt_init_global(*default_env)) {
 		noct_free(*default_env);
 		noct_free(*vm);
 		return false;
 	}
 
-	/* Initialize the garbage collector. */
+	/* Initializes the garbage collector. */
 	if (!rt_gc_init(*vm)) {
 		rt_cleanup_global(*default_env);
 		noct_free(*default_env);
@@ -124,7 +162,7 @@ rt_create_vm(
 		return false;
 	}
 
-	/* Register the intrinsics. */
+	/* Registers the built-in intrinsic functions. */
 	if (!rt_register_intrinsics(*default_env)) {
 		rt_cleanup_global(*default_env);
 		rt_gc_cleanup(*vm);
@@ -132,11 +170,13 @@ rt_create_vm(
 		noct_free(*vm);
 		return false;
 	}
+
+	/* Succeeded: the VM and default environment are ready. */
 	return true;
 }
 
 /*
- * Destroy a virtual machine.
+ * Destroys a virtual machine and all owned runtime resources.
  */
 bool
 rt_destroy_vm(
@@ -150,19 +190,21 @@ rt_destroy_vm(
 
 	jit_cleanup_succeeded = true;
 
-	/* Free the JIT region. */
 #if defined(NOCT_USE_JIT)
-	if (vm->config.jit_enable && !jit_free(vm->env_list))
-		jit_cleanup_succeeded = false;
+	/* Releases the JIT code region when JIT execution was enabled. */
+	if (vm->config.jit_enable) {
+		if (!jit_free(vm->env_list))
+			jit_cleanup_succeeded = false;
+	}
 #endif
 
-	/* Free global variables. */
+	/* Releases the global variable table. */
 	rt_cleanup_global(vm->env_list);
 
-	/* Cleanup the garbage collector. */
+	/* Releases garbage-collected heap objects. */
 	rt_gc_cleanup(vm);
 
-	/* Free functions. */
+	/* Frees every registered function descriptor. */
 	func = vm->func_list;
 	while (func != NULL) {
 		next_func = func->next;
@@ -170,7 +212,7 @@ rt_destroy_vm(
 		func = next_func;
 	}
 
-	/* Free thread environments. */
+	/* Frees every thread environment linked to the VM. */
 	env = vm->env_list;
 	while (env != NULL) {
 		next_env = env->next;
@@ -179,51 +221,24 @@ rt_destroy_vm(
 	}
 
 #if defined(NOCT_USE_JIT)
+	/* Reports the JIT teardown status when diagnostics are enabled. */
 	if (vm->config.jit_enable)
 		rt_report_jit_lifecycle("destroy", jit_cleanup_succeeded);
 #endif
 
+	/* Releases the virtual machine descriptor. */
 	noct_free(vm);
 
-	return jit_cleanup_succeeded;
-}
+	/* Reports whether JIT teardown failed. */
+	if (!jit_cleanup_succeeded)
+		return false;
 
-/* Free a function. */
-static void
-rt_free_func(
-	struct rt_env *env,
-	struct rt_func *func)
-{
-	int i;
-
-	UNUSED_PARAMETER(env);
-
-	noct_free(func->name);
-	func->name = NULL;
-
-	/* Release every possibly constructed parameter name. */
-	for (i = 0; i < NOCT_ARG_MAX; i++) {
-		if (func->param_name[i] != NULL) {
-			noct_free(func->param_name[i]);
-			func->param_name[i] = NULL;
-		}
-	}
-	noct_free(func->file_name);
-	noct_free(func->bytecode);
-#if defined(NOCT_USE_OPTIMIZER)
-	fast_info_free(func->fast_info);
-#endif
-
-#if defined(NOCT_USE_JIT)
-	if (func->jit_code != NULL)
-		func->jit_code = NULL;
-#endif
-
-	noct_free(func);
+	/* Succeeded: all VM resources were released cleanly. */
+	return true;
 }
 
 /*
- * Create an environment for a secondary thread.
+ * Creates an execution environment for a secondary thread.
  */
 #if defined(NOCT_USE_MULTITHREAD)
 bool
@@ -236,28 +251,36 @@ rt_create_thread_env(
 
 	vm = prev_env->vm;
 
-	/* Reuse a parked environment when possible. */
+	/* Reuses a parked environment from the free list when available. */
 	atomic_spin_lock(&vm->env_free_lock);
+
 	env = vm->env_free_list;
 	if (env != NULL)
 		vm->env_free_list = env->free_next;
+
 	atomic_spin_unlock(&vm->env_free_lock);
 
+	/* Allocates a new environment or clears the reused one. */
 	if (env == NULL) {
+		/* Allocates a zero-initialized environment descriptor. */
 		env = noct_calloc(1, sizeof(struct rt_env));
 		if (env == NULL) {
 			rt_out_of_memory(prev_env);
 			return false;
 		}
+
 		env->vm = vm;
 		env->cur_frame_index = 0;
 		env->frame = &env->frame_alloc[0];
 		env->frame->tmpvar = &env->frame->tmpvar_alloc[0];
 		env->frame->tmpvar_size = RT_TMPVAR_MAX;
 
+		/* Links the new environment into the VM's environment list. */
 		atomic_spin_lock(&vm->env_free_lock);
+
 		env->next = vm->env_list;
 		vm->env_list = env;
+
 		atomic_spin_unlock(&vm->env_free_lock);
 	} else {
 		env->file_name[0] = '\0';
@@ -265,14 +288,16 @@ rt_create_thread_env(
 		env->free_next = NULL;
 	}
 
-	/* Succeeded. The env is parked until rt_attach_thread_env(). */
+	/* Succeeded: the environment is parked until rt_attach_thread_env(). */
 	*new_env = env;
 
 	return true;
 }
 #endif
 
-/* Adopt an environment in the current thread. */
+/*
+ * Adopts an execution environment in the current thread.
+ */
 #if defined(NOCT_USE_MULTITHREAD)
 void
 rt_attach_thread_env(
@@ -283,7 +308,7 @@ rt_attach_thread_env(
 #endif
 
 /*
- * Release an environment.
+ * Releases a secondary thread environment back to the free list.
  */
 #if defined(NOCT_USE_MULTITHREAD)
 void
@@ -294,15 +319,20 @@ rt_release_thread_env(
 
 	assert(env != NULL);
 
+	/* Parks the environment on the VM's free list. */
 	vm = env->vm;
 	atomic_spin_lock(&vm->env_free_lock);
+
 	env->free_next = vm->env_free_list;
 	vm->env_free_list = env;
+
 	atomic_spin_unlock(&vm->env_free_lock);
 }
 #endif
 
-/* Detach the current thread's environment for later reuse. */
+/*
+ * Detaches the current thread's environment for later reuse.
+ */
 #if defined(NOCT_USE_MULTITHREAD)
 void
 rt_detach_thread_env(
@@ -312,6 +342,7 @@ rt_detach_thread_env(
 
 	assert(env != NULL);
 
+	/* Resets the root frame so no stale GC roots remain. */
 	vm = env->vm;
 	env->cur_frame_index = 0;
 	env->frame = &env->frame_alloc[0];
@@ -320,11 +351,15 @@ rt_detach_thread_env(
 	env->frame->pinned_count = 0;
 	memset(env->frame->tmpvar_alloc, 0, sizeof(env->frame->tmpvar_alloc));
 
+	/* Leaves the GC active-thread set before parking the environment. */
 	om_enter_blocking(env);
 
+	/* Parks the environment on the VM's free list. */
 	atomic_spin_lock(&vm->env_free_lock);
+
 	env->free_next = vm->env_free_list;
 	vm->env_free_list = env;
+
 	atomic_spin_unlock(&vm->env_free_lock);
 }
 #endif
@@ -334,7 +369,7 @@ rt_detach_thread_env(
  */
 
 /*
- * Register functions from one source text.
+ * Registers functions from one source text.
  *
  * This function deliberately does not resolve require declarations.  A host
  * that owns a module system registers dependencies before registering this
@@ -355,6 +390,7 @@ rt_register_source(
 	uint32_t function_count;
 	uint32_t i;
 	int error_line;
+	bool ok;
 
 	/* Rejects an invalid source registration request. */
 	if (env == NULL ||
@@ -363,7 +399,8 @@ rt_register_source(
 		return false;
 
 	/* Builds the source AST. */
-	if (!ast_build(file_name, source_text)) {
+	ok = ast_build(file_name, source_text);
+	if (!ok) {
 		/* Captures the AST diagnostic before releasing its storage. */
 		error_file = ast_get_file_name();
 		error_message = ast_get_error_message();
@@ -380,7 +417,8 @@ rt_register_source(
 	}
 
 	/* Builds the source HIR. */
-	if (!hir_build()) {
+	ok = hir_build();
+	if (!ok) {
 		/* Captures the HIR diagnostic before releasing its storage. */
 		error_file = hir_get_file_name();
 		error_message = hir_get_error_message();
@@ -404,9 +442,7 @@ rt_register_source(
 	function_count = hir_get_function_count();
 	function = NULL;
 	if (function_count != 0) {
-		function = noct_calloc(
-			(size_t)function_count,
-			sizeof(*function));
+		function = noct_calloc((size_t)function_count, sizeof(*function));
 		if (function == NULL) {
 			rt_out_of_memory(env);
 			hir_cleanup();
@@ -423,18 +459,17 @@ rt_register_source(
 		hir_function = hir_get_function(i);
 
 		/* Optimizes the current HIR function. */
-		if (!hir_optimize_func(
-			hir_function,
-			env->vm->config.optimize_level,
-			env->vm->config.simd_info,
+		ok = hir_optimize_func(hir_function,
+				       env->vm->config.optimize_level,
+				       env->vm->config.simd_info,
 #if defined(NOCT_USE_ACCEL)
-			(bool (*)(struct hir_block *, void *))
-				env->vm->accel_optimize_func,
-			env->vm->accel_optimize_userdata)) {
+				       (bool (*)(struct hir_block *, void *))env->vm->accel_optimize_func,
+				       env->vm->accel_optimize_userdata);
 #else
-			NULL,
-			NULL)) {
+				       NULL,
+				       NULL);
 #endif
+		if (!ok) {
 			/* Captures the optimizer diagnostic. */
 			error_file = hir_get_file_name();
 			error_message = hir_get_error_message();
@@ -453,7 +488,8 @@ rt_register_source(
 
 		/* Builds and detaches the current LIR function. */
 		lir_function = NULL;
-		if (!lir_build(hir_function, &lir_function)) {
+		ok = lir_build(hir_function, &lir_function);
+		if (!ok) {
 			/* Captures the LIR diagnostic. */
 			error_file = lir_get_file_name();
 			error_message = lir_get_error_message();
@@ -469,6 +505,7 @@ rt_register_source(
 			hir_cleanup();
 			return false;
 		}
+
 		function[i] = lir_function;
 	}
 
@@ -510,12 +547,12 @@ rt_register_source(
 		memset(&initializer_result, 0, sizeof(initializer_result));
 
 		/* Calls the current initializer. */
-		if (!rt_call_with_name(
-			env,
-			function[i]->func_name,
-			0,
-			NULL,
-			&initializer_result)) {
+		ok = rt_call_with_name(env,
+				       function[i]->func_name,
+				       0,
+				       NULL,
+				       &initializer_result);
+		if (!ok) {
 			rt_cleanup_lir_array(function_count, function);
 			return false;
 		}
@@ -524,12 +561,12 @@ rt_register_source(
 	/* Releases all detached LIR functions. */
 	rt_cleanup_lir_array(function_count, function);
 
-	/* Reports a successful source registration. */
+	/* Succeeded: all functions in the source unit are registered. */
 	return true;
 }
 
 /*
- * Register an inspected, file-independent array of LIR descriptors.
+ * Registers an inspected, file-independent array of LIR descriptors.
  *
  * Serialized containers are parsed by the owning host.  The data pointer
  * here refers to a contiguous array of struct lir_func whose pointed-to
@@ -546,6 +583,7 @@ rt_register_bytecode(
 	size_t descriptor_count;
 	uint32_t function_count;
 	uint32_t i;
+	bool ok;
 
 	/* Rejects missing bytecode registration data. */
 	if (env == NULL ||
@@ -596,17 +634,16 @@ rt_register_bytecode(
 		memset(&initializer_result, 0, sizeof(initializer_result));
 
 		/* Calls the current initializer. */
-		if (!rt_call_with_name(
-			env,
-			function[i].func_name,
-			0,
-			NULL,
-			&initializer_result)) {
+		ok = rt_call_with_name(env,
+				       function[i].func_name,
+				       0,
+				       NULL,
+				       &initializer_result);
+		if (!ok)
 			return false;
-		}
 	}
 
-	/* Reports a successful bytecode registration. */
+	/* Succeeded: all bytecode functions are registered. */
 	return true;
 }
 
@@ -702,7 +739,7 @@ rt_register_cfunc(
 	if (ret_func != NULL)
 		*ret_func = func;
 
-	/* Reports a successful native function registration. */
+	/* Succeeded: the native function is published. */
 	return true;
 }
 
@@ -711,7 +748,7 @@ rt_register_cfunc(
  */
 
 /*
- * Call a function with a name.
+ * Calls a function resolved by its global name.
  */
 bool
 rt_call_with_name(
@@ -723,39 +760,42 @@ rt_call_with_name(
 {
 	struct rt_value global;
 	struct rt_func *func;
-	bool func_ok;
+	bool found;
+	bool ok;
 
-	/* Search a function. */
-	func_ok = false;
-	do {
-		if (!rt_check_global(env, func_name))
-			break;
+	/* Looks up the target symbol in the global table. */
+	found = rt_check_global(env, func_name);
+	if (!found) {
+		noct_error(env, N_TR("Cannot find function %s."), func_name);
+		return false;
+	}
 
-		if (!rt_get_global(env, func_name, &global))
-			break;
+	/* Loads the global value for the function name. */
+	ok = rt_get_global(env, func_name, &global);
+	if (!ok) {
+		noct_error(env, N_TR("Cannot find function %s."), func_name);
+		return false;
+	}
 
-		if (global.type != NOCT_VALUE_FUNC)
-			break;
-
-		func_ok = true;
-	} while (0);
-
-	if (!func_ok) {
+	/* Rejects non-function globals. */
+	if (global.type != NOCT_VALUE_FUNC) {
 		noct_error(env, N_TR("Cannot find function %s."), func_name);
 		return false;
 	}
 
 	func = global.val.func;
 
-	/* Call. */
-	if (!rt_call(env, func, arg_count, arg, ret))
+	/* Invokes the resolved function. */
+	ok = rt_call(env, func, arg_count, arg, ret);
+	if (!ok)
 		return false;
 
+	/* Succeeded: the callee completed normally. */
 	return true;
 }
 
 /*
- * Call a function.
+ * Calls a runtime function with the given arguments.
  */
 bool
 rt_call(
@@ -767,13 +807,15 @@ rt_call(
 {
 	char old_file_name[256];
 	uint32_t i;
+	bool ok;
 
+	/* Rejects an argument count mismatch before entering a frame. */
 	if (arg_count != func->param_count) {
 		noct_error(env, N_TR("%s(): Function arguments not match."), func->name);
 		return false;
 	}
 
-	/* Allocate a frame for this call. */
+	/* Allocates a calling frame for this invocation. */
 	if (!rt_enter_frame(env, func))
 		return false;
 
@@ -786,58 +828,44 @@ rt_call(
 	 * the real call depth.
 	 */
 
-	/* Pass the args. */
+	/* Copies the call arguments into the frame's temporary slots. */
 	for (i = 0; i < arg_count; i++)
 		env->frame->tmpvar[i] = arg[i];
 
 #if defined(NOCT_USE_MULTITHREAD)
-	/* Make a safepoint. */
+	/* Polls for a GC safepoint after arguments are rooted. */
 	om_safepoint(env);
 #endif
 
-	/* Validate a fast entry only after its arguments are rooted. */
 #if defined(NOCT_USE_OPTIMIZER)
+	/* Validates a fast entry only after its arguments are rooted. */
 	if (func->is_fast) {
-		if (!fast_check_runtime_call(env, func, arg_count)) {
+		ok = fast_check_runtime_call(env, func, arg_count);
+		if (!ok) {
 			rt_leave_frame(env);
 			return false;
 		}
 	}
 #endif
 
-	/* Run. */
+	/* Dispatches to either a native C callback or a Noct function body. */
 	if (func->cfunc != NULL) {
-		/*
-		 * Call an intrinsic or an FFI function implemented in C.
-		 */
-		if (!func->cfunc(env)) {
+		/* Calls an intrinsic or FFI function implemented in C. */
+		ok = func->cfunc(env);
+		if (!ok) {
 			rt_leave_frame(env);
 			return false;
 		}
 	} else {
-		/*
-		 * Call a Noct world function.
-		 */
-
-		/* Backup the old file name from the env. */
+		/* Saves the caller's source file name across the Noct call. */
 		strncpy(old_file_name, env->file_name, sizeof(old_file_name) - 1);
-
-		/* Copy the new file name to the env. */
 		strncpy(env->file_name, env->frame->func->file_name, sizeof(env->file_name) - 1);
 
 #if defined(NOCT_USE_JIT)
+		/* Dispatches to JIT-compiled code when available. */
 		if (func->jit_code != NULL) {
-			/*
-			 * The function has a JIT-generated code. Call it.
-			 */
-			if (getenv("NOCT_JIT_DEBUG") != NULL)
-				fprintf(stderr, "noct-jit: %s: native-entry\n",
-					func->name);
-			if (!func->jit_code(env)) {
-				/*
-				 * Native code returned false.
-				 * Restore the old file name and exit with false.
-				 */
+			ok = func->jit_code(env);
+			if (!ok) {
 				strncpy(env->file_name, old_file_name, sizeof(env->file_name) - 1);
 				rt_leave_frame(env);
 				return false;
@@ -845,77 +873,28 @@ rt_call(
 		} else
 #endif
 		{
-			/*
-			 * No JIT-generated code. Call the bytecode interpreter.
-			 */
-			if (!rt_visit_bytecode(env, func)) {
-				/*
-				 * Interpreter returned false.
-				 * Restore the old file name and exit with false.
-				 */
+			/* Falls back to the bytecode interpreter. */
+			ok = rt_visit_bytecode(env, func);
+			if (!ok) {
 				strncpy(env->file_name, old_file_name, sizeof(env->file_name) - 1);
 				rt_leave_frame(env);
 				return false;
 			}
 		}
 
-		/* Restore the old file name. */
+		/* Restores the caller's source file name. */
 		strncpy(env->file_name, old_file_name, sizeof(env->file_name) - 1);
 	}
 
-	/* Get a return value. */
+	/* Stores the return value if the caller requested one. */
 	if (ret != NULL)
 		*ret = env->frame->tmpvar[0];
 
-	/* Succeeded. */
+	/* Pops the calling frame before returning. */
 	rt_leave_frame(env);
 
+	/* Succeeded: the call completed and the return value is stored. */
 	return true;
-}
-
-/* Enter a new calling frame. */
-static bool
-rt_enter_frame(
-	struct rt_env *env,
-	struct rt_func *func)
-{
-	struct rt_frame *frame;
-
-	/*
-	 * Check before incrementing so the frame index stays valid when
-	 * the stack is full: the caller's error path still unwinds
-	 * against its own (unchanged) frame.
-	 */
-	if (env->cur_frame_index + 1 >= RT_FRAME_MAX) {
-		rt_error(env, N_TR("Stack overflow."));
-		return false;
-	}
-	env->cur_frame_index++;
-
-	frame = &env->frame_alloc[env->cur_frame_index];
-	env->frame = frame;
-	frame->func = func;
-	frame->tmpvar = &frame->tmpvar_alloc[0];
-	frame->tmpvar_size = func->tmpvar_size;
-	frame->pinned_count = 0;
-
-	/* We can't remove this due to GC. */
-	memset(frame->tmpvar, 0, sizeof(struct rt_value) * (size_t)frame->tmpvar_size);
-
-	return true;
-}
-
-/* Leave the current calling frame. */
-static void
-rt_leave_frame(
-	struct rt_env *env)
-{
-	if (--env->cur_frame_index < 0) {
-		rt_error(env, N_TR("Stack underflow."));
-		abort();
-	}
-
-	env->frame = &env->frame_alloc[env->cur_frame_index];
 }
 
 /*
@@ -923,7 +902,7 @@ rt_leave_frame(
  */
 
 /*
- * Make a string value.
+ * Makes a string value from a NUL-terminated C string.
  */
 bool
 rt_make_string(
@@ -933,29 +912,35 @@ rt_make_string(
 {
 	size_t len;
 	uint32_t hash;
+	bool ok;
 
-	len = strlen(data) + 1; /* Including NUL. */
+	/* Computes the byte length including the NUL terminator. */
+	len = strlen(data) + 1;
 	hash = 0;
-	if (!rt_make_string_with_hash(env, val, data, len, hash))
+
+	/* Allocates and populates the string value. */
+	ok = rt_make_string_with_hash(env, val, data, len, hash);
+	if (!ok)
 		return false;
 
+	/* Succeeded: the string value is initialized. */
 	return true;
 }
 
 /*
- * Make a string value. (hash version)
+ * Makes a string value using a caller-supplied length and hash.
  */
 bool
 rt_make_string_with_hash(
 	struct rt_env *env,
 	struct rt_value *val,
 	const char *data,
-	size_t len,		/* Including NUL */
+	size_t len,
 	uint32_t hash)
 {
 	struct rt_string *rts;
 
-	/* Allocate a string. */
+	/* Allocates the GC-managed string object. */
 	rts = rt_gc_alloc_string(env, data, len, hash);
 	if (rts == NULL) {
 		rt_out_of_memory(env);
@@ -967,41 +952,48 @@ rt_make_string_with_hash(
 	 * in other threads.
 	 */
 
-	/* Setup a value. */
+	/* Initializes the value slot with the allocated string. */
 	val->type = NOCT_VALUE_STRING;
 	val->val.str = rts;
 
+	/* Succeeded: the string value is ready. */
 	return true;
 }
 
 /*
- * Cache the hash of a string.
+ * Caches the FNV-1a hash on a string object if not yet computed.
  */
 void
 rt_cache_string_hash(
 	struct rt_string *rts)
 {
+	/* Computes and stores the hash only on the first request. */
 	if (rts->hash == 0)
 		rts->hash = noct_string_hash(rts->data);
 }
 
 /*
- * Get a string hash. (FNV-1a)
+ * Computes the FNV-1a hash of a NUL-terminated string.
  */
 uint32_t
 rt_string_hash(
 	const char *s)
 {
-	uint32_t hash = 2166136261u;
+	uint32_t hash;
+
+	/* Folds each byte into the 32-bit FNV-1a accumulator. */
+	hash = 2166136261u;
 	while (*s) {
 		hash ^= (uint8_t)*s++;
 		hash *= 16777619u;
 	}
+
+	/* Succeeded: returns the computed 32-bit hash. */
 	return hash;
 }
 
 /*
- * Get a string hash and a length. (FNV-1a)
+ * Computes the FNV-1a hash and byte length of a NUL-terminated string.
  */
 void
 rt_string_hash_and_len(
@@ -1009,6 +1001,7 @@ rt_string_hash_and_len(
 	uint32_t *hash,
 	uint32_t *len)
 {
+	/* Folds each byte into the hash while counting characters. */
 	*len = 0;
 	*hash = 2166136261u;
 	while (*s) {
@@ -1023,22 +1016,23 @@ rt_string_hash_and_len(
  */
 
 /*
- * Make an empty array.
+ * Makes an empty array value.
  */
 bool
 rt_make_empty_array(
 	struct rt_env *env,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates array creation to the object model. */
 	if (!om_make_array(env, val))
 		return false;
 
+	/* Succeeded: an empty array is stored in val. */
 	return true;
 }
 
 /*
- * Get the size of an array.
+ * Gets the element count of an array.
  */
 bool
 rt_get_array_size(
@@ -1046,15 +1040,16 @@ rt_get_array_size(
 	struct rt_value *arr,
 	size_t *size)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates size lookup to the object model. */
 	if (!om_get_array_size(env, arr, size))
 		return false;
 
+	/* Succeeded: the array size is stored in *size. */
 	return true;
 }
 
 /*
- * Retrieves an array element.
+ * Retrieves an array element at the given index.
  */
 bool
 rt_get_array_elem(
@@ -1063,15 +1058,16 @@ rt_get_array_elem(
 	size_t index,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates element read to the object model. */
 	if (!om_read_array(env, arr, index, val))
 		return false;
 
+	/* Succeeded: the element is stored in val. */
 	return true;
 }
 
 /*
- * Stores an value to an array.
+ * Stores a value into an array at the given index.
  */
 bool
 rt_set_array_elem(
@@ -1080,15 +1076,16 @@ rt_set_array_elem(
 	size_t index,
 	NoctValue *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates element write to the object model. */
 	if (!om_write_array(env, arr, index, val))
 		return false;
 
+	/* Succeeded: the element was updated. */
 	return true;
 }
 
 /*
- * Resizes an array.
+ * Resizes an array to the specified element count.
  */
 bool
 rt_resize_array(
@@ -1096,15 +1093,16 @@ rt_resize_array(
 	struct rt_value *arr,
 	size_t size)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates array resize to the object model. */
 	if (!om_resize_array(env, arr, size))
 		return false;
 
+	/* Succeeded: the array has the requested size. */
 	return true;
 }
 
 /*
- * Make a shallow copy of an array.
+ * Makes a shallow copy of an array.
  */
 bool
 rt_make_array_copy(
@@ -1112,30 +1110,32 @@ rt_make_array_copy(
 	struct rt_value *dst,
 	struct rt_value *src)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates array copy to the object model. */
 	if (!om_copy_array(env, dst, src))
 		return false;
 
+	/* Succeeded: the copied array is stored in dst. */
 	return true;
 }
 
 /*
- * Make an empty dictionary.
+ * Makes an empty dictionary value.
  */
 bool
 rt_make_empty_dict(
 	struct rt_env *env,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates dictionary creation to the object model. */
 	if (!om_make_dict(env, val))
 		return false;
 
+	/* Succeeded: an empty dictionary is stored in val. */
 	return true;
 }
 
 /*
- * Get the size of a dictionary.
+ * Gets the number of entries in a dictionary.
  */
 bool
 rt_get_dict_size(
@@ -1143,15 +1143,16 @@ rt_get_dict_size(
 	struct rt_value *dict,
 	size_t *size)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates size lookup to the object model. */
 	if (!om_get_dict_size(env, dict, size))
 		return false;
 
+	/* Succeeded: the dictionary size is stored in *size. */
 	return true;
 }
 
 /*
- * Get the allocation size of a dictionary.
+ * Gets the backing allocation capacity of a dictionary.
  */
 bool
 rt_get_dict_alloc_size(
@@ -1159,10 +1160,11 @@ rt_get_dict_alloc_size(
 	struct rt_value *dict,
 	size_t *size)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates capacity lookup to the object model. */
 	if (!om_get_dict_alloc_size(env, dict, size))
 		return false;
 
+	/* Succeeded: the allocation size is stored in *size. */
 	return true;
 }
 
@@ -1176,15 +1178,16 @@ rt_check_dict_key(
 	struct rt_value *key,
 	bool *ret)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates key lookup to the object model. */
 	if (!om_check_dict_key(env, dict, key, ret))
 		return false;
 
+	/* Succeeded: the membership result is stored in *ret. */
 	return true;
 }
 
 /*
- * Checks if a key exists in a dictionary.
+ * Checks if a C-string key exists in a dictionary.
  */
 bool
 rt_check_dict_key_cstr(
@@ -1195,30 +1198,36 @@ rt_check_dict_key_cstr(
 {
 	struct rt_value key_val;
 
+	/* Pins a temporary slot so the allocated string key stays rooted. */
 	key_val.type = NOCT_VALUE_INT;
 	key_val.val.i = 0;
-	if (env->frame != NULL)
+	if (env->frame != NULL) {
 		rt_pin_local(env, &key_val);
-	else
+	} else {
 		rt_pin_global(env, &key_val);
+	}
 
+	/* Creates a runtime string for the C-string key. */
 	if (!rt_make_string(env, &key_val, key))
 		return false;
 
-	/* Delegate to the object model implementation. */
+	/* Delegates key lookup to the object model. */
 	if (!om_check_dict_key(env, dict, &key_val, ret))
 		return false;
-		
-	if (env->frame != NULL)
+
+	/* Unpins the temporary key slot. */
+	if (env->frame != NULL) {
 		rt_unpin_local(env, &key_val);
-	else
+	} else {
 		rt_unpin_global(env, &key_val);
-	
+	}
+
+	/* Succeeded: the membership result is stored in *ret. */
 	return true;
 }
 
 /*
- * Get a dictionary key by index.
+ * Gets a dictionary key and value by slot index.
  */
 bool
 rt_get_dict_by_index(
@@ -1228,15 +1237,16 @@ rt_get_dict_by_index(
 	struct rt_value *key,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates indexed read to the object model. */
 	if (!om_read_dict_index(env, dict, index, key, val))
 		return false;
 
+	/* Succeeded: the key and value are stored in *key and *val. */
 	return true;
 }
 
 /*
- * Retrieves the value by a key in a dictionary.
+ * Retrieves the value associated with a key in a dictionary.
  */
 bool
 rt_get_dict_elem(
@@ -1245,15 +1255,16 @@ rt_get_dict_elem(
 	struct rt_value *key,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates dictionary read to the object model. */
 	if (!om_read_dict(env, dict, key, val))
 		return false;
 
-	return true;	
+	/* Succeeded: the value is stored in val. */
+	return true;
 }
 
 /*
- * Retrieves the value by a key in a dictionary.
+ * Retrieves the value associated with a C-string key in a dictionary.
  */
 bool
 rt_get_dict_elem_cstr(
@@ -1263,24 +1274,27 @@ rt_get_dict_elem_cstr(
 	struct rt_value *val)
 {
 	size_t len;
+	bool ok;
 
-	/* Including NUL. */
+	/* Computes the key length including the NUL terminator. */
 	len = strlen(key) + 1;
 
-	/* Delegate to the object model implementation. */
-	if (!om_read_dict_with_hash(env,
+	/* Delegates dictionary lookup with the computed hash. */
+	ok = om_read_dict_with_hash(env,
 				    dict,
 				    key,
 				    len,
 				    rt_string_hash(key),
-				    val))
+				    val);
+	if (!ok)
 		return false;
-		
+
+	/* Succeeded: the value is stored in val. */
 	return true;
 }
 
 /*
- * Retrieves the value by a key in a dictionary.
+ * Retrieves the value associated with a pre-hashed key in a dictionary.
  */
 bool
 rt_get_dict_elem_with_hash(
@@ -1291,15 +1305,16 @@ rt_get_dict_elem_with_hash(
 	uint32_t hash,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates pre-hashed dictionary lookup to the object model. */
 	if (!om_read_dict_with_hash(env, dict, key, len, hash, val))
 		return false;
 
+	/* Succeeded: the value is stored in val. */
 	return true;
 }
 
 /*
- * Stores a key-value-pair to a dictionary.
+ * Stores a key-value pair into a dictionary.
  */
 bool
 rt_set_dict_elem(
@@ -1308,15 +1323,16 @@ rt_set_dict_elem(
 	struct rt_value *key,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates dictionary write to the object model. */
 	if (!om_write_dict(env, dict, key, val))
 		return false;
-		
+
+	/* Succeeded: the entry was stored. */
 	return true;
 }
 
 /*
- * Stores a key-value-pair to a dictionary.
+ * Stores a key-value pair into a dictionary using a C-string key.
  */
 bool
 rt_set_dict_elem_cstr(
@@ -1326,24 +1342,27 @@ rt_set_dict_elem_cstr(
 	struct rt_value *val)
 {
 	size_t len;
+	bool ok;
 
-	/* Including NUL. */
+	/* Computes the key length including the NUL terminator. */
 	len = strlen(key) + 1;
 
-	/* Delegate to the object model implementation. */
-	if (!om_write_dict_with_hash(env,
+	/* Delegates dictionary write with the computed hash. */
+	ok = om_write_dict_with_hash(env,
 				     dict,
 				     key,
 				     len,
 				     rt_string_hash(key),
-				     val))
+				     val);
+	if (!ok)
 		return false;
-	
+
+	/* Succeeded: the entry was stored. */
 	return true;
 }
 
 /*
- * Stores a key-value-pair to a dictionary.
+ * Stores a key-value pair into a dictionary using a pre-hashed key.
  */
 bool
 rt_set_dict_elem_with_hash(
@@ -1354,20 +1373,24 @@ rt_set_dict_elem_with_hash(
 	uint32_t hash,
 	struct rt_value *val)
 {
-	/* Delegate to the object model implementation. */
-	if (!om_write_dict_with_hash(env,
+	bool ok;
+
+	/* Delegates pre-hashed dictionary write to the object model. */
+	ok = om_write_dict_with_hash(env,
 				     dict,
 				     key,
 				     len,
 				     hash,
-				     val))
+				     val);
+	if (!ok)
 		return false;
-	
+
+	/* Succeeded: the entry was stored. */
 	return true;
 }
 
 /*
- * Remove a dictionary key.
+ * Removes a key from a dictionary.
  */
 bool
 rt_remove_dict_elem(
@@ -1375,15 +1398,16 @@ rt_remove_dict_elem(
 	struct rt_value *dict,
 	struct rt_value *key)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates entry removal to the object model. */
 	if (!om_erase_dict_entry(env, dict, key))
 		return false;
 
+	/* Succeeded: the entry was removed. */
 	return true;
 }
 
 /*
- * Remove a dictionary key. (hash version)
+ * Removes a C-string key from a dictionary.
  */
 bool
 rt_remove_dict_elem_cstr(
@@ -1393,32 +1417,38 @@ rt_remove_dict_elem_cstr(
 {
 	struct rt_value key_val;
 
+	/* Pins a temporary slot so the allocated string key stays rooted. */
 	key_val.type = NOCT_VALUE_INT;
 	key_val.val.i = 0;
-	if (env->frame != NULL)
+	if (env->frame != NULL) {
 		rt_pin_local(env, &key_val);
-	else
+	} else {
 		rt_pin_global(env, &key_val);
+	}
 
+	/* Creates a runtime string for the C-string key. */
 	if (!rt_make_string(env, &key_val, key))
 		return false;
-	
-	/* Delegate to the object model implementation. */
+
+	/* Delegates entry removal to the object model. */
 	if (!om_erase_dict_entry(env, dict, &key_val)) {
 		rt_unpin_global(env, &key_val);
 		return false;
 	}
-		
-	if (env->frame != NULL)
+
+	/* Unpins the temporary key slot. */
+	if (env->frame != NULL) {
 		rt_unpin_local(env, &key_val);
-	else
+	} else {
 		rt_unpin_global(env, &key_val);
-	
+	}
+
+	/* Succeeded: the entry was removed. */
 	return true;
 }
 
 /*
- * Make a shallow copy of a dictionary.
+ * Makes a shallow copy of a dictionary.
  */
 bool
 rt_make_dict_copy(
@@ -1426,15 +1456,16 @@ rt_make_dict_copy(
 	struct rt_value *dst,
 	struct rt_value *src)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates dictionary copy to the object model. */
 	if (!om_copy_dict(env, dst, src))
 		return false;
 
+	/* Succeeded: the copied dictionary is stored in dst. */
 	return true;
 }
 
 /*
- * Merges a dictionary.
+ * Merges two dictionaries into a destination dictionary.
  */
 bool
 rt_merge_dict(
@@ -1443,45 +1474,16 @@ rt_merge_dict(
 	struct rt_value *src1,
 	struct rt_value *src2)
 {
-	/* Delegate to the object model implementation. */
+	/* Delegates dictionary merge to the object model. */
 	if (!om_merge_dict(env, dst, src1, src2))
 		return false;
 
+	/* Succeeded: the merged dictionary is stored in dst. */
 	return true;
 }
 
-static struct rt_dict *
-rt_get_latest_dict(
-	struct rt_env *env,
-	struct rt_value *dict)
-{
-#if defined(NOCT_USE_MULTITHREAD)
-	struct rt_dict *real_dict;
-	struct rt_dict *next;
-
-	UNUSED_PARAMETER(env);
-
-	real_dict = atomic_load_acquire_ptr((void **)&dict->val.dict);
-	while ((next = atomic_load_acquire_ptr((void **)&real_dict->newer)) != NULL)
-		real_dict = next;
-
-	return real_dict;
-#else
-	struct rt_dict *real_dict;
-	struct rt_dict *next;
-
-	UNUSED_PARAMETER(env);
-
-	real_dict = dict->val.dict;
-	while ((next = real_dict->newer) != NULL)
-		real_dict = next;
-
-	return real_dict;
-#endif
-}
-
 /*
- * Sets the native pointers to a dictionary.
+ * Sets the native pointer and finalizer on a dictionary.
  */
 bool
 rt_set_dict_native_pointer(
@@ -1492,16 +1494,19 @@ rt_set_dict_native_pointer(
 {
 	struct rt_dict *real_dict;
 
+	/* Resolves the latest forwarded dictionary version. */
 	real_dict = rt_get_latest_dict(env, dict);
 
+	/* Records the native handle and its finalizer. */
 	real_dict->native_pointer = native_pointer;
 	real_dict->native_finalizer = native_finalizer;
 
+	/* Succeeded: the native pointer is attached to the dictionary. */
 	return true;
 }
 
 /*
- * Gets the native pointer from a dictionary.
+ * Gets the native pointer and finalizer from a dictionary.
  */
 bool
 rt_get_dict_native_pointer(
@@ -1512,16 +1517,19 @@ rt_get_dict_native_pointer(
 {
 	struct rt_dict *real_dict;
 
+	/* Resolves the latest forwarded dictionary version. */
 	real_dict = rt_get_latest_dict(env, dict);
 
+	/* Returns the stored native handle and finalizer. */
 	*native_pointer = real_dict->native_pointer;
 	*native_finalizer = real_dict->native_finalizer;
 
+	/* Succeeded: the native pointer fields are populated. */
 	return true;
 }
 
 /*
- * Make a packed.
+ * Makes a packed typed buffer value.
  */
 bool
 rt_make_packed(
@@ -1543,7 +1551,7 @@ rt_make_packed(
 	assert((native_pointer == NULL) == (native_finalizer == NULL));
 	assert(preallocated != NULL || native_pointer == NULL);
 
-	/* Allocate an array. */
+	/* Allocates the GC-managed packed buffer descriptor. */
 	packed = rt_gc_alloc_packed(env,
 				    type,
 				    size,
@@ -1561,13 +1569,17 @@ rt_make_packed(
 	 * in other threads.
 	 */
 
-	/* Setup a value. */
+	/* Initializes the value slot with the packed object. */
 	val->type = NOCT_VALUE_PACKED;
 	val->val.packed = packed;
 
+	/* Succeeded: the packed value is ready. */
 	return true;
 }
 
+/*
+ * Gets the native pointer and finalizer from a packed value.
+ */
 bool
 rt_get_packed_native_pointer(
 	struct rt_env *env,
@@ -1582,11 +1594,17 @@ rt_get_packed_native_pointer(
 	assert(native_pointer != NULL);
 	assert(native_finalizer != NULL);
 
+	/* Returns the stored native handle and finalizer. */
 	*native_pointer = packed->val.packed->native_pointer;
 	*native_finalizer = packed->val.packed->native_finalizer;
+
+	/* Succeeded: the native pointer fields are populated. */
 	return true;
 }
 
+/*
+ * Finalizes and unmaps a packed value's native backing buffer.
+ */
 bool
 rt_finalize_packed(
 	struct rt_env *env,
@@ -1602,9 +1620,12 @@ rt_finalize_packed(
 
 	p = packed->val.packed;
 	assert(p != NULL);
+
+	/* Skips finalization when no finalizer is registered. */
 	if (p->native_finalizer == NULL)
 		return true;
 
+	/* Captures the finalizer before clearing the packed metadata. */
 	native_pointer = p->native_pointer;
 	native_finalizer = p->native_finalizer;
 
@@ -1613,13 +1634,15 @@ rt_finalize_packed(
 	p->packed_buffer = NULL;
 	p->elem_size = 0;
 
+	/* Invokes the native finalizer on the detached handle. */
 	native_finalizer(native_pointer);
 
+	/* Succeeded: the packed buffer was finalized. */
 	return true;
 }
 
 /*
- * Get the element type of a packed.
+ * Gets the element type of a packed value.
  */
 bool
 rt_get_packed_type(
@@ -1632,19 +1655,22 @@ rt_get_packed_type(
 	assert(packed->type == NOCT_VALUE_PACKED);
 	assert(packed->val.packed != NULL);
 	assert(type != NULL);
+
+	/* Rejects an unmapped packed buffer. */
 	if (packed->val.packed->packed_buffer == NULL) {
 		rt_error(env, N_TR("Packed is unmapped."));
 		return false;
 	}
 
-	/* Get the type. */
+	/* Returns the packed element type. */
 	*type = packed->val.packed->type;
 
+	/* Succeeded: the element type is stored in *type. */
 	return true;
 }
 
 /*
- * Get the element count of a packed.
+ * Gets the element count of a packed value.
  */
 bool
 rt_get_packed_size(
@@ -1657,19 +1683,22 @@ rt_get_packed_size(
 	assert(packed->type == NOCT_VALUE_PACKED);
 	assert(packed->val.packed != NULL);
 	assert(size != NULL);
+
+	/* Rejects an unmapped packed buffer. */
 	if (packed->val.packed->packed_buffer == NULL) {
 		rt_error(env, N_TR("Packed is unmapped."));
 		return false;
 	}
 
-	/* Get the type. */
+	/* Returns the packed element count. */
 	*size = packed->val.packed->elem_size;
 
+	/* Succeeded: the element count is stored in *size. */
 	return true;
 }
 
 /*
- * Retrieves an int8 packed element.
+ * Retrieves an element from a packed value by index.
  */
 bool
 rt_get_packed_elem(
@@ -1683,16 +1712,20 @@ rt_get_packed_elem(
 	assert(packed->type == NOCT_VALUE_PACKED);
 	assert(packed->val.packed != NULL);
 	assert(val != NULL);
+
+	/* Rejects an unmapped packed buffer. */
 	if (packed->val.packed->packed_buffer == NULL) {
 		rt_error(env, N_TR("Packed is unmapped."));
 		return false;
 	}
 
+	/* Rejects an out-of-range element index. */
 	if (index >= packed->val.packed->elem_size) {
 		rt_error(env, N_TR("Packed index %ld is out-of-range."), index);
 		return false;
 	}
 
+	/* Reads and boxes the element according to the packed storage type. */
 	switch (packed->val.packed->type) {
 	case NOCT_PACKED_INT8:
 		val->type = NOCT_VALUE_INT;
@@ -1736,11 +1769,12 @@ rt_get_packed_elem(
 		break;
 	}
 
+	/* Succeeded: the element is stored in val. */
 	return true;
 }
 
 /*
- * Stores an value to a packed.
+ * Stores a numeric value into a packed buffer at the given index.
  */
 bool
 rt_set_packed_elem(
@@ -1753,20 +1787,24 @@ rt_set_packed_elem(
 	assert(packed != NULL);
 	assert(packed->type == NOCT_VALUE_PACKED);
 	assert(packed->val.packed != NULL);
-
 	assert(val != NULL);
+
+	/* Rejects an unmapped packed buffer. */
 	if (packed->val.packed->packed_buffer == NULL) {
 		rt_error(env, N_TR("Packed is unmapped."));
 		return false;
 	}
 
+	/* Rejects an out-of-range element index. */
 	if (index >= packed->val.packed->elem_size) {
 		rt_error(env, N_TR("Packed index %ld is out-of-range."), index);
 		return false;
 	}
 
+	/* Converts and writes the numeric value into the packed slot. */
 	switch (packed->val.packed->type) {
 	case NOCT_PACKED_INT8:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((int8_t *)packed->val.packed->packed_buffer + index) = (int8_t)(uint8_t)val->val.i;
@@ -1786,6 +1824,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_UINT8:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((uint8_t *)packed->val.packed->packed_buffer + index) = (uint8_t)val->val.i;
@@ -1805,6 +1844,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_INT16:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((int16_t *)packed->val.packed->packed_buffer + index) = (int16_t)(uint16_t)val->val.i;
@@ -1824,6 +1864,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_UINT16:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((uint16_t *)packed->val.packed->packed_buffer + index) = (uint16_t)val->val.i;
@@ -1843,6 +1884,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_INT32:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((int32_t *)packed->val.packed->packed_buffer + index) = (int32_t)(uint32_t)val->val.i;
@@ -1862,6 +1904,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_UINT32:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((uint32_t *)packed->val.packed->packed_buffer + index) = (uint32_t)val->val.i;
@@ -1871,7 +1914,7 @@ rt_set_packed_elem(
 			break;
 		case NOCT_VALUE_FLOAT:
 			*((uint32_t *)packed->val.packed->packed_buffer + index) = (uint32_t)(int)val->val.f;
- 			break;
+			break;
 		case NOCT_VALUE_DOUBLE:
 			*((uint32_t *)packed->val.packed->packed_buffer + index) = (uint32_t)(int)val->val.lf;
 			break;
@@ -1881,6 +1924,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_INT64:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((int64_t *)packed->val.packed->packed_buffer + index) = (int64_t)(uint64_t)(uint32_t)val->val.i;
@@ -1900,6 +1944,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_UINT64:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((uint64_t *)packed->val.packed->packed_buffer + index) = (uint64_t)(uint32_t)val->val.i;
@@ -1919,6 +1964,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_FLOAT32:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((float *)packed->val.packed->packed_buffer + index) = (float)val->val.i;
@@ -1938,6 +1984,7 @@ rt_set_packed_elem(
 		}
 		break;
 	case NOCT_PACKED_FLOAT64:
+		/* Dispatches on the source numeric value type. */
 		switch (val->type) {
 		case NOCT_VALUE_INT:
 			*((double *)packed->val.packed->packed_buffer + index) = (double)val->val.i;
@@ -1961,11 +2008,12 @@ rt_set_packed_elem(
 		break;
 	}
 
+	/* Succeeded: the element was written. */
 	return true;
 }
 
 /*
- * Make a copy of a packed.
+ * Makes a copy of a packed buffer value.
  */
 bool
 rt_make_packed_copy(
@@ -1985,7 +2033,7 @@ rt_make_packed_copy(
 	assert(src->val.packed != NULL);
 	assert(src->val.packed->packed_buffer != NULL);
 
-	/* Determine the byte size. */
+	/* Determines the total byte size from the packed element type. */
 	switch (src->val.packed->type) {
 	case NOCT_PACKED_INT8:
 	case NOCT_PACKED_UINT8:
@@ -2005,14 +2053,14 @@ rt_make_packed_copy(
 		break;
 	}
 
-	/* Allocate an array. */
+	/* Allocates the destination packed buffer. */
 	dst_packed = rt_gc_alloc_packed(env,
-					 src->val.packed->type,
-					 size,
-					 src->val.packed->elem_size,
-					 NULL,
-					 NULL,
-					 NULL);
+					src->val.packed->type,
+					size,
+					src->val.packed->elem_size,
+					NULL,
+					NULL,
+					NULL);
 	if (dst_packed == NULL)
 		return false;
 
@@ -2022,11 +2070,12 @@ rt_make_packed_copy(
 	 * a GC execution waits for all threads become not in-flight.
 	 */
 
+	/* Copies the packed payload and publishes the destination value. */
 	memcpy(dst_packed->packed_buffer, src->val.packed->packed_buffer, size);
-
 	dst->type = NOCT_VALUE_PACKED;
 	dst->val.packed = dst_packed;
 
+	/* Succeeded: the packed buffer copy is stored in dst. */
 	return true;
 }
 
@@ -2034,118 +2083,59 @@ rt_make_packed_copy(
  * Global Variable
  */
 
-#if !defined(NOCT_USE_MULTITHREAD)
-
-#define ACQUIRE_GLOBAL()
-#define RELEASE_GLOBAL()
-
-#else
-
-#define ACQUIRE_GLOBAL()								\
-	do {										\
-		while (1) {							\
-			int old = atomic_fetch_add_acquire_int(			\
-				&env->vm->global_var_counter, 1);			\
-			if (old == 0)						\
-				break;							\
-			atomic_fetch_sub_release_int(				\
-				&env->vm->global_var_counter, 1);			\
-		}									\
-	} while (0)
-
-#define RELEASE_GLOBAL()								\
-	do {										\
-		atomic_fetch_sub_release_int(&env->vm->global_var_counter, 1);	\
-	} while (0)
-
-#endif
-
-/* Initialize the global variables. */
-static bool
-rt_init_global(
-	struct rt_env *env)
-{
-	const uint32_t START_SIZE = 2;
-
-	assert(env->vm->global == NULL);
-
-	/* Allocate the table. */
-	env->vm->global = noct_calloc(sizeof(struct rt_bindglobal) * START_SIZE, 1);
-	if (env->vm->global == NULL) {
-		rt_out_of_memory(env);
-		return false;
-	}
-
-	env->vm->global_alloc_size = START_SIZE;
-	env->vm->global_size = 0;
-
-	return true;
-}
-
-/* Cleanup the global variables. */
-static void
-rt_cleanup_global(
-	struct rt_env *env)
-{
-	uint32_t i;
-
-	assert(env->vm->global != NULL);
-
-	for (i = 0; i < env->vm->global_alloc_size; i++) {
-		if (env->vm->global[i].name != NULL) {
-			noct_free(env->vm->global[i].name);
-			env->vm->global[i].name = NULL;
-		}
-	}
-	noct_free(env->vm->global);
-	env->vm->global = NULL;
-}
-
 /*
- * Check if a global variable exists.
+ * Checks whether a global variable exists.
  */
 bool
 rt_check_global(
 	struct rt_env *env,
 	const char *name)
 {
-	uint32_t index, i, len, hash;
+	uint32_t index;
+	uint32_t i;
+	uint32_t len;
+	uint32_t hash;
 
+	/* Computes the hash and NUL-inclusive length before locking. */
 	ACQUIRE_GLOBAL();
 
 	rt_string_hash_and_len(name, &hash, &len);
-	len++;	/* Including NUL. */
+	len++;
 
-	index = hash & ((uint32_t)env->vm->global_alloc_size - 1) ;
+	/* Probes the open-addressed global table for a matching entry. */
+	index = hash & ((uint32_t)env->vm->global_alloc_size - 1);
 	for (i = index;
 	     i != ((index - 1 + env->vm->global_alloc_size) & (env->vm->global_alloc_size - 1));
 	     i = (i + 1) & (env->vm->global_alloc_size - 1)) {
 		if (env->vm->global[i].is_removed)
 			continue;
+
 		if (env->vm->global[i].name == NULL) {
-			/* Not found. */
 			RELEASE_GLOBAL();
 			return false;
 		}
+
 		if (env->vm->global[i].name_len != len)
 			continue;
+
 		if (env->vm->global[i].name_hash != hash)
 			continue;
+
 		if (strcmp(env->vm->global[i].name, name) != 0)
 			continue;
 
-		/* Found. */
 		RELEASE_GLOBAL();
 		return true;
 	}
 
-	/* Not found. */
 	RELEASE_GLOBAL();
+
+	/* Reports that no matching global variable was found. */
 	return false;
 }
 
 /*
- * Get a global variable.
+ * Gets the value of a global variable.
  */
 bool
 rt_get_global(
@@ -2156,17 +2146,20 @@ rt_get_global(
 	size_t len;
 	uint32_t hash;
 
-	len = strlen(name) + 1; /* Including NUL. */
+	/* Computes the NUL-inclusive length and hash for lookup. */
+	len = strlen(name) + 1;
 	hash = rt_string_hash(name);
 
+	/* Delegates to the pre-hashed global lookup. */
 	if (!rt_get_global_with_hash(env, name, len, hash, val))
 		return false;
 
+	/* Succeeded: the global value is stored in val. */
 	return true;
 }
 
 /*
- * Get a global variable. (hash version)
+ * Gets the value of a global variable using a pre-computed hash.
  */
 bool
 rt_get_global_with_hash(
@@ -2176,39 +2169,46 @@ rt_get_global_with_hash(
 	uint32_t hash,
 	struct rt_value *val)
 {
-	uint32_t index, i;
+	uint32_t index;
+	uint32_t i;
 
+	/* Probes the global table while holding the global lock. */
 	ACQUIRE_GLOBAL();
 
-	index = hash & ((uint32_t)env->vm->global_alloc_size - 1) ;
+	index = hash & ((uint32_t)env->vm->global_alloc_size - 1);
 	for (i = index;
 	     i != ((index - 1 + env->vm->global_alloc_size) & (env->vm->global_alloc_size - 1));
 	     i = (i + 1) & (env->vm->global_alloc_size - 1)) {
 		if (env->vm->global[i].is_removed)
 			continue;
+
 		if (env->vm->global[i].name == NULL)
 			break;
+
 		if (env->vm->global[i].name_len != len)
 			continue;
+
 		if (env->vm->global[i].name_hash != hash)
 			continue;
+
 		if (strcmp(env->vm->global[i].name, name) != 0)
 			continue;
 
-		/* Found. */
+		/* Copies the matched value before releasing the lock. */
 		*val = env->vm->global[i].val;
 		RELEASE_GLOBAL();
 		return true;
 	}
 
-	/* Not found. */
 	RELEASE_GLOBAL();
+
+	/* Reports the missing global symbol. */
 	rt_error(env, N_TR("Symbol \"%s\" not found."), name);
 	return false;
 }
 
 /*
- * Set a global variable.
+ * Sets the value of a global variable.
  */
 bool
 rt_set_global(
@@ -2219,15 +2219,21 @@ rt_set_global(
 	size_t len;
 	uint32_t hash;
 
-	len = strlen(name) + 1;	/* Including NUL. */
+	/* Computes the NUL-inclusive length and hash for insertion. */
+	len = strlen(name) + 1;
 	hash = rt_string_hash(name);
+
+	/* Delegates to the pre-hashed global setter. */
 	if (!rt_set_global_with_hash(env, name, len, hash, val))
 		return false;
 
+	/* Succeeded: the global variable was stored. */
 	return true;
 }
 
-/* Mark an already-registered global binding immutable. */
+/*
+ * Marks an already-registered global binding immutable.
+ */
 bool
 rt_mark_global_const(
 	struct rt_env *env,
@@ -2235,38 +2241,46 @@ rt_mark_global_const(
 {
 	uint32_t i;
 
+	/* Scans the global table for the named binding under the lock. */
 	ACQUIRE_GLOBAL();
+
 	for (i = 0; i < env->vm->global_alloc_size; i++) {
 		if (env->vm->global[i].name == NULL ||
 		    env->vm->global[i].is_removed)
 			continue;
+
 		if (strcmp(env->vm->global[i].name, name) == 0) {
 			env->vm->global[i].is_const = true;
 			RELEASE_GLOBAL();
 			return true;
 		}
 	}
+
 	RELEASE_GLOBAL();
+
+	/* Reports the missing global symbol. */
 	rt_error(env, N_TR("Symbol \"%s\" not found."), name);
 	return false;
 }
 
 /*
- * Set a global variable.
+ * Sets the value of a global variable using a pre-computed hash.
  */
 bool
 rt_set_global_with_hash(
 	struct rt_env *env,
 	const char *name,
-	size_t len,		/* Including NUL. */
+	size_t len,
 	uint32_t hash,
 	struct rt_value *val)
 {
-	uint32_t index, i;
+	uint32_t index;
+	uint32_t i;
 
+	/* Updates the global table under the global lock. */
 	ACQUIRE_GLOBAL();
 
-	/* Reisze if 75% is used. */
+	/* Expands the global table when occupancy reaches 75 percent. */
 	if (env->vm->global_size >= env->vm->global_alloc_size / 4 * 3) {
 		if (!rt_expand_global(env)) {
 			RELEASE_GLOBAL();
@@ -2274,21 +2288,21 @@ rt_set_global_with_hash(
 		}
 	}
 
-	/* Search a place to insert or overwrite. */
-	index = hash & ((uint32_t)env->vm->global_alloc_size - 1) ;
+	/* Searches for an empty slot to insert or a matching slot to overwrite. */
+	index = hash & ((uint32_t)env->vm->global_alloc_size - 1);
 	for (i = index;
 	     i != ((index - 1 + env->vm->global_alloc_size) & (env->vm->global_alloc_size - 1));
 	     i = (i + 1) & (env->vm->global_alloc_size - 1)) {
-		/* If found an empty entry. */
+		/* Inserts a new entry at the first free or tombstone slot. */
 		if (env->vm->global[i].is_removed ||
 		    env->vm->global[i].name == NULL) {
-			/* Insert a new entry. */
 			env->vm->global[i].name = noct_strdup(name);
 			if (env->vm->global[i].name == NULL) {
 				RELEASE_GLOBAL();
 				rt_out_of_memory(env);
 				return false;
 			}
+
 			env->vm->global[i].name_len = (uint32_t)len;
 			env->vm->global[i].name_hash = hash;
 			env->vm->global[i].val = *val;
@@ -2297,40 +2311,381 @@ rt_set_global_with_hash(
 			return true;
 		}
 
-		/* If found an existing entry. */
+		/* Skips entries whose length or hash differs. */
 		if (env->vm->global[i].name_len != len)
 			continue;
+
 		if (env->vm->global[i].name_hash != hash)
 			continue;
+
+		/* Overwrites the matching entry unless it is marked constant. */
 		if (strcmp(env->vm->global[i].name, name) == 0) {
-			/* Reject assignment to a constant (let) binding. */
 			if (env->vm->global[i].is_const) {
 				RELEASE_GLOBAL();
 				rt_error(env, N_TR("Cannot assign to constant \"%s\"."), name);
 				return false;
 			}
-			/* Overwrite the existing entry value. */
+
 			env->vm->global[i].val = *val;
 			RELEASE_GLOBAL();
 			return true;
 		}
 	}
 
-	/* No empty entry. */
 	assert(NEVER_COME_HERE);
+
 	RELEASE_GLOBAL();
+
+	/* Reports an unreachable table exhaustion failure. */
 	return false;
 }
 
-/* Expand the global variable table. */
+/*
+ * Pinning Native APIs
+ */
+
+/*
+ * Pins a C global variable as a GC root.
+ */
+bool
+rt_pin_global(
+	struct rt_env *env,
+	struct rt_value *val)
+{
+	assert(env != NULL);
+	assert(val != NULL);
+
+	/* Registers the global pointer with the GC. */
+	if (!rt_gc_pin_global(env, val))
+		return false;
+
+	/* Succeeded: the global slot is pinned. */
+	return true;
+}
+
+/*
+ * Unpins a C global variable from the GC roots.
+ */
+bool
+rt_unpin_global(
+	struct rt_env *env,
+	struct rt_value *val)
+{
+	assert(env != NULL);
+	assert(val != NULL);
+
+	/* Removes the global pointer from the GC roots. */
+	if (!rt_gc_unpin_global(env, val))
+		return false;
+
+	/* Succeeded: the global slot is unpinned. */
+	return true;
+}
+
+/*
+ * Pins a C local variable as a GC root on the current frame.
+ */
+bool
+rt_pin_local(
+	struct rt_env *env,
+	struct rt_value *val)
+{
+	assert(env != NULL);
+	assert(val != NULL);
+
+	/* Registers the local pointer with the GC. */
+	if (!rt_gc_pin_local(env, val))
+		return false;
+
+	/* Succeeded: the local slot is pinned. */
+	return true;
+}
+
+/*
+ * Unpins a C local variable from the current frame's GC roots.
+ */
+bool
+rt_unpin_local(
+	struct rt_env *env,
+	struct rt_value *val)
+{
+	assert(env != NULL);
+	assert(val != NULL);
+
+	/* Removes the local pointer from the GC roots. */
+	if (!rt_gc_unpin_local(env, val))
+		return false;
+
+	/* Succeeded: the local slot is unpinned. */
+	return true;
+}
+
+/*
+ * Polls for a garbage-collector safepoint.
+ */
+bool
+rt_safepoint(
+	struct rt_env *env)
+{
+	/* Notifies the object model that this thread is at a safepoint. */
+	om_safepoint(env);
+
+	/* Succeeded: safepoint handling completed. */
+	return true;
+}
+
+/*
+ * Error Handling
+ */
+
+/*
+ * Gets the current error message from the environment.
+ */
+const char *
+rt_get_error_message(
+	struct rt_env *env)
+{
+	/* Returns the environment's error message buffer. */
+	return &env->error_message[0];
+}
+
+/*
+ * Gets the current error source file name from the environment.
+ */
+const char *
+rt_get_error_file(
+	struct rt_env *env)
+{
+	/* Returns the environment's file name buffer. */
+	return &env->file_name[0];
+}
+
+/*
+ * Gets the current error line number from the environment.
+ */
+int
+rt_get_error_line(
+	struct rt_env *env)
+{
+	/* Returns the recorded error line number. */
+	return env->line;
+}
+
+/*
+ * Formats and stores an error message in the environment.
+ */
+void
+rt_error(
+	struct rt_env *env,
+	const char *msg,
+	...)
+{
+	va_list ap;
+
+	/* Formats the error string into the environment's error buffer. */
+	va_start(ap, msg);
+	vsnprintf(env->error_message, sizeof(env->error_message) - 1, msg, ap);
+	va_end(ap);
+}
+
+/*
+ * Records an out-of-memory error in the environment.
+ */
+void
+rt_out_of_memory(
+	struct rt_env *env)
+{
+	/* Reports the localized out-of-memory diagnostic. */
+	noct_error(env, N_TR("Out of memory."));
+}
+
+/*
+ * Static Helpers
+ */
+
+/* Frees a function descriptor and its owned resources. */
+static void
+rt_free_func(
+	struct rt_env *env,
+	struct rt_func *func)
+{
+	int i;
+
+	UNUSED_PARAMETER(env);
+
+	noct_free(func->name);
+	func->name = NULL;
+
+	/* Releases every possibly constructed parameter name. */
+	for (i = 0; i < NOCT_ARG_MAX; i++) {
+		if (func->param_name[i] != NULL) {
+			noct_free(func->param_name[i]);
+			func->param_name[i] = NULL;
+		}
+	}
+
+	noct_free(func->file_name);
+	noct_free(func->bytecode);
+#if defined(NOCT_USE_OPTIMIZER)
+	fast_info_free(func->fast_info);
+#endif
+
+#if defined(NOCT_USE_JIT)
+	if (func->jit_code != NULL)
+		func->jit_code = NULL;
+#endif
+
+	noct_free(func);
+}
+
+/* Enters a new calling frame on the environment stack. */
+static bool
+rt_enter_frame(
+	struct rt_env *env,
+	struct rt_func *func)
+{
+	struct rt_frame *frame;
+
+	/*
+	 * Check before incrementing so the frame index stays valid when
+	 * the stack is full: the caller's error path still unwinds
+	 * against its own (unchanged) frame.
+	 */
+	if (env->cur_frame_index + 1 >= RT_FRAME_MAX) {
+		rt_error(env, N_TR("Stack overflow."));
+		return false;
+	}
+
+	env->cur_frame_index++;
+
+	/* Initializes the new frame descriptor and clears its GC-visible slots. */
+	frame = &env->frame_alloc[env->cur_frame_index];
+	env->frame = frame;
+	frame->func = func;
+	frame->tmpvar = &frame->tmpvar_alloc[0];
+	frame->tmpvar_size = func->tmpvar_size;
+	frame->pinned_count = 0;
+
+	/* Zeroes temporary slots so stale pointers are not scanned by GC. */
+	memset(frame->tmpvar, 0, sizeof(struct rt_value) * (size_t)frame->tmpvar_size);
+
+	/* Succeeded: the new frame is active. */
+	return true;
+}
+
+/* Leaves the current calling frame on the environment stack. */
+static void
+rt_leave_frame(
+	struct rt_env *env)
+{
+	/* Aborts on stack underflow because frame indices must stay balanced. */
+	env->cur_frame_index--;
+	if (env->cur_frame_index < 0) {
+		rt_error(env, N_TR("Stack underflow."));
+		abort();
+	}
+
+	/* Restores the previous active frame pointer. */
+	env->frame = &env->frame_alloc[env->cur_frame_index];
+}
+
+/* Follows forwarding pointers to the latest version of a dictionary. */
+static struct rt_dict *
+rt_get_latest_dict(
+	struct rt_env *env,
+	struct rt_value *dict)
+{
+#if defined(NOCT_USE_MULTITHREAD)
+	struct rt_dict *real_dict;
+	struct rt_dict *next;
+
+	UNUSED_PARAMETER(env);
+
+	/* Follows forwarding pointers using acquire loads. */
+	real_dict = atomic_load_acquire_ptr((void **)&dict->val.dict);
+	next = atomic_load_acquire_ptr((void **)&real_dict->newer);
+	while (next != NULL) {
+		real_dict = next;
+		next = atomic_load_acquire_ptr((void **)&real_dict->newer);
+	}
+
+	/* Succeeded: returns the latest dictionary instance. */
+	return real_dict;
+#else
+	struct rt_dict *real_dict;
+	struct rt_dict *next;
+
+	UNUSED_PARAMETER(env);
+
+	/* Follows forwarding pointers along the single-threaded chain. */
+	real_dict = dict->val.dict;
+	next = real_dict->newer;
+	while (next != NULL) {
+		real_dict = next;
+		next = real_dict->newer;
+	}
+
+	/* Succeeded: returns the latest dictionary instance. */
+	return real_dict;
+#endif
+}
+
+/* Initializes the VM's global variable hash table. */
+static bool
+rt_init_global(
+	struct rt_env *env)
+{
+	assert(env->vm->global == NULL);
+
+	/* Allocates the initial global variable table. */
+	env->vm->global = noct_calloc(sizeof(struct rt_bindglobal) * GLOBAL_START_SIZE, 1);
+	if (env->vm->global == NULL) {
+		rt_out_of_memory(env);
+		return false;
+	}
+
+	env->vm->global_alloc_size = GLOBAL_START_SIZE;
+	env->vm->global_size = 0;
+
+	/* Succeeded: the global variable table is ready. */
+	return true;
+}
+
+/* Frees all entries and backing storage of the global variable table. */
+static void
+rt_cleanup_global(
+	struct rt_env *env)
+{
+	uint32_t i;
+
+	assert(env->vm->global != NULL);
+
+	/* Frees every allocated symbol name in the table. */
+	for (i = 0; i < env->vm->global_alloc_size; i++) {
+		if (env->vm->global[i].name != NULL) {
+			noct_free(env->vm->global[i].name);
+			env->vm->global[i].name = NULL;
+		}
+	}
+
+	noct_free(env->vm->global);
+	env->vm->global = NULL;
+}
+
+/* Doubles the capacity of the global variable hash table and rehashes entries. */
 static bool
 rt_expand_global(
 	struct rt_env *env)
 {
-	struct rt_bindglobal *old_tbl,*new_tbl;
-	uint32_t old_size, new_size, i, j, index;
+	struct rt_bindglobal *old_tbl;
+	struct rt_bindglobal *new_tbl;
+	uint32_t old_size;
+	uint32_t new_size;
+	uint32_t i;
+	uint32_t j;
+	uint32_t index;
 
-	/* Allocate the new table. */
+	/* Allocates a table of twice the current capacity. */
 	old_size = env->vm->global_alloc_size;
 	old_tbl = env->vm->global;
 	new_size = old_size * 2;
@@ -2340,11 +2695,12 @@ rt_expand_global(
 		return false;
 	}
 
-	/* Rehash (copy). */
+	/* Rehashes every active global entry into the new table. */
 	for (i = 0; i < old_size; i++) {
 		if (old_tbl[i].name == NULL || old_tbl[i].is_removed)
 			continue;
-		index = rt_string_hash(old_tbl[i].name) & (new_size - 1) ;
+
+		index = rt_string_hash(old_tbl[i].name) & (new_size - 1);
 		for (j = index;
 		     j != ((index - 1 + new_size) & (new_size - 1));
 		     j = (j + 1) & (new_size - 1)) {
@@ -2359,158 +2715,16 @@ rt_expand_global(
 		}
 	}
 
+	/* Installs the expanded table and frees the old array. */
 	noct_free(old_tbl);
 	env->vm->global = new_tbl;
 	env->vm->global_alloc_size = new_size;
 
+	/* Succeeded: the global variable table was expanded. */
 	return true;
 }
 
-/*
- * Pinning Native APIs
- */
-
-/*
- * Pins a C global variable.
- */
-bool
-rt_pin_global(
-	struct rt_env *env,
-	struct rt_value *val)
-{
-	assert(env != NULL);
-	assert(val != NULL);
-
-	if (!rt_gc_pin_global(env, val))
-		return false;
-
-	return true;
-}
-
-/*
- * Unpins a C global variable.
- */
-bool
-rt_unpin_global(
-	struct rt_env *env,
-	struct rt_value *val)
-{
-	assert(env != NULL);
-	assert(val != NULL);
-
-	if (!rt_gc_unpin_global(env, val))
-		return false;
-
-	return true;
-}
-
-/*
- * Pin a C local variable.
- */
-bool
-rt_pin_local(
-	struct rt_env *env,
-	struct rt_value *val)
-{
-	assert(env != NULL);
-	assert(val != NULL);
-
-	if (!rt_gc_pin_local(env, val))
-		return false;
-
-	return true;
-}
-
-/*
- * Unpin a C local variable.
- */
-bool
-rt_unpin_local(
-	struct rt_env *env,
-	struct rt_value *val)
-{
-	assert(env != NULL);
-	assert(val != NULL);
-
-	if (!rt_gc_unpin_local(env, val))
-		return false;
-
-	return true;
-}
-
-/*
- * Make a safepoint.
- */
-bool
-rt_safepoint(
-	struct rt_env *env)
-{
-	om_safepoint(env);
-
-	return true;
-}
-
-/*
- * Error Handling
- */
-
-/*
- * Get an error message.
- */
-const char *
-rt_get_error_message(
-	struct rt_env *env)
-{
-	return &env->error_message[0];
-}
-
-/*
- * Get an error file name.
- */
-const char *
-rt_get_error_file(
-	struct rt_env *env)
-{
-	return &env->file_name[0];
-}
-
-/*
- * Get an error line number.
- */
-int
-rt_get_error_line(
-	struct rt_env *env)
-{
-	return env->line;
-}
-
-/*
- * Output an error message.
- */
-void
-rt_error(
-	struct rt_env *env,
-	const char *msg,
-	...)
-{
-	va_list ap;
-
-	va_start(ap, msg);
-	vsnprintf(env->error_message, sizeof(env->error_message) - 1, msg, ap);
-	va_end(ap);
-}
-
-/*
- * Output an out-of-memory message.
- */
-void
-rt_out_of_memory(
-	struct rt_env *env)
-{
-	noct_error(env, N_TR("Out of memory."));
-}
-
-/* Validate the runtime metadata required to register one LIR descriptor. */
+/* Validates the runtime metadata required to register one LIR descriptor. */
 static bool
 rt_validate_lir(
 	const struct lir_func *function)
@@ -2554,11 +2768,11 @@ rt_validate_lir(
 		return false;
 	}
 
-	/* Reports valid runtime metadata. */
+	/* Succeeded: the LIR metadata is valid. */
 	return true;
 }
 
-/* Set the current error file without truncation ambiguity. */
+/* Sets the current error file without truncation ambiguity. */
 static void
 rt_set_error_file(
 	struct rt_env *env,
@@ -2569,7 +2783,7 @@ rt_set_error_file(
 	env->file_name[sizeof(env->file_name) - 1] = '\0';
 }
 
-/* Register a function from LIR. */
+/* Registers a function from an LIR descriptor. */
 static bool
 rt_register_lir(
 	struct rt_env *env,
@@ -2698,7 +2912,7 @@ rt_register_lir(
 	func->next = env->vm->func_list;
 	env->vm->func_list = func;
 
-	/* Reports a successful LIR registration. */
+	/* Succeeded: the LIR function is registered. */
 	return true;
 }
 
@@ -2731,29 +2945,24 @@ rt_report_jit_result(
 	bool success,
 	const char *reason)
 {
-	const char *debug;
-
-	/* Checks whether JIT diagnostics are enabled. */
-	debug = getenv("NOCT_JIT_DEBUG");
-	if (debug == NULL)
-		return;
-
+#ifdef DEBUG_DUMP
 	/* Reports the compilation result. */
-	fprintf(
-		stderr,
-		"noct-jit: %s: %s",
-		func->name,
-		success ? "compiled" : "fallback");
+	printf("noct-jit: %s: %s", func->name, success ? "compiled" : "fallback");
 
 	/* Appends an available fallback reason. */
 	if (!success &&
 	    reason != NULL &&
 	    reason[0] != '\0') {
-		fprintf(stderr, " reason=%s", reason);
+		printf(" reason=%s", reason);
 	}
 
 	/* Terminates the diagnostic line. */
-	fputc('\n', stderr);
+	putchar('\n');
+#else
+	UNUSED_PARAMETER(func);
+	UNUSED_PARAMETER(success);
+	UNUSED_PARAMETER(reason);
+#endif
 }
 
 /* Reports one JIT lifecycle result when diagnostics are enabled. */
@@ -2762,19 +2971,13 @@ rt_report_jit_lifecycle(
 	const char *operation,
 	bool success)
 {
-	const char *debug;
-
-	/* Checks whether JIT diagnostics are enabled. */
-	debug = getenv("NOCT_JIT_DEBUG");
-	if (debug == NULL)
-		return;
-
+#ifdef DEBUG_DUMP
 	/* Reports the lifecycle result. */
-	fprintf(
-		stderr,
-		"noct-jit-lifecycle: %s status=%s\n",
-		operation,
-		success ? "ok" : "failed");
+	printf("noct-jit-lifecycle: %s status=%s\n", operation, success ? "ok" : "failed");
+#else
+	UNUSED_PARAMETER(operation);
+	UNUSED_PARAMETER(success);
+#endif
 }
 
 /* Invalidates every published JIT entry. */
@@ -2820,7 +3023,7 @@ rt_commit_jit(
 	env->vm->is_jit_dirty = false;
 	rt_report_jit_lifecycle("publish", true);
 
-	/* Reports a successful JIT commit. */
+	/* Succeeded: all pending JIT code was committed. */
 	return true;
 }
 #endif

@@ -1319,9 +1319,7 @@ rx_run(
 		case RX_I_CLASS:
 			/* Tests an available codepoint against the class. */
 			if (pos < e->len) {
-				class_matches = rx_class_test(
-					&e->prog->cls[ins->cls],
-					e->str[pos]);
+				class_matches = rx_class_test(&e->prog->cls[ins->cls], e->str[pos]);
 				if (class_matches) {
 					pc++;
 					pos++;
@@ -1498,41 +1496,38 @@ regex_register_pinned(
 		return false;
 
 	/* Registers Regex.search. */
-	if (!regex_register_function(
-		env,
-		dict,
-		func_value,
-		"Regex.search",
-		"search",
-		3,
-		regex_search_param,
-		cfunc_Regex_search)) {
+	if (!regex_register_function(env,
+				     dict,
+				     func_value,
+				     "Regex.search",
+				     "search",
+				     3,
+				     regex_search_param,
+				     cfunc_Regex_search)) {
 		return false;
 	}
 
 	/* Registers Regex.matches. */
-	if (!regex_register_function(
-		env,
-		dict,
-		func_value,
-		"Regex.matches",
-		"matches",
-		2,
-		regex_matches_param,
-		cfunc_Regex_matches)) {
+	if (!regex_register_function(env,
+				     dict,
+				     func_value,
+				     "Regex.matches",
+				     "matches",
+				     2,
+				     regex_matches_param,
+				     cfunc_Regex_matches)) {
 		return false;
 	}
 
 	/* Registers Regex.replaceAll. */
-	if (!regex_register_function(
-		env,
-		dict,
-		func_value,
-		"Regex.replaceAll",
-		"replaceAll",
-		3,
-		regex_replace_all_param,
-		cfunc_Regex_replaceAll)) {
+	if (!regex_register_function(env,
+				     dict,
+				     func_value,
+				     "Regex.replaceAll",
+				     "replaceAll",
+				     3,
+				     regex_replace_all_param,
+				     cfunc_Regex_replaceAll)) {
 		return false;
 	}
 
@@ -1553,13 +1548,7 @@ regex_register_function(
 	bool (*cfunc)(NoctEnv *env))
 {
 	/* Registers the native function as a global value. */
-	if (!noct_register_cfunc(
-		env,
-		global_name,
-		param_count,
-		param,
-		cfunc,
-		NULL)) {
+	if (!noct_register_cfunc(env, global_name, param_count, param, cfunc, NULL)) {
 		return false;
 	}
 
@@ -1568,11 +1557,7 @@ regex_register_function(
 		return false;
 
 	/* Publishes the function in the package dictionary. */
-	if (!noct_set_dict_elem_cstr(
-		env,
-		dict,
-		field_name,
-		func_value)) {
+	if (!noct_set_dict_elem_cstr(env, dict, field_name, func_value)) {
 		return false;
 	}
 
@@ -1621,13 +1606,7 @@ regex_prepare(
 	noct_rx_utf8_decode(pat_s, pat);
 
 	/* Compiles the decoded regular expression. */
-	compile_result = noct_rx_compile(
-		*prog,
-		pat,
-		pat_len,
-		anchor_end,
-		errbuf,
-		sizeof(errbuf));
+	compile_result = noct_rx_compile(*prog, pat, pat_len, anchor_end, errbuf, sizeof(errbuf));
 	if (compile_result < 0) {
 		noct_free(pat);
 		noct_free(*prog);
@@ -1674,9 +1653,7 @@ regex_append(
 
 		/* Reallocates the replacement buffer at twice its capacity. */
 		new_capacity = output->capacity * 2;
-		new_codepoint = noct_realloc(
-			output->codepoint,
-			sizeof(uint32_t) * (size_t)new_capacity);
+		new_codepoint = noct_realloc(output->codepoint, sizeof(uint32_t) * (size_t)new_capacity);
 		if (new_codepoint == NULL) {
 			noct_out_of_memory(env);
 			return false;
@@ -1719,41 +1696,15 @@ cfunc_Regex_search(
 	memset(&tmp, 0, sizeof(tmp));
 
 	/* Roots the values used by the search implementation. */
-	if (!noct_pin_local(
-		env,
-		7,
-		&pat,
-		&str,
-		&from,
-		&ret,
-		&groups,
-		&group,
-		&tmp)) {
+	if (!noct_pin_local(env, 7, &pat, &str, &from, &ret, &groups, &group, &tmp)) {
 		return false;
 	}
 
 	/* Executes the search while its Noct values remain rooted. */
-	result = regex_search_pinned(
-		env,
-		&pat,
-		&str,
-		&from,
-		&ret,
-		&groups,
-		&group,
-		&tmp);
+	result = regex_search_pinned(env, &pat, &str, &from, &ret, &groups, &group, &tmp);
 
 	/* Releases the search roots and propagates an unpin failure. */
-	if (!noct_unpin_local(
-		env,
-		7,
-		&pat,
-		&str,
-		&from,
-		&ret,
-		&groups,
-		&group,
-		&tmp)) {
+	if (!noct_unpin_local(env, 7, &pat, &str, &from, &ret, &groups, &group, &tmp)) {
 		return false;
 	}
 
@@ -1797,14 +1748,7 @@ regex_search_pinned(
 		return false;
 
 	/* Compiles the pattern and decodes the subject. */
-	if (!regex_prepare(
-		env,
-		pat_s,
-		str_s,
-		false,
-		&prog,
-		&codepoint,
-		&length)) {
+	if (!regex_prepare(env, pat_s, str_s, false, &prog, &codepoint, &length)) {
 		return false;
 	}
 
@@ -1817,12 +1761,7 @@ regex_search_pinned(
 		from_index = length;
 
 	/* Searches the decoded subject. */
-	search_result = noct_rx_search(
-		prog,
-		codepoint,
-		length,
-		from_index,
-		&match);
+	search_result = noct_rx_search(prog, codepoint, length, from_index, &match);
 
 	/* Releases the native search representation. */
 	noct_free(codepoint);
@@ -1847,22 +1786,12 @@ regex_search_pinned(
 		return false;
 
 	/* Publishes the match start position. */
-	if (!noct_set_dict_elem_make_int(
-		env,
-		ret,
-		"start",
-		tmp,
-		match.start)) {
+	if (!noct_set_dict_elem_make_int(env, ret, "start", tmp, match.start)) {
 		return false;
 	}
 
 	/* Publishes the match end position. */
-	if (!noct_set_dict_elem_make_int(
-		env,
-		ret,
-		"end",
-		tmp,
-		match.end)) {
+	if (!noct_set_dict_elem_make_int(env, ret, "end", tmp, match.end)) {
 		return false;
 	}
 
@@ -1877,31 +1806,17 @@ regex_search_pinned(
 			return false;
 
 		/* Publishes the capture start position. */
-		if (!noct_set_dict_elem_make_int(
-			env,
-			group,
-			"start",
-			tmp,
-			match.group_start[i])) {
+		if (!noct_set_dict_elem_make_int(env, group, "start", tmp, match.group_start[i])) {
 			return false;
 		}
 
 		/* Publishes the capture end position. */
-		if (!noct_set_dict_elem_make_int(
-			env,
-			group,
-			"end",
-			tmp,
-			match.group_end[i])) {
+		if (!noct_set_dict_elem_make_int(env, group, "end", tmp, match.group_end[i])) {
 			return false;
 		}
 
 		/* Appends the capture dictionary to the group array. */
-		if (!noct_set_array_elem(
-			env,
-			groups,
-			(size_t)(i - 1),
-			group)) {
+		if (!noct_set_array_elem(env, groups, (size_t)(i - 1), group)) {
 			return false;
 		}
 	}
@@ -1974,24 +1889,12 @@ regex_matches_pinned(
 		return false;
 
 	/* Compiles the end-anchored pattern and decodes the subject. */
-	if (!regex_prepare(
-		env,
-		pat_s,
-		str_s,
-		true,
-		&prog,
-		&codepoint,
-		&length)) {
+	if (!regex_prepare(env, pat_s, str_s, true, &prog, &codepoint, &length)) {
 		return false;
 	}
 
 	/* Searches from zero with the compiled end anchor. */
-	search_result = noct_rx_search(
-		prog,
-		codepoint,
-		length,
-		0,
-		&match);
+	search_result = noct_rx_search(prog, codepoint, length, 0, &match);
 
 	/* Releases the native matching representation. */
 	noct_free(codepoint);
@@ -2103,21 +2006,13 @@ regex_replace_pinned(
 		return false;
 
 	/* Compiles the pattern and decodes the subject. */
-	if (!regex_prepare(
-		env,
-		pat_s,
-		str_s,
-		false,
-		&state.prog,
-		&state.codepoint,
-		&length)) {
+	if (!regex_prepare(env, pat_s, str_s, false, &state.prog, &state.codepoint, &length)) {
 		return false;
 	}
 
 	/* Allocates and decodes the replacement codepoints. */
 	replacement_length = noct_rx_utf8_len(repl_s);
-	state.replacement = noct_malloc(
-		sizeof(uint32_t) * (size_t)(replacement_length + 1));
+	state.replacement = noct_malloc(sizeof(uint32_t) * (size_t)(replacement_length + 1));
 	if (state.replacement == NULL) {
 		noct_out_of_memory(env);
 		regex_replace_cleanup(&state);
@@ -2134,8 +2029,7 @@ regex_replace_pinned(
 
 	/* Allocates the initial replacement output buffer. */
 	state.output.capacity = length + 64;
-	state.output.codepoint = noct_malloc(
-		sizeof(uint32_t) * (size_t)state.output.capacity);
+	state.output.codepoint = noct_malloc(sizeof(uint32_t) * (size_t)state.output.capacity);
 	if (state.output.codepoint == NULL) {
 		noct_out_of_memory(env);
 		regex_replace_cleanup(&state);
@@ -2146,12 +2040,7 @@ regex_replace_pinned(
 	from = 0;
 	while (from <= length) {
 		/* Searches for the next match. */
-		search_result = noct_rx_search(
-			state.prog,
-			state.codepoint,
-			length,
-			from,
-			&match);
+		search_result = noct_rx_search(state.prog, state.codepoint, length, from, &match);
 		if (search_result < 0) {
 			noct_error(env, N_TR("Regex too complex."));
 			regex_replace_cleanup(&state);
@@ -2165,10 +2054,7 @@ regex_replace_pinned(
 		/* Copies the text preceding this match. */
 		for (i = from; i < match.start; i++) {
 			/* Appends the next unchanged codepoint. */
-			if (!regex_append(
-				env,
-				&state.output,
-				state.codepoint[i])) {
+			if (!regex_append(env, &state.output, state.codepoint[i])) {
 				regex_replace_cleanup(&state);
 				return false;
 			}
@@ -2184,10 +2070,7 @@ regex_replace_pinned(
 				/* Replaces a doubled dollar sign with one literal. */
 				if (next == '$') {
 					/* Appends the replacement dollar sign. */
-					if (!regex_append(
-						env,
-						&state.output,
-						'$')) {
+					if (!regex_append(env, &state.output, '$')) {
 						regex_replace_cleanup(&state);
 						return false;
 					}
@@ -2208,10 +2091,7 @@ regex_replace_pinned(
 						     k < group_end;
 						     k++) {
 							/* Appends the next capture codepoint. */
-							if (!regex_append(
-								env,
-								&state.output,
-								state.codepoint[k])) {
+							if (!regex_append(env, &state.output, state.codepoint[k])) {
 								regex_replace_cleanup(&state);
 								return false;
 							}
@@ -2223,10 +2103,7 @@ regex_replace_pinned(
 			}
 
 			/* Appends an ordinary replacement codepoint. */
-			if (!regex_append(
-				env,
-				&state.output,
-				state.replacement[i])) {
+			if (!regex_append(env, &state.output, state.replacement[i])) {
 				regex_replace_cleanup(&state);
 				return false;
 			}
@@ -2238,10 +2115,7 @@ regex_replace_pinned(
 		} else {
 			/* Preserves one codepoint after an empty match. */
 			if (match.end < length) {
-				if (!regex_append(
-					env,
-					&state.output,
-					state.codepoint[match.end])) {
+				if (!regex_append(env, &state.output, state.codepoint[match.end])) {
 					regex_replace_cleanup(&state);
 					return false;
 				}
@@ -2253,10 +2127,7 @@ regex_replace_pinned(
 	/* Copies the suffix following the last match. */
 	for (i = from; i < length; i++) {
 		/* Appends the next unchanged suffix codepoint. */
-		if (!regex_append(
-			env,
-			&state.output,
-			state.codepoint[i])) {
+		if (!regex_append(env, &state.output, state.codepoint[i])) {
 			regex_replace_cleanup(&state);
 			return false;
 		}
@@ -2280,9 +2151,7 @@ regex_replace_pinned(
 	/* Encodes the replacement result as UTF-8. */
 	utf8_length = 0;
 	for (i = 0; i < state.output.length; i++) {
-		utf8_length += noct_rx_utf8_encode(
-			state.output.codepoint[i],
-			state.utf8 + utf8_length);
+		utf8_length += noct_rx_utf8_encode(state.output.codepoint[i], state.utf8 + utf8_length);
 	}
 	state.utf8[utf8_length] = '\0';
 

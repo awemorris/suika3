@@ -573,10 +573,9 @@ unroll_mk_index(
 		if (value == NULL)
 			return NULL;
 
-		return unroll_mk_binary(
-			HIR_EXPR_PLUS,
-			counter,
-			value);
+		return unroll_mk_binary(HIR_EXPR_PLUS,
+					counter,
+					value);
 	}
 
 	if (offset == INT_MIN)
@@ -586,10 +585,9 @@ unroll_mk_index(
 	if (value == NULL)
 		return NULL;
 
-	return unroll_mk_binary(
-		HIR_EXPR_MINUS,
-		counter,
-		value);
+	return unroll_mk_binary(HIR_EXPR_MINUS,
+				counter,
+				value);
 }
 
 static struct hir_expr *
@@ -838,10 +836,9 @@ unroll_mk_mid(
 	if (span_lower == NULL)
 		return NULL;
 
-	span = unroll_mk_binary(
-		HIR_EXPR_MINUS,
-		span_upper,
-		span_lower);
+	span = unroll_mk_binary(HIR_EXPR_MINUS,
+				span_upper,
+				span_lower);
 	if (span == NULL)
 		return NULL;
 
@@ -849,17 +846,15 @@ unroll_mk_mid(
 	if (mask == NULL)
 		return NULL;
 
-	remainder = unroll_mk_binary(
-		HIR_EXPR_AND,
-		span,
-		mask);
+	remainder = unroll_mk_binary(HIR_EXPR_AND,
+				     span,
+				     mask);
 	if (remainder == NULL)
 		return NULL;
 
-	return unroll_mk_binary(
-		HIR_EXPR_MINUS,
-		upper,
-		remainder);
+	return unroll_mk_binary(HIR_EXPR_MINUS,
+				upper,
+				remainder);
 }
 
 static bool
@@ -911,10 +906,9 @@ unroll_transform(
 	for (lane = 0; lane < UNROLL_FACTOR; lane++) {
 		struct hir_stmt *copy;
 
-		copy = unroll_clone_stmts(
-			ctx,
-			source_body->val.basic.stmt_list,
-			lane);
+		copy = unroll_clone_stmts(ctx,
+					  source_body->val.basic.stmt_list,
+					  lane);
 		if (copy == NULL)
 			return false;
 
@@ -922,10 +916,9 @@ unroll_transform(
 			return false;
 	}
 
-	tail_stmts = unroll_clone_stmts(
-		ctx,
-		source_body->val.basic.stmt_list,
-		0);
+	tail_stmts = unroll_clone_stmts(ctx,
+					source_body->val.basic.stmt_list,
+					0);
 	if (tail_stmts == NULL)
 		return false;
 
@@ -994,10 +987,9 @@ unroll_collect(
 			     chain != NULL;
 			     chain = chain->val.if_.chain_next) {
 				if (chain->val.if_.inner != NULL) {
-					unroll_collect(
-						chain->val.if_.inner,
-						loops,
-						count);
+					unroll_collect(chain->val.if_.inner,
+						       loops,
+						       count);
 				}
 			}
 			break;
@@ -1006,18 +998,16 @@ unroll_collect(
 			    *count < UNROLL_MAX_LOOPS)
 				loops[(*count)++] = block;
 			if (block->val.for_.inner != NULL) {
-				unroll_collect(
-					block->val.for_.inner,
-					loops,
-					count);
+				unroll_collect(block->val.for_.inner,
+					       loops,
+					       count);
 			}
 			break;
 		case HIR_BLOCK_WHILE:
 			if (block->val.while_.inner != NULL) {
-				unroll_collect(
-					block->val.while_.inner,
-					loops,
-					count);
+				unroll_collect(block->val.while_.inner,
+					       loops,
+					       count);
 			}
 			break;
 		default:

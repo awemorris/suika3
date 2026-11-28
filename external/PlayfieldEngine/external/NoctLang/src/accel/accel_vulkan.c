@@ -225,11 +225,7 @@ accel_vulkan_enumerate(
 	bool success;
 
 	/* Enumerate through the process Vulkan loader table. */
-	success = accel_vulkan_enumerate_with_api(
-		list,
-		&accel_vulkan_real_api,
-		error,
-		error_size);
+	success = accel_vulkan_enumerate_with_api(list, &accel_vulkan_real_api, error, error_size);
 
 	/* Report the enumeration result. */
 	return success;
@@ -249,25 +245,18 @@ accel_vulkan_enumerate_with_api(
 	struct accel_vulkan_diagnostic diagnostic;
 	bool success;
 
-	accel_vulkan_diagnostic_init(
-		&diagnostic,
-		NULL,
-		error,
-		error_size);
+	accel_vulkan_diagnostic_init(&diagnostic, NULL, error, error_size);
 
 	/* Reject an absent destination before opening the Vulkan loader. */
 	if (list == NULL) {
-		accel_vulkan_diagnostic_error(
-			&diagnostic,
-			N_TR("Invalid Vulkan device list."));
+		accel_vulkan_diagnostic_error(&diagnostic, N_TR("Invalid Vulkan device list."));
 		return false;
 	}
 
 	/* Validate only the entry points required during enumeration. */
 	if (!accel_vulkan_enumeration_api_valid(api)) {
-		accel_vulkan_diagnostic_error(
-			&diagnostic,
-			N_TR("Incomplete Vulkan enumeration function table."));
+		accel_vulkan_diagnostic_error(&diagnostic,
+					      N_TR("Incomplete Vulkan enumeration function table."));
 		return false;
 	}
 
@@ -291,10 +280,7 @@ accel_vulkan_enumerate_with_api(
 	}
 
 	/* Append suitable devices without creating any logical device. */
-	success = accel_vulkan_append_devices(
-		&diagnostic,
-		&backend,
-		list);
+	success = accel_vulkan_append_devices(&diagnostic, &backend, list);
 
 	/* Close the temporary instance after enumeration completes. */
 	backend.api.destroy_instance(backend.instance, NULL);
@@ -341,11 +327,7 @@ accel_vulkan_create_selected(
 	}
 
 	/* Re-resolve the selected display name in a fresh Vulkan instance. */
-	success = accel_vulkan_create(
-		env,
-		device->name,
-		ops,
-		backend_state);
+	success = accel_vulkan_create(env, device->name, ops, backend_state);
 
 	/* Report the backend creation result. */
 	return success;
@@ -364,12 +346,11 @@ accel_vulkan_create(
 	bool success;
 
 	/* Create through the process Vulkan loader table. */
-	success = accel_vulkan_create_with_api(
-		env,
-		gpu_name,
-		&accel_vulkan_real_api,
-		ops,
-		backend_state);
+	success = accel_vulkan_create_with_api(env,
+					       gpu_name,
+					       &accel_vulkan_real_api,
+					       ops,
+					       backend_state);
 
 	/* Report the backend creation result. */
 	return success;
@@ -409,9 +390,8 @@ accel_vulkan_create_with_api(
 
 	/* Require every entry point needed after backend publication. */
 	if (!accel_vulkan_api_valid(api)) {
-		accel_vulkan_diagnostic_error(
-			&diagnostic,
-			N_TR("Incomplete Vulkan function table."));
+		accel_vulkan_diagnostic_error(&diagnostic,
+					      N_TR("Incomplete Vulkan function table."));
 		return false;
 	}
 
@@ -458,9 +438,8 @@ accel_vulkan_create_with_api(
 
 	/* Initialize serialization for the published queue. */
 	if (!accel_mutex_init(&backend->queue_mutex)) {
-		accel_vulkan_initialization_error(
-			env,
-			N_TR("Failed to initialize the Vulkan queue mutex."));
+		accel_vulkan_initialization_error(env,
+						  N_TR("Failed to initialize the Vulkan queue mutex."));
 		accel_vulkan_destroy_backend_state(backend);
 		return false;
 	}
@@ -681,9 +660,8 @@ accel_vulkan_diagnostic_out_of_memory(
 
 	/* Publish a standalone message for no-VM enumeration. */
 	if (diagnostic->message != NULL && diagnostic->message_size > 0) {
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("Out of memory while enumerating Vulkan devices."));
+		accel_vulkan_diagnostic_error(diagnostic,
+					      N_TR("Out of memory while enumerating Vulkan devices."));
 	}
 }
 
@@ -707,28 +685,24 @@ accel_vulkan_loader_version(
 	uint32_t version;
 
 	enumerate_version = (PFN_vkEnumerateInstanceVersion)
-		api->get_instance_proc_addr(
-			VK_NULL_HANDLE,
-			"vkEnumerateInstanceVersion");
+		api->get_instance_proc_addr(VK_NULL_HANDLE,
+					    "vkEnumerateInstanceVersion");
 	if (enumerate_version == NULL) {
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("Vulkan 1.2 is required, but the loader only exposes Vulkan 1.0."));
+		accel_vulkan_diagnostic_error(diagnostic,
+					      N_TR("Vulkan 1.2 is required, but the loader only exposes Vulkan 1.0."));
 		return false;
 	}
 
 	version = 0;
 	vk_result = enumerate_version(&version);
 	if (vk_result != VK_SUCCESS) {
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("Failed to query the Vulkan loader version."));
+		accel_vulkan_diagnostic_error(diagnostic,
+					      N_TR("Failed to query the Vulkan loader version."));
 		return false;
 	}
+
 	if (version < VK_API_VERSION_1_2) {
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("Vulkan 1.2 or newer is required."));
+		accel_vulkan_diagnostic_error(diagnostic, N_TR("Vulkan 1.2 or newer is required."));
 		return false;
 	}
 
@@ -757,14 +731,10 @@ accel_vulkan_create_instance(
 	create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
 	create_info.pApplicationInfo = &application_info;
 
-	result = backend->api.create_instance(
-		&create_info,
-		NULL,
-		&backend->instance);
+	result = backend->api.create_instance(&create_info, NULL, &backend->instance);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("Failed to create a Vulkan 1.2 instance."));
+		accel_vulkan_diagnostic_error(diagnostic,
+					      N_TR("Failed to create a Vulkan 1.2 instance."));
 		return false;
 	}
 
@@ -779,13 +749,11 @@ accel_vulkan_resolve_instance_api(
 {
 	backend->api.get_physical_device_properties2 =
 		(PFN_vkGetPhysicalDeviceProperties2)
-		backend->api.get_instance_proc_addr(
-			backend->instance,
-			"vkGetPhysicalDeviceProperties2");
+		backend->api.get_instance_proc_addr(backend->instance,
+						    "vkGetPhysicalDeviceProperties2");
 	if (backend->api.get_physical_device_properties2 == NULL) {
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("The Vulkan loader did not expose Vulkan 1.2 physical-device properties."));
+		accel_vulkan_diagnostic_error(diagnostic,
+					      N_TR("The Vulkan loader did not expose Vulkan 1.2 physical-device properties."));
 		return false;
 	}
 
@@ -810,14 +778,10 @@ accel_vulkan_get_physical_devices(
 	count = 0;
 
 	/* Query the immutable number of physical devices. */
-	result = backend->api.enumerate_physical_devices(
-		backend->instance,
-		&count,
-		NULL);
+	result = backend->api.enumerate_physical_devices(backend->instance, &count, NULL);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("Failed to enumerate Vulkan physical devices."));
+		accel_vulkan_diagnostic_error(diagnostic,
+					      N_TR("Failed to enumerate Vulkan physical devices."));
 		return false;
 	}
 
@@ -839,15 +803,11 @@ accel_vulkan_get_physical_devices(
 	}
 
 	/* Fill every handle without creating a logical device. */
-	result = backend->api.enumerate_physical_devices(
-		backend->instance,
-		&count,
-		found_device);
+	result = backend->api.enumerate_physical_devices(backend->instance, &count, found_device);
 	if (result != VK_SUCCESS) {
 		noct_free(found_device);
-		accel_vulkan_diagnostic_error(
-			diagnostic,
-			N_TR("Failed to enumerate Vulkan physical devices."));
+		accel_vulkan_diagnostic_error(diagnostic,
+					      N_TR("Failed to enumerate Vulkan physical devices."));
 		return false;
 	}
 
@@ -877,32 +837,26 @@ accel_vulkan_append_devices(
 	original_count = list->count;
 
 	/* Acquire all physical handles before changing the shared registry. */
-	if (!accel_vulkan_get_physical_devices(
-		diagnostic,
-		backend,
-		&device,
-		&device_count)) {
+	if (!accel_vulkan_get_physical_devices(diagnostic, backend, &device, &device_count)) {
 		return false;
 	}
 
 	/* Record every device that satisfies the execution requirements. */
 	for (i = 0; i < device_count; i++) {
-		suitable = accel_vulkan_device_candidate(
-			backend,
-			device[i],
-			&properties,
-			&queue_family,
-			&score);
+		suitable = accel_vulkan_device_candidate(backend,
+							 device[i],
+							 &properties,
+							 &queue_family,
+							 &score);
 		if (!suitable)
 			continue;
 
-		if (!accel_device_list_append(
-			list,
-			ACCEL_BACKEND_VULKAN,
-			properties.deviceName,
-			ACCEL_VULKAN_BACKEND_PRIORITY,
-			score,
-			(uintptr_t)device[i])) {
+		if (!accel_device_list_append(list,
+					      ACCEL_BACKEND_VULKAN,
+					      properties.deviceName,
+					      ACCEL_VULKAN_BACKEND_PRIORITY,
+					      score,
+					      (uintptr_t)device[i])) {
 			noct_free(device);
 			accel_vulkan_rollback_devices(list, original_count);
 			accel_vulkan_diagnostic_out_of_memory(diagnostic);
@@ -927,10 +881,7 @@ accel_vulkan_rollback_devices(
 		list->count--;
 		noct_free(list->device[list->count].selector);
 		noct_free(list->device[list->count].name);
-		memset(
-			&list->device[list->count],
-			0,
-			sizeof(list->device[list->count]));
+		memset(&list->device[list->count], 0, sizeof(list->device[list->count]));
 	}
 }
 
@@ -959,19 +910,14 @@ accel_vulkan_select_device(
 	accel_vulkan_diagnostic_init(&diagnostic, env, NULL, 0);
 
 	/* Acquire all physical devices through the shared enumeration path. */
-	if (!accel_vulkan_get_physical_devices(
-		&diagnostic,
-		backend,
-		&device,
-		&device_count)) {
+	if (!accel_vulkan_get_physical_devices(&diagnostic, backend, &device, &device_count)) {
 		return false;
 	}
 
 	/* Require at least one physical device before suitability filtering. */
 	if (device_count == 0) {
-		accel_vulkan_initialization_error(
-			env,
-			N_TR("No Vulkan physical device is available."));
+		accel_vulkan_initialization_error(env,
+						  N_TR("No Vulkan physical device is available."));
 		return false;
 	}
 
@@ -990,18 +936,18 @@ accel_vulkan_select_device(
 
 	/* Evaluate every device without opening a logical device. */
 	for (i = 0; i < device_count; i++) {
-		suitable = accel_vulkan_device_candidate(
-			backend,
-			device[i],
-			&properties,
-			&queue_family,
-			&score);
+		suitable = accel_vulkan_device_candidate(backend,
+							 device[i],
+							 &properties,
+							 &queue_family,
+							 &score);
 		if (!suitable)
 			continue;
 		if (requested_name != NULL &&
 		    strcmp(properties.deviceName, requested_name) != 0) {
 			continue;
 		}
+
 		if (requested_name != NULL)
 			match_count++;
 
@@ -1028,9 +974,8 @@ accel_vulkan_select_device(
 
 	/* Diagnose a platform with no suitable compute device. */
 	if (selected == VK_NULL_HANDLE) {
-		accel_vulkan_initialization_error(
-			env,
-			N_TR("No suitable Vulkan 1.2 compute device is available."));
+		accel_vulkan_initialization_error(env,
+						  N_TR("No suitable Vulkan 1.2 compute device is available."));
 		return false;
 	}
 
@@ -1043,13 +988,10 @@ accel_vulkan_select_device(
 	memset(&property_query, 0, sizeof(property_query));
 	property_query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
 	property_query.pNext = &backend->float_controls;
-	backend->api.get_physical_device_properties2(
-		backend->physical_device,
-		&property_query);
+	backend->api.get_physical_device_properties2(backend->physical_device, &property_query);
 	backend->properties = property_query.properties;
-	backend->api.get_physical_device_memory_properties(
-		backend->physical_device,
-		&backend->memory_properties);
+	backend->api.get_physical_device_memory_properties(backend->physical_device,
+							   &backend->memory_properties);
 
 	return true;
 }
@@ -1082,14 +1024,13 @@ accel_vulkan_device_candidate(
 	    ACCEL_VULKAN_WORKGROUP_SIZE) {
 		return false;
 	}
+
 	if (properties->limits.maxComputeWorkGroupSize[0] <
 	    ACCEL_VULKAN_WORKGROUP_SIZE) {
 		return false;
 	}
-	if (!accel_vulkan_find_queue_family(
-		backend,
-		device,
-		queue_family)) {
+
+	if (!accel_vulkan_find_queue_family(backend, device, queue_family)) {
 		return false;
 	}
 
@@ -1111,10 +1052,7 @@ accel_vulkan_find_queue_family(
 	bool found;
 
 	count = 0;
-	backend->api.get_physical_device_queue_family_properties(
-		device,
-		&count,
-		NULL);
+	backend->api.get_physical_device_queue_family_properties(device, &count, NULL);
 	if (count == 0)
 		return false;
 
@@ -1122,10 +1060,7 @@ accel_vulkan_find_queue_family(
 	if (properties == NULL)
 		return false;
 
-	backend->api.get_physical_device_queue_family_properties(
-		device,
-		&count,
-		properties);
+	backend->api.get_physical_device_queue_family_properties(device, &count, properties);
 	found = false;
 
 	/* Select the first family that can execute compute commands. */
@@ -1186,27 +1121,20 @@ accel_vulkan_create_device(
 	create_info.queueCreateInfoCount = 1;
 	create_info.pQueueCreateInfos = &queue_info;
 
-	result = backend->api.create_device(
-		backend->physical_device,
-		&create_info,
-		NULL,
-		&backend->device);
+	result = backend->api.create_device(backend->physical_device,
+					    &create_info,
+					    NULL,
+					    &backend->device);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_initialization_error(
-			env,
-			N_TR("Failed to create the selected Vulkan compute device."));
+		accel_vulkan_initialization_error(env,
+						  N_TR("Failed to create the selected Vulkan compute device."));
 		return false;
 	}
 
-	backend->api.get_device_queue(
-		backend->device,
-		backend->queue_family,
-		0,
-		&backend->queue);
+	backend->api.get_device_queue(backend->device, backend->queue_family, 0, &backend->queue);
 	if (backend->queue == VK_NULL_HANDLE) {
-		accel_vulkan_initialization_error(
-			env,
-			N_TR("The selected Vulkan compute queue is unavailable."));
+		accel_vulkan_initialization_error(env,
+						  N_TR("The selected Vulkan compute queue is unavailable."));
 		return false;
 	}
 
@@ -1248,20 +1176,15 @@ accel_vulkan_prepare_program(
 	unavailable = backend->poisoned || backend->device_lost;
 	accel_mutex_unlock(&backend->queue_mutex);
 	if (unavailable) {
-		hir_error(
-			program->source_line,
-			N_TR("The Vulkan accelerator device is unavailable."));
+		hir_error(program->source_line,
+			  N_TR("The Vulkan accelerator device is unavailable."));
 		return ACCEL_COMPILE_ERROR;
 	}
 
 	/* Validate the complete target-neutral program before device limits. */
-	if (!accel_program_validate(
-		program,
-		validation_error,
-		sizeof(validation_error))) {
-		hir_error(
-			program->source_line,
-			N_TR("Invalid accelerator program reached the Vulkan backend."));
+	if (!accel_program_validate(program, validation_error, sizeof(validation_error))) {
+		hir_error(program->source_line,
+			  N_TR("Invalid accelerator program reached the Vulkan backend."));
 		return ACCEL_COMPILE_ERROR;
 	}
 
@@ -1319,9 +1242,7 @@ accel_vulkan_prepare_program(
 	}
 
 	/* Allocate one immutable pipeline record per source kernel. */
-	prepared->kernel = noct_calloc(
-		program->kernel_count,
-		sizeof(*prepared->kernel));
+	prepared->kernel = noct_calloc(program->kernel_count, sizeof(*prepared->kernel));
 	if (prepared->kernel == NULL) {
 		noct_free(prepared);
 		hir_out_of_memory();
@@ -1360,27 +1281,21 @@ accel_vulkan_prepare_program(
 	}
 
 	/* Select Vulkan 1.2, SPIR-V 1.5, and deterministic unoptimized output. */
-	shaderc_compile_options_set_target_env(
-		options,
-		shaderc_target_env_vulkan,
-		shaderc_env_version_vulkan_1_2);
-	shaderc_compile_options_set_target_spirv(
-		options,
-		shaderc_spirv_version_1_5);
-	shaderc_compile_options_set_optimization_level(
-		options,
-		shaderc_optimization_level_zero);
+	shaderc_compile_options_set_target_env(options,
+					       shaderc_target_env_vulkan,
+					       shaderc_env_version_vulkan_1_2);
+	shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_5);
+	shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_zero);
 
 	/* Create every kernel pipeline before publishing the prepared payload. */
 	for (i = 0; i < prepared->kernel_count; i++) {
 		/* Prepare this kernel before advancing the publication frontier. */
-		if (!accel_vulkan_prepare_kernel(
-			backend,
-			compiler,
-			options,
-			program,
-			i,
-			&prepared->kernel[i])) {
+		if (!accel_vulkan_prepare_kernel(backend,
+						 compiler,
+						 options,
+						 program,
+						 i,
+						 &prepared->kernel[i])) {
 			/* Release temporary compiler state and the partial payload. */
 			shaderc_compile_options_release(options);
 			shaderc_compiler_release(compiler);
@@ -1458,12 +1373,11 @@ accel_vulkan_prepare_kernel(
 	memset(result, 0, sizeof(*result));
 
 	/* Assemble and validate this kernel's deterministic SPIR-V. */
-	status = accel_vulkan_shader_compile(
-		compiler,
-		options,
-		program,
-		kernel_index,
-		&spirv);
+	status = accel_vulkan_shader_compile(compiler,
+					     options,
+					     program,
+					     kernel_index,
+					     &spirv);
 	if (status != ACCEL_COMPILE_APPLIED)
 		return false;
 
@@ -1472,16 +1386,14 @@ accel_vulkan_prepare_kernel(
 	shader_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
 	shader_info.codeSize = spirv.word_count * sizeof(uint32_t);
 	shader_info.pCode = spirv.word;
-	vk_result = backend->api.create_shader_module(
-		backend->device,
-		&shader_info,
-		NULL,
-		&result->shader_module);
+	vk_result = backend->api.create_shader_module(backend->device,
+						      &shader_info,
+						      NULL,
+						      &result->shader_module);
 	accel_vulkan_shader_cleanup(&spirv);
 	if (vk_result != VK_SUCCESS) {
-		hir_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to create a Vulkan shader module."));
+		hir_error(program->kernel[kernel_index].source_line,
+			  N_TR("Failed to create a Vulkan shader module."));
 		return false;
 	}
 
@@ -1514,16 +1426,14 @@ accel_vulkan_prepare_kernel(
 		VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
 	descriptor_info.bindingCount = descriptor_count;
 	descriptor_info.pBindings = binding;
-	vk_result = backend->api.create_descriptor_set_layout(
-		backend->device,
-		&descriptor_info,
-		NULL,
-		&result->descriptor_layout);
+	vk_result = backend->api.create_descriptor_set_layout(backend->device,
+							      &descriptor_info,
+							      NULL,
+							      &result->descriptor_layout);
 	noct_free(binding);
 	if (vk_result != VK_SUCCESS) {
-		hir_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to create a Vulkan descriptor layout."));
+		hir_error(program->kernel[kernel_index].source_line,
+			  N_TR("Failed to create a Vulkan descriptor layout."));
 		accel_vulkan_destroy_kernel(backend, result);
 		return false;
 	}
@@ -1533,15 +1443,13 @@ accel_vulkan_prepare_kernel(
 	layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
 	layout_info.setLayoutCount = 1;
 	layout_info.pSetLayouts = &result->descriptor_layout;
-	vk_result = backend->api.create_pipeline_layout(
-		backend->device,
-		&layout_info,
-		NULL,
-		&result->pipeline_layout);
+	vk_result = backend->api.create_pipeline_layout(backend->device,
+							&layout_info,
+							NULL,
+							&result->pipeline_layout);
 	if (vk_result != VK_SUCCESS) {
-		hir_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to create a Vulkan pipeline layout."));
+		hir_error(program->kernel[kernel_index].source_line,
+			  N_TR("Failed to create a Vulkan pipeline layout."));
 		accel_vulkan_destroy_kernel(backend, result);
 		return false;
 	}
@@ -1560,17 +1468,15 @@ accel_vulkan_prepare_kernel(
 	pipeline_info.layout = result->pipeline_layout;
 	pipeline_info.basePipelineHandle = VK_NULL_HANDLE;
 	pipeline_info.basePipelineIndex = -1;
-	vk_result = backend->api.create_compute_pipelines(
-		backend->device,
-		VK_NULL_HANDLE,
-		1,
-		&pipeline_info,
-		NULL,
-		&result->pipeline);
+	vk_result = backend->api.create_compute_pipelines(backend->device,
+							  VK_NULL_HANDLE,
+							  1,
+							  &pipeline_info,
+							  NULL,
+							  &result->pipeline);
 	if (vk_result != VK_SUCCESS) {
-		hir_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to create a Vulkan compute pipeline."));
+		hir_error(program->kernel[kernel_index].source_line,
+			  N_TR("Failed to create a Vulkan compute pipeline."));
 		accel_vulkan_destroy_kernel(backend, result);
 		return false;
 	}
@@ -1590,34 +1496,26 @@ accel_vulkan_destroy_kernel(
 {
 	/* Release the compute pipeline before its pipeline layout. */
 	if (kernel->pipeline != VK_NULL_HANDLE) {
-		backend->api.destroy_pipeline(
-			backend->device,
-			kernel->pipeline,
-			NULL);
+		backend->api.destroy_pipeline(backend->device, kernel->pipeline, NULL);
 	}
 
 	/* Release the pipeline layout before its descriptor-set layout. */
 	if (kernel->pipeline_layout != VK_NULL_HANDLE) {
-		backend->api.destroy_pipeline_layout(
-			backend->device,
-			kernel->pipeline_layout,
-			NULL);
+		backend->api.destroy_pipeline_layout(backend->device,
+						     kernel->pipeline_layout,
+						     NULL);
 	}
 
 	/* Release the descriptor-set layout before shader code. */
 	if (kernel->descriptor_layout != VK_NULL_HANDLE) {
-		backend->api.destroy_descriptor_set_layout(
-			backend->device,
-			kernel->descriptor_layout,
-			NULL);
+		backend->api.destroy_descriptor_set_layout(backend->device,
+							   kernel->descriptor_layout,
+							   NULL);
 	}
 
 	/* Release the immutable shader module last. */
 	if (kernel->shader_module != VK_NULL_HANDLE) {
-		backend->api.destroy_shader_module(
-			backend->device,
-			kernel->shader_module,
-			NULL);
+		backend->api.destroy_shader_module(backend->device, kernel->shader_module, NULL);
 	}
 
 	/* Clear all stale handles in the reusable partial record. */
@@ -1655,6 +1553,7 @@ accel_vulkan_destroy_prepared_program(
 		backend->deferred_prepared_head = prepared;
 		deferred = true;
 	}
+
 	accel_mutex_unlock(&backend->queue_mutex);
 
 	/* Destroy ordinary prepared ownership immediately after all sessions drain. */
@@ -1671,10 +1570,7 @@ accel_vulkan_register_runtime(
 	bool success;
 
 	/* Copy the target-specific executor table into VM-owned metadata. */
-	success = accel_runtime_register(
-		context,
-		env,
-		accel_vulkan_executor_ops());
+	success = accel_runtime_register(context, env, accel_vulkan_executor_ops());
 
 	/* Report the shared package publication result. */
 	return success;
@@ -1721,6 +1617,7 @@ accel_vulkan_destroy_backend_state(
 				ACCEL_VULKAN_SUBMISSION_DRAINED;
 			execution = execution->next_abandoned;
 		}
+
 		accel_mutex_unlock(&backend->queue_mutex);
 
 		/* Release execution resources before their deferred pipelines. */
@@ -1786,20 +1683,18 @@ accel_vulkan_validate_dispatch_limit(
 	if (backend == NULL ||
 	    prepared == NULL ||
 	    prepared->payload == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Invalid Vulkan dispatch limit request."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Invalid Vulkan dispatch limit request."));
 		return false;
 	}
 
 	/* Recover the immutable payload and reject a stale kernel index. */
 	payload = prepared->payload;
 	if (kernel_index >= payload->kernel_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Invalid Vulkan kernel index."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Invalid Vulkan kernel index."));
 		return false;
 	}
 
@@ -1808,10 +1703,9 @@ accel_vulkan_validate_dispatch_limit(
 	unavailable = backend->poisoned || backend->device_lost;
 	accel_mutex_unlock(&backend->queue_mutex);
 	if (unavailable) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("The Vulkan accelerator device is unavailable."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("The Vulkan accelerator device is unavailable."));
 		return false;
 	}
 
@@ -1824,10 +1718,9 @@ accel_vulkan_validate_dispatch_limit(
 		ACCEL_VULKAN_WORKGROUP_SIZE;
 	if (group_count >
 	    backend->properties.limits.maxComputeWorkGroupCount[0]) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan dispatch exceeds the device workgroup-count limit."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan dispatch exceeds the device workgroup-count limit."));
 		return false;
 	}
 
@@ -1856,10 +1749,9 @@ accel_vulkan_create_execution(
 
 	/* Reject an absent ownership output before writing through it. */
 	if (execution == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Missing Vulkan execution output."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Missing Vulkan execution output."));
 		return false;
 	}
 
@@ -1869,38 +1761,37 @@ accel_vulkan_create_execution(
 	/* Recover backend state and immutable published program metadata. */
 	backend = backend_state;
 	if (prepared == NULL || prepared->payload == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Missing Vulkan prepared program."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Missing Vulkan prepared program."));
 		return false;
 	}
+
 	payload = prepared->payload;
 
 	/* Validate every borrowed plain-C input before allocating Vulkan objects. */
-	if (!accel_vulkan_validate_execution_inputs(
-		backend,
-		payload,
-		scalar_word_count,
-		scalar_word,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_vulkan_validate_execution_inputs(backend,
+						    payload,
+						    scalar_word_count,
+						    scalar_word,
+						    result_word_count,
+						    result_word,
+						    buffer_count,
+						    buffer,
+						    error,
+						    error_size)) {
 		return false;
 	}
 
 	/* Allocate the backend execution without retaining a VM or context. */
 	created = noct_calloc(1, sizeof(*created));
 	if (created == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Out of memory while creating a Vulkan execution."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Out of memory while creating a Vulkan execution."));
 		return false;
 	}
+
 	created->backend = backend;
 	created->prepared = payload;
 	created->buffer_count = buffer_count;
@@ -1909,16 +1800,15 @@ accel_vulkan_create_execution(
 	created->submission_state = ACCEL_VULKAN_SUBMISSION_NONE;
 
 	/* Create mapped buffers, descriptors, and a recording command buffer. */
-	if (!accel_vulkan_create_execution_resources(
-		created,
-		scalar_word_count,
-		scalar_word,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_vulkan_create_execution_resources(created,
+						     scalar_word_count,
+						     scalar_word,
+						     result_word_count,
+						     result_word,
+						     buffer_count,
+						     buffer,
+						     error,
+						     error_size)) {
 		accel_vulkan_destroy_execution(created);
 		return false;
 	}
@@ -1956,10 +1846,9 @@ accel_vulkan_validate_execution_inputs(
 	if (backend == NULL ||
 	    prepared == NULL ||
 	    prepared->program == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Invalid Vulkan execution request."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Invalid Vulkan execution request."));
 		return false;
 	}
 
@@ -1971,28 +1860,25 @@ accel_vulkan_validate_execution_inputs(
 	unavailable = backend->poisoned || backend->device_lost;
 	accel_mutex_unlock(&backend->queue_mutex);
 	if (unavailable) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("The Vulkan accelerator device is unavailable."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("The Vulkan accelerator device is unavailable."));
 		return false;
 	}
 
 	/* Match every data buffer to the compiled binding namespace. */
 	if (buffer_count != program->buffer_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan buffer table does not match the prepared program."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan buffer table does not match the prepared program."));
 		return false;
 	}
 
 	/* Require the descriptor array whenever the program declares buffers. */
 	if (buffer_count != 0 && buffer == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Missing Vulkan buffer descriptors."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Missing Vulkan buffer descriptors."));
 		return false;
 	}
 
@@ -2000,19 +1886,17 @@ accel_vulkan_validate_execution_inputs(
 	expected_scalar_count = program->scalar_count;
 	expected_scalar_count += (size_t)program->kernel_count * 2;
 	if ((size_t)scalar_word_count != expected_scalar_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan scalar block does not match the prepared program."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan scalar block does not match the prepared program."));
 		return false;
 	}
 
 	/* Require scalar storage whenever the exact ABI count is nonzero. */
 	if (scalar_word_count != 0 && scalar_word == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Missing Vulkan scalar words."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Missing Vulkan scalar words."));
 		return false;
 	}
 
@@ -2033,37 +1917,33 @@ accel_vulkan_validate_execution_inputs(
 	    (expected_scalar_count > (size_t)-1 / sizeof(uint32_t) ||
 	     expected_scalar_count * sizeof(uint32_t) >
 	     backend->properties.limits.maxStorageBufferRange)) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan scalar block exceeds the device storage-buffer limit."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan scalar block exceeds the device storage-buffer limit."));
 		return false;
 	}
 
 	/* Match scalar-result identities to the compiled result namespace. */
 	if (result_word_count != program->scalar_result_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan result block does not match the prepared program."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan result block does not match the prepared program."));
 		return false;
 	}
 
 	/* Reject storage that violates the zero-result NULL-array contract. */
 	if (result_word_count == 0 && result_word != NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Unexpected Vulkan scalar-result identities."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Unexpected Vulkan scalar-result identities."));
 		return false;
 	}
 
 	/* Require identity storage for every declared scalar result. */
 	if (result_word_count != 0 && result_word == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Missing Vulkan scalar-result identities."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Missing Vulkan scalar-result identities."));
 		return false;
 	}
 
@@ -2071,10 +1951,9 @@ accel_vulkan_validate_execution_inputs(
 	for (i = 0; i < result_word_count; i++) {
 		/* Reject a result identity changed after program preparation. */
 		if (result_word[i] != program->scalar_result[i].identity_bits) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Vulkan scalar-result identity changed."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Vulkan scalar-result identity changed."));
 			return false;
 		}
 	}
@@ -2084,10 +1963,9 @@ accel_vulkan_validate_execution_inputs(
 	if (any_dispatch &&
 	    result_byte_count >
 	    backend->properties.limits.maxStorageBufferRange) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan result block exceeds the device storage-buffer limit."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan result block exceeds the device storage-buffer limit."));
 		return false;
 	}
 
@@ -2098,19 +1976,17 @@ accel_vulkan_validate_execution_inputs(
 		    buffer[i].args_slot != program->buffer[i].args_slot ||
 		    buffer[i].element_kind != program->buffer[i].element_kind ||
 		    buffer[i].element_width != program->buffer[i].element_width) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Vulkan buffer metadata changed after planning."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Vulkan buffer metadata changed after planning."));
 			return false;
 		}
 
 		/* Restrict this backend to its raw 32-bit storage contract. */
 		if (buffer[i].element_width != sizeof(uint32_t)) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Vulkan supports only 32-bit accelerator buffers."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Vulkan supports only 32-bit accelerator buffers."));
 			return false;
 		}
 
@@ -2119,29 +1995,26 @@ accel_vulkan_validate_execution_inputs(
 		    (size_t)-1 / buffer[i].element_width ||
 		    buffer[i].element_count * buffer[i].element_width !=
 		    buffer[i].byte_count) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Vulkan buffer extent is inconsistent."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Vulkan buffer extent is inconsistent."));
 			return false;
 		}
 
 		/* Reject an active binding that cannot back one shader word. */
 		if (buffer[i].active && buffer[i].byte_count == 0) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("An active Vulkan buffer has no storage."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("An active Vulkan buffer has no storage."));
 			return false;
 		}
 
 		/* Keep inactive bindings free of host transfer side effects. */
 		if (!buffer[i].active &&
 		    (buffer[i].upload || buffer[i].download)) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("An inactive Vulkan buffer requested a transfer."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("An inactive Vulkan buffer requested a transfer."));
 			return false;
 		}
 
@@ -2149,10 +2022,9 @@ accel_vulkan_validate_execution_inputs(
 		if (buffer[i].active &&
 		    buffer[i].byte_count >
 		    backend->properties.limits.maxStorageBufferRange) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Vulkan buffer exceeds the device storage-buffer limit."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Vulkan buffer exceeds the device storage-buffer limit."));
 			return false;
 		}
 
@@ -2160,10 +2032,9 @@ accel_vulkan_validate_execution_inputs(
 		if ((buffer[i].upload || buffer[i].download) &&
 		    buffer[i].byte_count != 0 &&
 		    buffer[i].snapshot == NULL) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Missing Vulkan buffer snapshot."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Missing Vulkan buffer snapshot."));
 			return false;
 		}
 	}
@@ -2198,14 +2069,11 @@ accel_vulkan_create_execution_resources(
 
 	/* Allocate stable metadata for every declared data binding. */
 	if (buffer_count != 0) {
-		execution->buffer = noct_calloc(
-			buffer_count,
-			sizeof(*execution->buffer));
+		execution->buffer = noct_calloc(buffer_count, sizeof(*execution->buffer));
 		if (execution->buffer == NULL) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Out of memory while creating Vulkan buffers."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Out of memory while creating Vulkan buffers."));
 			return false;
 		}
 	}
@@ -2244,68 +2112,58 @@ accel_vulkan_create_execution_resources(
 
 		/* Allocate the exact logical range of this active binding. */
 		byte_count = (VkDeviceSize)buffer[i].byte_count;
-		if (!accel_vulkan_create_host_buffer(
-			backend,
-			byte_count,
-			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-			&execution->buffer[i])) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Failed to create a Vulkan data buffer."));
+		if (!accel_vulkan_create_host_buffer(backend,
+						     byte_count,
+						     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+						     &execution->buffer[i])) {
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Failed to create a Vulkan data buffer."));
 			return false;
 		}
+
 		execution->buffer[i].upload = buffer[i].upload;
 		execution->buffer[i].download = buffer[i].download;
 
 		/* Initialize only bindings whose first device use reads host data. */
 		if (buffer[i].upload) {
-			memcpy(
-				execution->buffer[i].mapped,
-				buffer[i].snapshot,
-				buffer[i].byte_count);
+			memcpy(execution->buffer[i].mapped,
+			       buffer[i].snapshot,
+			       buffer[i].byte_count);
 		}
 	}
 
 	/* Allocate and initialize the scalar and dispatch-range storage block. */
 	byte_count = (VkDeviceSize)scalar_word_count * sizeof(uint32_t);
-	if (!accel_vulkan_create_host_buffer(
-		backend,
-		byte_count,
-		VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-		&execution->scalar_buffer)) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to create the Vulkan scalar buffer."));
+	if (!accel_vulkan_create_host_buffer(backend,
+					     byte_count,
+					     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+					     &execution->scalar_buffer)) {
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to create the Vulkan scalar buffer."));
 		return false;
 	}
+
 	execution->scalar_buffer.upload = true;
-	memcpy(
-		execution->scalar_buffer.mapped,
-		scalar_word,
-		(size_t)byte_count);
+	memcpy(execution->scalar_buffer.mapped, scalar_word, (size_t)byte_count);
 
 	/* Allocate the optional scalar-result block at binding B plus one. */
 	if (result_word_count != 0) {
 		byte_count = (VkDeviceSize)result_word_count * sizeof(uint32_t);
-		if (!accel_vulkan_create_host_buffer(
-			backend,
-			byte_count,
-			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-			&execution->result_buffer)) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Failed to create the Vulkan scalar-result buffer."));
+		if (!accel_vulkan_create_host_buffer(backend,
+						     byte_count,
+						     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+						     &execution->result_buffer)) {
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Failed to create the Vulkan scalar-result buffer."));
 			return false;
 		}
+
 		execution->result_buffer.upload = true;
 		execution->result_buffer.download = true;
-		memcpy(
-			execution->result_buffer.mapped,
-			result_word,
-			(size_t)byte_count);
+		memcpy(execution->result_buffer.mapped, result_word, (size_t)byte_count);
 	}
 
 	/* Publish all non-coherent host initialization before recording compute. */
@@ -2351,25 +2209,17 @@ accel_vulkan_create_host_buffer(
 	buffer_info.size = logical_size;
 	buffer_info.usage = usage;
 	buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-	result = backend->api.create_buffer(
-		backend->device,
-		&buffer_info,
-		NULL,
-		&buffer->buffer);
+	result = backend->api.create_buffer(backend->device, &buffer_info, NULL, &buffer->buffer);
 	if (result != VK_SUCCESS)
 		return false;
 
 	/* Select a compatible host-visible allocation type. */
 	memset(&requirements, 0, sizeof(requirements));
-	backend->api.get_buffer_memory_requirements(
-		backend->device,
-		buffer->buffer,
-		&requirements);
-	if (!accel_vulkan_find_host_memory(
-		backend,
-		requirements.memoryTypeBits,
-		&memory_type,
-		&coherent)) {
+	backend->api.get_buffer_memory_requirements(backend->device, buffer->buffer, &requirements);
+	if (!accel_vulkan_find_host_memory(backend,
+					   requirements.memoryTypeBits,
+					   &memory_type,
+					   &coherent)) {
 		return false;
 	}
 
@@ -2379,10 +2229,7 @@ accel_vulkan_create_host_buffer(
 		allocation_size = logical_size;
 	atom = backend->properties.limits.nonCoherentAtomSize;
 	if (!coherent &&
-	    !accel_vulkan_round_allocation(
-		allocation_size,
-		atom,
-		&allocation_size)) {
+	    !accel_vulkan_round_allocation(allocation_size, atom, &allocation_size)) {
 		return false;
 	}
 
@@ -2399,31 +2246,28 @@ accel_vulkan_create_host_buffer(
 	allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
 	allocate_info.allocationSize = allocation_size;
 	allocate_info.memoryTypeIndex = memory_type;
-	result = backend->api.allocate_memory(
-		backend->device,
-		&allocate_info,
-		NULL,
-		&buffer->memory);
+	result = backend->api.allocate_memory(backend->device,
+					      &allocate_info,
+					      NULL,
+					      &buffer->memory);
 	if (result != VK_SUCCESS)
 		return false;
 
 	/* Bind the dedicated allocation at its naturally aligned zero offset. */
-	result = backend->api.bind_buffer_memory(
-		backend->device,
-		buffer->buffer,
-		buffer->memory,
-		0);
+	result = backend->api.bind_buffer_memory(backend->device,
+						 buffer->buffer,
+						 buffer->memory,
+						 0);
 	if (result != VK_SUCCESS)
 		return false;
 
 	/* Keep the complete allocation persistently mapped for this execution. */
-	result = backend->api.map_memory(
-		backend->device,
-		buffer->memory,
-		0,
-		allocation_size,
-		0,
-		&buffer->mapped);
+	result = backend->api.map_memory(backend->device,
+					 buffer->memory,
+					 0,
+					 allocation_size,
+					 0,
+					 &buffer->mapped);
 	if (result != VK_SUCCESS)
 		return false;
 
@@ -2580,26 +2424,23 @@ accel_vulkan_create_descriptors(
 	pool_info.maxSets = program->kernel_count;
 	pool_info.poolSizeCount = 1;
 	pool_info.pPoolSizes = &pool_size;
-	result = backend->api.create_descriptor_pool(
-		backend->device,
-		&pool_info,
-		NULL,
-		&execution->descriptor_pool);
+	result = backend->api.create_descriptor_pool(backend->device,
+						     &pool_info,
+						     NULL,
+						     &execution->descriptor_pool);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to create the Vulkan descriptor pool."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to create the Vulkan descriptor pool."));
 		return false;
 	}
 
 	/* Borrow every immutable kernel layout for one allocation transaction. */
 	layout = noct_malloc(sizeof(*layout) * program->kernel_count);
 	if (layout == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Out of memory while creating Vulkan descriptor sets."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Out of memory while creating Vulkan descriptor sets."));
 		return false;
 	}
 
@@ -2608,42 +2449,38 @@ accel_vulkan_create_descriptors(
 		layout[i] = execution->prepared->kernel[i].descriptor_layout;
 
 	/* Allocate one stable descriptor-set handle per kernel. */
-	execution->descriptor_set = noct_calloc(
-		program->kernel_count,
-		sizeof(*execution->descriptor_set));
+	execution->descriptor_set = noct_calloc(program->kernel_count,
+						sizeof(*execution->descriptor_set));
 	if (execution->descriptor_set == NULL) {
 		noct_free(layout);
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Out of memory while storing Vulkan descriptor sets."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Out of memory while storing Vulkan descriptor sets."));
 		return false;
 	}
+
 	memset(&allocate_info, 0, sizeof(allocate_info));
 	allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
 	allocate_info.descriptorPool = execution->descriptor_pool;
 	allocate_info.descriptorSetCount = program->kernel_count;
 	allocate_info.pSetLayouts = layout;
-	result = backend->api.allocate_descriptor_sets(
-		backend->device,
-		&allocate_info,
-		execution->descriptor_set);
+	result = backend->api.allocate_descriptor_sets(backend->device,
+						       &allocate_info,
+						       execution->descriptor_set);
 	noct_free(layout);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to allocate Vulkan descriptor sets."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to allocate Vulkan descriptor sets."));
 		return false;
 	}
 
 	/* Allocate one temporary write table large enough for one kernel. */
 	buffer_info = noct_calloc(descriptor_count, sizeof(*buffer_info));
 	if (buffer_info == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Out of memory while writing Vulkan descriptors."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Out of memory while writing Vulkan descriptors."));
 		return false;
 	}
 
@@ -2651,10 +2488,9 @@ accel_vulkan_create_descriptors(
 	write = noct_calloc(descriptor_count, sizeof(*write));
 	if (write == NULL) {
 		noct_free(buffer_info);
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Out of memory while writing Vulkan descriptors."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Out of memory while writing Vulkan descriptors."));
 		return false;
 	}
 
@@ -2667,9 +2503,7 @@ accel_vulkan_create_descriptors(
 		for (j = 0; j < program->buffer_count; j++) {
 			/* Leave inactive and statically unused descriptors unbound. */
 			if (!execution->buffer[j].active ||
-			    !accel_vulkan_kernel_uses_buffer(
-				program->kernel[i].ir,
-				j)) {
+			    !accel_vulkan_kernel_uses_buffer(program->kernel[i].ir, j)) {
 				continue;
 			}
 
@@ -2728,12 +2562,11 @@ accel_vulkan_create_descriptors(
 		}
 
 		/* Publish this complete kernel descriptor set atomically. */
-		backend->api.update_descriptor_sets(
-			backend->device,
-			write_count,
-			write,
-			0,
-			NULL);
+		backend->api.update_descriptor_sets(backend->device,
+						    write_count,
+						    write,
+						    0,
+						    NULL);
 	}
 
 	/* Release the temporary descriptor assembly tables. */
@@ -2794,16 +2627,14 @@ accel_vulkan_record_begin(
 	memset(&pool_info, 0, sizeof(pool_info));
 	pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
 	pool_info.queueFamilyIndex = backend->queue_family;
-	result = backend->api.create_command_pool(
-		backend->device,
-		&pool_info,
-		NULL,
-		&execution->command_pool);
+	result = backend->api.create_command_pool(backend->device,
+						  &pool_info,
+						  NULL,
+						  &execution->command_pool);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to create a Vulkan command pool."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to create a Vulkan command pool."));
 		return false;
 	}
 
@@ -2813,15 +2644,13 @@ accel_vulkan_record_begin(
 	allocate_info.commandPool = execution->command_pool;
 	allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 	allocate_info.commandBufferCount = 1;
-	result = backend->api.allocate_command_buffers(
-		backend->device,
-		&allocate_info,
-		&execution->command_buffer);
+	result = backend->api.allocate_command_buffers(backend->device,
+						       &allocate_info,
+						       &execution->command_buffer);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to allocate a Vulkan command buffer."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to allocate a Vulkan command buffer."));
 		return false;
 	}
 
@@ -2829,16 +2658,14 @@ accel_vulkan_record_begin(
 	memset(&begin_info, 0, sizeof(begin_info));
 	begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 	begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-	result = backend->api.begin_command_buffer(
-		execution->command_buffer,
-		&begin_info);
+	result = backend->api.begin_command_buffer(execution->command_buffer, &begin_info);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to begin a Vulkan command buffer."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to begin a Vulkan command buffer."));
 		return false;
 	}
+
 	execution->command_started = true;
 
 	/* Make all flushed host identities and uploads visible to compute. */
@@ -2848,31 +2675,25 @@ accel_vulkan_record_begin(
 	barrier.dstAccessMask =
 		VK_ACCESS_SHADER_READ_BIT |
 		VK_ACCESS_SHADER_WRITE_BIT;
-	backend->api.cmd_pipeline_barrier(
-		execution->command_buffer,
-		VK_PIPELINE_STAGE_HOST_BIT,
-		VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-		0,
-		1,
-		&barrier,
-		0,
-		NULL,
-		0,
-		NULL);
+	backend->api.cmd_pipeline_barrier(execution->command_buffer,
+					  VK_PIPELINE_STAGE_HOST_BIT,
+					  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					  0,
+					  1,
+					  &barrier,
+					  0,
+					  NULL,
+					  0,
+					  NULL);
 
 	/* Create one unsignalled fence for synchronous completion proof. */
 	memset(&fence_info, 0, sizeof(fence_info));
 	fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-	result = backend->api.create_fence(
-		backend->device,
-		&fence_info,
-		NULL,
-		&execution->fence);
+	result = backend->api.create_fence(backend->device, &fence_info, NULL, &execution->fence);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to create a Vulkan completion fence."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to create a Vulkan completion fence."));
 		return false;
 	}
 
@@ -2910,15 +2731,11 @@ accel_vulkan_flush_execution(
 		range.memory = execution->buffer[i].memory;
 		range.offset = 0;
 		range.size = execution->buffer[i].allocation_size;
-		result = backend->api.flush_mapped_memory_ranges(
-			backend->device,
-			1,
-			&range);
+		result = backend->api.flush_mapped_memory_ranges(backend->device, 1, &range);
 		if (result != VK_SUCCESS) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Failed to flush Vulkan data-buffer memory."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Failed to flush Vulkan data-buffer memory."));
 			return false;
 		}
 	}
@@ -2931,15 +2748,11 @@ accel_vulkan_flush_execution(
 		range.memory = execution->scalar_buffer.memory;
 		range.offset = 0;
 		range.size = execution->scalar_buffer.allocation_size;
-		result = backend->api.flush_mapped_memory_ranges(
-			backend->device,
-			1,
-			&range);
+		result = backend->api.flush_mapped_memory_ranges(backend->device, 1, &range);
 		if (result != VK_SUCCESS) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Failed to flush Vulkan scalar memory."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Failed to flush Vulkan scalar memory."));
 			return false;
 		}
 	}
@@ -2952,15 +2765,11 @@ accel_vulkan_flush_execution(
 		range.memory = execution->result_buffer.memory;
 		range.offset = 0;
 		range.size = execution->result_buffer.allocation_size;
-		result = backend->api.flush_mapped_memory_ranges(
-			backend->device,
-			1,
-			&range);
+		result = backend->api.flush_mapped_memory_ranges(backend->device, 1, &range);
 		if (result != VK_SUCCESS) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Failed to flush Vulkan scalar-result memory."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Failed to flush Vulkan scalar-result memory."));
 			return false;
 		}
 	}
@@ -2995,46 +2804,41 @@ accel_vulkan_dispatch_execution(
 	if (active == NULL ||
 	    active->prepared == NULL ||
 	    active->finished) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Invalid Vulkan execution."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Invalid Vulkan execution."));
 		return false;
 	}
 
 	/* Reject a kernel index outside the immutable prepared table. */
 	if (kernel_index >= active->prepared->kernel_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Invalid Vulkan kernel index."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Invalid Vulkan kernel index."));
 		return false;
 	}
 
 	/* Keep empty ranges inside the common runtime's no-dispatch path. */
 	if (trip == 0) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan received an empty active dispatch."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan received an empty active dispatch."));
 		return false;
 	}
 
 	/* Enforce strictly increasing source kernel order. */
 	if (active->dispatched && kernel_index <= active->last_kernel) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan kernels were dispatched out of order."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan kernels were dispatched out of order."));
 		return false;
 	}
 
 	/* Require all command and scalar resources created by active begin. */
 	if (!active->command_started || active->scalar_buffer.mapped == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan execution has no recording command buffer."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan execution has no recording command buffer."));
 		return false;
 	}
 
@@ -3047,20 +2851,18 @@ accel_vulkan_dispatch_execution(
 	unavailable = backend->poisoned || backend->device_lost;
 	accel_mutex_unlock(&backend->queue_mutex);
 	if (unavailable) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("The Vulkan accelerator device is unavailable."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("The Vulkan accelerator device is unavailable."));
 		return false;
 	}
 
 	/* Match callback ranges to the immutable uploaded scalar block. */
 	range_word = program->scalar_count + kernel_index * 2;
 	if (range_word + 1 >= active->scalar_word_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan dispatch range is missing from the scalar block."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan dispatch range is missing from the scalar block."));
 		return false;
 	}
 
@@ -3068,24 +2870,20 @@ accel_vulkan_dispatch_execution(
 	scalar_word = active->scalar_buffer.mapped;
 	if (scalar_word[range_word] != start ||
 	    scalar_word[range_word + 1] != trip) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan dispatch range changed after execution creation."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan dispatch range changed after execution creation."));
 		return false;
 	}
 
 	/* Require storage for every data binding statically used by this kernel. */
 	for (i = 0; i < active->buffer_count; i++) {
 		/* Reject any statically used binding omitted from this execution. */
-		if (accel_vulkan_kernel_uses_buffer(
-			program->kernel[kernel_index].ir,
-			i) &&
+		if (accel_vulkan_kernel_uses_buffer(program->kernel[kernel_index].ir, i) &&
 		    !active->buffer[i].active) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Vulkan active kernel has an inactive data buffer."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Vulkan active kernel has an inactive data buffer."));
 			return false;
 		}
 	}
@@ -3095,10 +2893,9 @@ accel_vulkan_dispatch_execution(
 		ACCEL_VULKAN_WORKGROUP_SIZE;
 	if (group_count >
 	    backend->properties.limits.maxComputeWorkGroupCount[0]) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan dispatch exceeds the device workgroup-count limit."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan dispatch exceeds the device workgroup-count limit."));
 		return false;
 	}
 
@@ -3110,41 +2907,34 @@ accel_vulkan_dispatch_execution(
 		barrier.dstAccessMask =
 			VK_ACCESS_SHADER_READ_BIT |
 			VK_ACCESS_SHADER_WRITE_BIT;
-		backend->api.cmd_pipeline_barrier(
-			active->command_buffer,
-			VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-			VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-			0,
-			1,
-			&barrier,
-			0,
-			NULL,
-			0,
-			NULL);
+		backend->api.cmd_pipeline_barrier(active->command_buffer,
+						  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+						  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+						  0,
+						  1,
+						  &barrier,
+						  0,
+						  NULL,
+						  0,
+						  NULL);
 	}
 
 	/* Bind the immutable pipeline and complete execution descriptor set. */
 	kernel = &active->prepared->kernel[kernel_index];
-	backend->api.cmd_bind_pipeline(
-		active->command_buffer,
-		VK_PIPELINE_BIND_POINT_COMPUTE,
-		kernel->pipeline);
-	backend->api.cmd_bind_descriptor_sets(
-		active->command_buffer,
-		VK_PIPELINE_BIND_POINT_COMPUTE,
-		kernel->pipeline_layout,
-		0,
-		1,
-		&active->descriptor_set[kernel_index],
-		0,
-		NULL);
+	backend->api.cmd_bind_pipeline(active->command_buffer,
+				       VK_PIPELINE_BIND_POINT_COMPUTE,
+				       kernel->pipeline);
+	backend->api.cmd_bind_descriptor_sets(active->command_buffer,
+					      VK_PIPELINE_BIND_POINT_COMPUTE,
+					      kernel->pipeline_layout,
+					      0,
+					      1,
+					      &active->descriptor_set[kernel_index],
+					      0,
+					      NULL);
 
 	/* Record the checked active workgroups. */
-	backend->api.cmd_dispatch(
-		active->command_buffer,
-		(uint32_t)group_count,
-		1,
-		1);
+	backend->api.cmd_dispatch(active->command_buffer, (uint32_t)group_count, 1, 1);
 	active->last_kernel = kernel_index;
 	active->has_commands = true;
 	active->dispatched = true;
@@ -3171,14 +2961,13 @@ accel_vulkan_finish_execution(
 
 	/* Recover the opaque generic execution before validating outputs. */
 	active = execution;
-	if (!accel_vulkan_validate_finish(
-		active,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_vulkan_validate_finish(active,
+					  result_word_count,
+					  result_word,
+					  buffer_count,
+					  buffer,
+					  error,
+					  error_size)) {
 		return false;
 	}
 
@@ -3194,27 +2983,26 @@ accel_vulkan_finish_execution(
 	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
 	barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
 	barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-	backend->api.cmd_pipeline_barrier(
-		active->command_buffer,
-		VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-		VK_PIPELINE_STAGE_HOST_BIT,
-		0,
-		1,
-		&barrier,
-		0,
-		NULL,
-		0,
-		NULL);
+	backend->api.cmd_pipeline_barrier(active->command_buffer,
+					  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					  VK_PIPELINE_STAGE_HOST_BIT,
+					  0,
+					  1,
+					  &barrier,
+					  0,
+					  NULL,
+					  0,
+					  NULL);
 
 	/* Close the complete one-shot recording before queue publication. */
 	result = backend->api.end_command_buffer(active->command_buffer);
 	if (result != VK_SUCCESS) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Failed to finish the Vulkan command buffer."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Failed to finish the Vulkan command buffer."));
 		return false;
 	}
+
 	active->command_started = false;
 
 	/* Submit and prove completion or preserve all in-flight ownership. */
@@ -3226,12 +3014,11 @@ accel_vulkan_finish_execution(
 		return false;
 
 	/* Publish all result bytes only after every fallible backend step succeeded. */
-	accel_vulkan_copy_execution_results(
-		active,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer);
+	accel_vulkan_copy_execution_results(active,
+					    result_word_count,
+					    result_word,
+					    buffer_count,
+					    buffer);
 	active->finished = true;
 
 	/* Report synchronous completion and atomic host publication. */
@@ -3255,64 +3042,57 @@ accel_vulkan_validate_finish(
 	if (execution == NULL ||
 	    execution->backend == NULL ||
 	    execution->finished) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Invalid Vulkan finish request."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Invalid Vulkan finish request."));
 		return false;
 	}
 
 	/* Reject a second finish after any submission attempt. */
 	if (execution->submission_state != ACCEL_VULKAN_SUBMISSION_NONE) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan execution was already submitted."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan execution was already submitted."));
 		return false;
 	}
 
 	/* Match the optional result block without dereferencing zero-result ABI. */
 	if (result_word_count != execution->result_word_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan scalar-result table changed."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan scalar-result table changed."));
 		return false;
 	}
 
 	/* Reject storage that violates the zero-result NULL-array contract. */
 	if (result_word_count == 0 && result_word != NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Unexpected Vulkan scalar-result destination."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Unexpected Vulkan scalar-result destination."));
 		return false;
 	}
 
 	/* Require a destination for every declared result word. */
 	if (result_word_count != 0 && result_word == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Missing Vulkan scalar-result destination."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Missing Vulkan scalar-result destination."));
 		return false;
 	}
 
 	/* Match the complete buffer table before beginning synchronous work. */
 	if (buffer_count != execution->buffer_count) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan finish buffer table changed."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan finish buffer table changed."));
 		return false;
 	}
 
 	/* Require the buffer table whenever this execution declares bindings. */
 	if (buffer_count != 0 && buffer == NULL) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Missing Vulkan finish buffers."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Missing Vulkan finish buffers."));
 		return false;
 	}
 
@@ -3323,10 +3103,9 @@ accel_vulkan_validate_finish(
 		    execution->buffer[i].logical_size ||
 		    buffer[i].active != execution->buffer[i].active ||
 		    buffer[i].download != execution->buffer[i].download) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Vulkan output transfer plan changed."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Vulkan output transfer plan changed."));
 			return false;
 		}
 
@@ -3334,10 +3113,9 @@ accel_vulkan_validate_finish(
 		if (buffer[i].download &&
 		    buffer[i].byte_count != 0 &&
 		    buffer[i].snapshot == NULL) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Missing Vulkan output snapshot."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Missing Vulkan output snapshot."));
 			return false;
 		}
 	}
@@ -3374,29 +3152,26 @@ accel_vulkan_submit_and_wait(
 	/* Reject this submission after an earlier terminal device failure. */
 	if (unavailable) {
 		accel_mutex_unlock(&backend->queue_mutex);
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("The Vulkan accelerator device is unavailable."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("The Vulkan accelerator device is unavailable."));
 		return false;
 	}
 
 	/* Publish the command buffer and mark ownership in flight only on success. */
-	submit_result = backend->api.queue_submit(
-		backend->queue,
-		1,
-		&submit_info,
-		execution->fence);
+	submit_result = backend->api.queue_submit(backend->queue,
+						  1,
+						  &submit_info,
+						  execution->fence);
 	if (submit_result == VK_SUCCESS) {
 		/* Mark the command graph pending before waiting on its fence. */
 		execution->submission_state =
 			ACCEL_VULKAN_SUBMISSION_IN_FLIGHT;
-		wait_result = backend->api.wait_for_fences(
-			backend->device,
-			1,
-			&execution->fence,
-			VK_TRUE,
-			UINT64_MAX);
+		wait_result = backend->api.wait_for_fences(backend->device,
+							   1,
+							   &execution->fence,
+							   VK_TRUE,
+							   UINT64_MAX);
 	} else {
 		/* Preserve the exact submission failure for device-loss handling. */
 		wait_result = submit_result;
@@ -3426,13 +3201,13 @@ accel_vulkan_submit_and_wait(
 			ACCEL_VULKAN_SUBMISSION_ABANDONED;
 		backend->poisoned = true;
 	}
+
 	accel_mutex_unlock(&backend->queue_mutex);
 
 	/* Never expose any result bytes from a failed submission transaction. */
-	accel_vulkan_set_runtime_error(
-		error,
-		error_size,
-		N_TR("Vulkan accelerator submission failed."));
+	accel_vulkan_set_runtime_error(error,
+				       error_size,
+				       N_TR("Vulkan accelerator submission failed."));
 	return false;
 }
 
@@ -3453,10 +3228,9 @@ accel_vulkan_invalidate_execution(
 
 	/* Require the synchronous submission lifetime proof. */
 	if (execution->submission_state != ACCEL_VULKAN_SUBMISSION_DRAINED) {
-		accel_vulkan_set_runtime_error(
-			error,
-			error_size,
-			N_TR("Vulkan output was requested before completion."));
+		accel_vulkan_set_runtime_error(error,
+					       error_size,
+					       N_TR("Vulkan output was requested before completion."));
 		return false;
 	}
 
@@ -3475,15 +3249,11 @@ accel_vulkan_invalidate_execution(
 		range.memory = execution->buffer[i].memory;
 		range.offset = 0;
 		range.size = execution->buffer[i].allocation_size;
-		result = backend->api.invalidate_mapped_memory_ranges(
-			backend->device,
-			1,
-			&range);
+		result = backend->api.invalidate_mapped_memory_ranges(backend->device, 1, &range);
 		if (result != VK_SUCCESS) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Failed to invalidate Vulkan output memory."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Failed to invalidate Vulkan output memory."));
 			return false;
 		}
 	}
@@ -3496,15 +3266,11 @@ accel_vulkan_invalidate_execution(
 		range.memory = execution->result_buffer.memory;
 		range.offset = 0;
 		range.size = execution->result_buffer.allocation_size;
-		result = backend->api.invalidate_mapped_memory_ranges(
-			backend->device,
-			1,
-			&range);
+		result = backend->api.invalidate_mapped_memory_ranges(backend->device, 1, &range);
 		if (result != VK_SUCCESS) {
-			accel_vulkan_set_runtime_error(
-				error,
-				error_size,
-				N_TR("Failed to invalidate Vulkan scalar-result memory."));
+			accel_vulkan_set_runtime_error(error,
+						       error_size,
+						       N_TR("Failed to invalidate Vulkan scalar-result memory."));
 			return false;
 		}
 	}
@@ -3536,10 +3302,7 @@ accel_vulkan_copy_execution_results(
 		/* Skip inactive and input-only buffers. */
 		if (!buffer[i].active || !buffer[i].download)
 			continue;
-		memcpy(
-			buffer[i].snapshot,
-			execution->buffer[i].mapped,
-			buffer[i].byte_count);
+		memcpy(buffer[i].snapshot, execution->buffer[i].mapped, buffer[i].byte_count);
 	}
 }
 
@@ -3585,29 +3348,22 @@ accel_vulkan_destroy_execution_resources(
 
 	/* Release command ownership only after submission drain is proved. */
 	if (execution->fence != VK_NULL_HANDLE) {
-		backend->api.destroy_fence(
-			backend->device,
-			execution->fence,
-			NULL);
+		backend->api.destroy_fence(backend->device, execution->fence, NULL);
 		execution->fence = VK_NULL_HANDLE;
 	}
 
 	/* Release command-buffer ownership with its private command pool. */
 	if (execution->command_pool != VK_NULL_HANDLE) {
-		backend->api.destroy_command_pool(
-			backend->device,
-			execution->command_pool,
-			NULL);
+		backend->api.destroy_command_pool(backend->device, execution->command_pool, NULL);
 		execution->command_pool = VK_NULL_HANDLE;
 		execution->command_buffer = VK_NULL_HANDLE;
 	}
 
 	/* Release descriptor ownership before the referenced mapped buffers. */
 	if (execution->descriptor_pool != VK_NULL_HANDLE) {
-		backend->api.destroy_descriptor_pool(
-			backend->device,
-			execution->descriptor_pool,
-			NULL);
+		backend->api.destroy_descriptor_pool(backend->device,
+						     execution->descriptor_pool,
+						     NULL);
 		execution->descriptor_pool = VK_NULL_HANDLE;
 	}
 
@@ -3615,11 +3371,10 @@ accel_vulkan_destroy_execution_resources(
 	if (execution->buffer != NULL) {
 		/* Release every data binding in stable descriptor order. */
 		for (i = 0; i < execution->buffer_count; i++) {
-			accel_vulkan_destroy_buffer(
-				backend,
-				&execution->buffer[i]);
+			accel_vulkan_destroy_buffer(backend, &execution->buffer[i]);
 		}
 	}
+
 	accel_vulkan_destroy_buffer(backend, &execution->result_buffer);
 	accel_vulkan_destroy_buffer(backend, &execution->scalar_buffer);
 
@@ -3647,6 +3402,7 @@ accel_vulkan_abandon_execution(
 		execution->abandoned_linked = true;
 		backend->poisoned = true;
 	}
+
 	accel_mutex_unlock(&backend->queue_mutex);
 }
 

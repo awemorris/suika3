@@ -92,14 +92,17 @@ accel_lir_budget_check(
 		accel_budget_error(&state, N_TR("Invalid accelerator budget function."));
 		return state.status;
 	}
+
 	if (plan == NULL) {
 		accel_budget_error(&state, N_TR("Missing accelerator function plan."));
 		return state.status;
 	}
+
 	if (plan->region_count == 0) {
 		accel_budget_error(&state, N_TR("Empty accelerator function plan."));
 		return state.status;
 	}
+
 	if (plan->region_count > UINT32_MAX / 2) {
 		accel_budget_error(&state, N_TR("Invalid accelerator local count."));
 		return state.status;
@@ -120,11 +123,13 @@ accel_lir_budget_check(
 			accel_budget_error(&state, N_TR("Invalid accelerator local list."));
 			return state.status;
 		}
+
 		local_count++;
 		if (local_count > ACCEL_BUDGET_MAX_STATEMENTS) {
 			accel_budget_error(&state, N_TR("Invalid accelerator local list."));
 			return state.status;
 		}
+
 		local = local->next;
 	}
 
@@ -144,6 +149,7 @@ accel_lir_budget_check(
 		accel_budget_error(&state, N_TR("Invalid accelerator scratch budget."));
 		return state.status;
 	}
+
 	if (state.base > UINT32_MAX - state.maximum) {
 		accel_budget_error(&state, N_TR("Invalid accelerator scratch budget."));
 		return state.status;
@@ -232,36 +238,25 @@ accel_budget_visit_top_level(
 		if (state->block_count >= ACCEL_BUDGET_MAX_BLOCKS)
 			return accel_budget_decline(state);
 		if (block->parent != state->func_block) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator function control flow."));
+			return accel_budget_error(state,
+						  N_TR("Malformed accelerator function control flow."));
 		}
 
 		program = NULL;
 		if (region_index < state->plan->region_count) {
-			program = accel_function_plan_get_region(
-				state->plan,
-				region_index);
+			program = accel_function_plan_get_region(state->plan, region_index);
 			if (program == NULL) {
-				return accel_budget_error(
-					state,
-					N_TR("Invalid accelerator region plan."));
+				return accel_budget_error(state,
+							  N_TR("Invalid accelerator region plan."));
 			}
 		}
 
 		if (program != NULL && block->id == program->first_block_id) {
-			if (!accel_budget_find_region_last(
-				state,
-				program,
-				block,
-				&last)) {
+			if (!accel_budget_find_region_last(state, program, block, &last)) {
 				return false;
 			}
-			if (!accel_budget_visit_virtual_region(
-				state,
-				program,
-				block,
-				last)) {
+
+			if (!accel_budget_visit_virtual_region(state, program, block, last)) {
 				return false;
 			}
 
@@ -278,9 +273,7 @@ accel_budget_visit_top_level(
 	}
 
 	if (region_index != state->plan->region_count) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	return true;
@@ -329,17 +322,16 @@ accel_budget_visit_block(
 				return false;
 			statement = statement->next;
 		}
+
 		break;
 	case HIR_BLOCK_IF:
 		if (block->val.if_.cond != NULL) {
 			if (!accel_budget_push(state))
 				return false;
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				block->val.if_.cond)) {
+			if (!accel_budget_visit_expression(state, block, block->val.if_.cond)) {
 				return false;
 			}
+
 			accel_budget_pop(state);
 			if (state->status != ACCEL_COMPILE_APPLIED)
 				return false;
@@ -348,12 +340,11 @@ accel_budget_visit_block(
 		if (!accel_budget_visit_chain(state, block->val.if_.inner))
 			return false;
 		if (block->val.if_.chain_next != NULL) {
-			if (!accel_budget_visit_block(
-				state,
-				block->val.if_.chain_next)) {
+			if (!accel_budget_visit_block(state, block->val.if_.chain_next)) {
 				return false;
 			}
 		}
+
 		break;
 	case HIR_BLOCK_FOR:
 		if (block->val.for_.is_vector)
@@ -363,26 +354,19 @@ accel_budget_visit_block(
 		if (ranged) {
 			if (block->val.for_.start == NULL ||
 			    block->val.for_.stop == NULL) {
-				return accel_budget_error(
-					state,
-					N_TR("Malformed accelerator ranged loop."));
+				return accel_budget_error(state,
+							  N_TR("Malformed accelerator ranged loop."));
 			}
 
 			if (!accel_budget_push(state))
 				return false;
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				block->val.for_.start)) {
+			if (!accel_budget_visit_expression(state, block, block->val.for_.start)) {
 				return false;
 			}
 
 			if (!accel_budget_push(state))
 				return false;
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				block->val.for_.stop)) {
+			if (!accel_budget_visit_expression(state, block, block->val.for_.stop)) {
 				return false;
 			}
 
@@ -399,17 +383,15 @@ accel_budget_visit_block(
 			accel_budget_pop(state);
 		} else {
 			if (block->val.for_.collection == NULL) {
-				return accel_budget_error(
-					state,
-					N_TR("Malformed accelerator collection loop."));
+				return accel_budget_error(state,
+							  N_TR("Malformed accelerator collection loop."));
 			}
 
 			if (!accel_budget_push(state))
 				return false;
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				block->val.for_.collection)) {
+			if (!accel_budget_visit_expression(state,
+							   block,
+							   block->val.for_.collection)) {
 				return false;
 			}
 
@@ -426,22 +408,19 @@ accel_budget_visit_block(
 			accel_budget_pop(state);
 			accel_budget_pop(state);
 		}
+
 		break;
 	case HIR_BLOCK_WHILE:
 		if (block->val.while_.cond == NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator while loop."));
+			return accel_budget_error(state, N_TR("Malformed accelerator while loop."));
 		}
 
 		if (!accel_budget_push(state))
 			return false;
-		if (!accel_budget_visit_expression(
-			state,
-			block,
-			block->val.while_.cond)) {
+		if (!accel_budget_visit_expression(state, block, block->val.while_.cond)) {
 			return false;
 		}
+
 		accel_budget_pop(state);
 		if (!accel_budget_visit_chain(state, block->val.while_.inner))
 			return false;
@@ -486,10 +465,10 @@ accel_budget_visit_statement(
 		case HIR_EXPR_TERM:
 			if (lhs->val.term.term == NULL ||
 			    lhs->val.term.term->type != HIR_TERM_SYMBOL) {
-				return accel_budget_error(
-					state,
-					N_TR("Malformed accelerator assignment target."));
+				return accel_budget_error(state,
+							  N_TR("Malformed accelerator assignment target."));
 			}
+
 			break;
 		case HIR_EXPR_SUBSCR:
 		case HIR_EXPR_PSTORE8:
@@ -499,41 +478,33 @@ accel_budget_visit_statement(
 		case HIR_EXPR_PSTOREF32:
 			if (!accel_budget_push(state))
 				return false;
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				lhs->val.binary.expr[0])) {
+			if (!accel_budget_visit_expression(state, block, lhs->val.binary.expr[0])) {
 				return false;
 			}
 
 			if (!accel_budget_push(state))
 				return false;
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				lhs->val.binary.expr[1])) {
+			if (!accel_budget_visit_expression(state, block, lhs->val.binary.expr[1])) {
 				return false;
 			}
+
 			accel_budget_pop(state);
 			accel_budget_pop(state);
 			break;
 		case HIR_EXPR_DOT:
 			if (!accel_budget_push(state))
 				return false;
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				lhs->val.dot.obj)) {
+			if (!accel_budget_visit_expression(state, block, lhs->val.dot.obj)) {
 				return false;
 			}
+
 			accel_budget_pop(state);
 			break;
 		case HIR_EXPR_PMASKSTORE32:
 			return accel_budget_decline(state);
 		default:
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator assignment target."));
+			return accel_budget_error(state,
+						  N_TR("Malformed accelerator assignment target."));
 		}
 	}
 
@@ -562,55 +533,39 @@ accel_budget_visit_expression(
 	case HIR_EXPR_PAR:
 	case HIR_EXPR_CAPTURE:
 		if (expression->type == HIR_EXPR_PAR) {
-			return accel_budget_visit_expression(
-				state,
-				block,
-				expression->val.unary.expr);
+			return accel_budget_visit_expression(state,
+							     block,
+							     expression->val.unary.expr);
 		}
 
-		return accel_budget_visit_expression(
-			state,
-			block,
-			expression->val.capture.expr);
+		return accel_budget_visit_expression(state, block, expression->val.capture.expr);
 	case HIR_EXPR_NEG:
 	case HIR_EXPR_NOT:
 	case HIR_EXPR_PBASE:
 	case HIR_EXPR_PLEN:
-		return accel_budget_visit_unary(
-			state,
-			block,
-			expression->val.unary.expr);
+		return accel_budget_visit_unary(state, block, expression->val.unary.expr);
 	case HIR_EXPR_PCHECK:
 	case HIR_EXPR_TYPEIS:
 		if (expression->val.binary.expr[1] == NULL ||
 		    expression->val.binary.expr[1]->type != HIR_EXPR_TERM ||
 		    expression->val.binary.expr[1]->val.term.term == NULL ||
 		    expression->val.binary.expr[1]->val.term.term->type != HIR_TERM_INT) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator type test."));
+			return accel_budget_error(state, N_TR("Malformed accelerator type test."));
 		}
 
-		return accel_budget_visit_unary(
-			state,
-			block,
-			expression->val.binary.expr[0]);
+		return accel_budget_visit_unary(state, block, expression->val.binary.expr[0]);
 	case HIR_EXPR_LAND:
 	case HIR_EXPR_LOR:
 		if (!accel_budget_push(state))
 			return false;
-		if (!accel_budget_visit_expression(
-			state,
-			block,
-			expression->val.binary.expr[0])) {
+		if (!accel_budget_visit_expression(state, block, expression->val.binary.expr[0])) {
 			return false;
 		}
-		if (!accel_budget_visit_expression(
-			state,
-			block,
-			expression->val.binary.expr[1])) {
+
+		if (!accel_budget_visit_expression(state, block, expression->val.binary.expr[1])) {
 			return false;
 		}
+
 		accel_budget_pop(state);
 		return state->status == ACCEL_COMPILE_APPLIED;
 	case HIR_EXPR_LT:
@@ -638,54 +593,44 @@ accel_budget_visit_expression(
 	case HIR_EXPR_PLOAD64:
 	case HIR_EXPR_PLOADF32:
 		if (accel_budget_typed_shift(state, block, expression)) {
-			return accel_budget_visit_unary(
-				state,
-				block,
-				expression->val.binary.expr[0]);
+			return accel_budget_visit_unary(state,
+							block,
+							expression->val.binary.expr[0]);
 		}
 
-		return accel_budget_visit_binary(
-			state,
-			block,
-			expression->val.binary.expr[0],
-			expression->val.binary.expr[1]);
+		return accel_budget_visit_binary(state,
+						 block,
+						 expression->val.binary.expr[0],
+						 expression->val.binary.expr[1]);
 	case HIR_EXPR_PGATHER32:
-		return accel_budget_visit_binary(
-			state,
-			block,
-			expression->val.gather.packed,
-			expression->val.gather.index);
+		return accel_budget_visit_binary(state,
+						 block,
+						 expression->val.gather.packed,
+						 expression->val.gather.index);
 	case HIR_EXPR_DOT:
-		return accel_budget_visit_unary(
-			state,
-			block,
-			expression->val.dot.obj);
+		return accel_budget_visit_unary(state, block, expression->val.dot.obj);
 	case HIR_EXPR_CALL:
-		return accel_budget_visit_call(
-			state,
-			block,
-			expression->val.call.func,
-			expression->val.call.arg_count,
-			expression->val.call.arg);
+		return accel_budget_visit_call(state,
+					       block,
+					       expression->val.call.func,
+					       expression->val.call.arg_count,
+					       expression->val.call.arg);
 	case HIR_EXPR_THISCALL:
 		if (expression->val.thiscall.func == NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator member call."));
+			return accel_budget_error(state,
+						  N_TR("Malformed accelerator member call."));
 		}
 
-		return accel_budget_visit_thiscall(
-			state,
-			block,
-			expression->val.thiscall.obj,
-			expression->val.thiscall.arg_count,
-			expression->val.thiscall.arg);
+		return accel_budget_visit_thiscall(state,
+						   block,
+						   expression->val.thiscall.obj,
+						   expression->val.thiscall.arg_count,
+						   expression->val.thiscall.arg);
 	case HIR_EXPR_ARRAY:
 		if (expression->val.array.elem_count == 0 ||
 		    expression->val.array.elem == NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator array expression."));
+			return accel_budget_error(state,
+						  N_TR("Malformed accelerator array expression."));
 		}
 
 		if (!accel_budget_push(state))
@@ -697,10 +642,9 @@ accel_budget_visit_expression(
 
 		/* Evaluate every array element while all builder slots stay live. */
 		for (i = 0; i < expression->val.array.elem_count; i++) {
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				expression->val.array.elem[i])) {
+			if (!accel_budget_visit_expression(state,
+							   block,
+							   expression->val.array.elem[i])) {
 				return false;
 			}
 		}
@@ -713,9 +657,8 @@ accel_budget_visit_expression(
 		if (expression->val.dict.kv_count != 0 &&
 		    (expression->val.dict.key == NULL ||
 		     expression->val.dict.value == NULL)) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator dictionary expression."));
+			return accel_budget_error(state,
+						  N_TR("Malformed accelerator dictionary expression."));
 		}
 
 		if (!accel_budget_push(state))
@@ -730,14 +673,13 @@ accel_budget_visit_expression(
 		/* Evaluate every dictionary value while all builder slots stay live. */
 		for (i = 0; i < expression->val.dict.kv_count; i++) {
 			if (expression->val.dict.key[i] == NULL) {
-				return accel_budget_error(
-					state,
-					N_TR("Malformed accelerator dictionary expression."));
+				return accel_budget_error(state,
+							  N_TR("Malformed accelerator dictionary expression."));
 			}
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				expression->val.dict.value[i])) {
+
+			if (!accel_budget_visit_expression(state,
+							   block,
+							   expression->val.dict.value[i])) {
 				return false;
 			}
 		}
@@ -749,9 +691,8 @@ accel_budget_visit_expression(
 		return state->status == ACCEL_COMPILE_APPLIED;
 	case HIR_EXPR_NEW:
 		if (expression->val.new_.cls == NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator new expression."));
+			return accel_budget_error(state,
+						  N_TR("Malformed accelerator new expression."));
 		}
 
 		if (!accel_budget_push(state))
@@ -761,13 +702,13 @@ accel_budget_visit_expression(
 		if (!accel_budget_push(state))
 			return false;
 		if (expression->val.new_.init != NULL) {
-			if (!accel_budget_visit_expression(
-				state,
-				block,
-				expression->val.new_.init)) {
+			if (!accel_budget_visit_expression(state,
+							   block,
+							   expression->val.new_.init)) {
 				return false;
 			}
 		}
+
 		accel_budget_pop(state);
 		accel_budget_pop(state);
 		accel_budget_pop(state);
@@ -988,18 +929,14 @@ accel_budget_visit_virtual_region(
 		    block->val.basic.stmt_list != NULL) {
 			initializer = block->val.basic.stmt_list;
 			if (kernel_index != 0) {
-				if (!accel_budget_visit_statement(
-					state,
-					block,
-					initializer)) {
+				if (!accel_budget_visit_statement(state, block, initializer)) {
 					return false;
 				}
 			}
 		} else if (block->type == HIR_BLOCK_FOR) {
 			if (kernel_index >= program->kernel_count)
-				return accel_budget_error(
-					state,
-					N_TR("Accelerator plan does not match live HIR."));
+				return accel_budget_error(state,
+							  N_TR("Accelerator plan does not match live HIR."));
 
 			if (!accel_budget_count_statement(state))
 				return false;
@@ -1023,9 +960,7 @@ accel_budget_visit_virtual_region(
 	}
 
 	if (block != last || kernel_index != program->kernel_count) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	/* The finish expression statement has the same two-argument shape. */
@@ -1045,24 +980,21 @@ accel_budget_visit_virtual_region(
 		if (!program->scalar_result[i].cpu_publication)
 			continue;
 		if (program->scalar_result[i].name == NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Invalid accelerator scalar result."));
+			return accel_budget_error(state,
+						  N_TR("Invalid accelerator scalar result."));
 		}
 
-		local = accel_budget_find_local(
-			state,
-			program->scalar_result[i].name);
+		local = accel_budget_find_local(state, program->scalar_result[i].name);
 		if (local == NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Accelerator scalar result has no local."));
+			return accel_budget_error(state,
+						  N_TR("Accelerator scalar result has no local."));
 		}
+
 		if (program->scalar_result[i].args_slot >= HIR_PARAM_SIZE) {
-			return accel_budget_error(
-				state,
-				N_TR("Invalid accelerator scalar-result slot."));
+			return accel_budget_error(state,
+						  N_TR("Invalid accelerator scalar-result slot."));
 		}
+
 		if (!accel_budget_count_statement(state))
 			return false;
 
@@ -1094,9 +1026,7 @@ accel_budget_find_region_last(
 
 	if (program->kernel_count == 0 ||
 	    program->kernel_count > ACCEL_MAX_KERNELS) {
-		return accel_budget_error(
-			state,
-			N_TR("Empty accelerator region program."));
+		return accel_budget_error(state, N_TR("Empty accelerator region program."));
 	}
 
 	*last = NULL;
@@ -1110,59 +1040,56 @@ accel_budget_find_region_last(
 		if (visited++ >= ACCEL_BUDGET_MAX_BLOCKS)
 			return accel_budget_decline(state);
 		if (block->parent != state->func_block) {
-			return accel_budget_error(
-				state,
-				N_TR("Malformed accelerator region control flow."));
+			return accel_budget_error(state,
+						  N_TR("Malformed accelerator region control flow."));
 		}
 
 		if (block->type == HIR_BLOCK_FOR) {
 			if (!block->val.for_.is_ranged) {
-				return accel_budget_error(
-					state,
-					N_TR("Accelerator plan does not match live HIR."));
+				return accel_budget_error(state,
+							  N_TR("Accelerator plan does not match live HIR."));
 			}
+
 			if (kernel_index >= program->kernel_count ||
 			    program->kernel[kernel_index].loop_block_id != block->id) {
-				return accel_budget_error(
-					state,
-					N_TR("Accelerator plan does not match live HIR."));
+				return accel_budget_error(state,
+							  N_TR("Accelerator plan does not match live HIR."));
 			}
+
 			kernel_index++;
 		} else if (block->type == HIR_BLOCK_BASIC) {
 			if (block->val.basic.stmt_list != NULL) {
 				if (kernel_index >= ACCEL_MAX_KERNELS ||
 				    (initializer_mask &
 				     ((uint32_t)1U << kernel_index)) != 0) {
-					return accel_budget_error(
-						state,
-						N_TR("Accelerator plan does not match live HIR."));
+					return accel_budget_error(state,
+								  N_TR("Accelerator plan does not match live HIR."));
 				}
-				if (!accel_budget_validate_initializer(
-					state,
-					program,
-					block,
-					kernel_index)) {
+
+				if (!accel_budget_validate_initializer(state,
+								       program,
+								       block,
+								       kernel_index)) {
 					return false;
 				}
+
 				initializer_mask |= (uint32_t)1U << kernel_index;
 			}
 		} else {
-			return accel_budget_error(
-				state,
-				N_TR("Accelerator plan does not match live HIR."));
+			return accel_budget_error(state,
+						  N_TR("Accelerator plan does not match live HIR."));
 		}
 
 		if (block->id == program->last_block_id) {
 			*last = block;
 			break;
 		}
+
 		block = block->succ;
 	}
 
 	if (*last == NULL || kernel_index != program->kernel_count) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	/* Require one declaration scaffold for every nonleading producer. */
@@ -1171,16 +1098,15 @@ accel_budget_find_region_last(
 			continue;
 		if (program->scalar_result[i].producer_kernel >=
 		    ACCEL_MAX_KERNELS) {
-			return accel_budget_error(
-				state,
-				N_TR("Accelerator plan does not match live HIR."));
+			return accel_budget_error(state,
+						  N_TR("Accelerator plan does not match live HIR."));
 		}
+
 		if ((initializer_mask &
 		     ((uint32_t)1U <<
 		      program->scalar_result[i].producer_kernel)) == 0) {
-			return accel_budget_error(
-				state,
-				N_TR("Accelerator plan does not match live HIR."));
+			return accel_budget_error(state,
+						  N_TR("Accelerator plan does not match live HIR."));
 		}
 	}
 
@@ -1203,22 +1129,16 @@ accel_budget_validate_initializer(
 
 	/* Recognize the removable constructor before the first device producer. */
 	if (before_kernel == 0) {
-		return accel_budget_validate_device_initializer(
-			state,
-			program,
-			block);
+		return accel_budget_validate_device_initializer(state, program, block);
 	}
+
 	if (before_kernel >= program->kernel_count) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	statement = block->val.basic.stmt_list;
 	if (statement == NULL || statement->next != NULL) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	result = NULL;
@@ -1228,34 +1148,28 @@ accel_budget_validate_initializer(
 		if (program->scalar_result[i].producer_kernel != before_kernel)
 			continue;
 		if (result != NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Accelerator plan does not match live HIR."));
+			return accel_budget_error(state,
+						  N_TR("Accelerator plan does not match live HIR."));
 		}
+
 		result = &program->scalar_result[i];
 	}
 
 	if (result == NULL) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
+
 	if (result->name == NULL) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	symbol = accel_budget_symbol(statement->lhs);
 	if (symbol == NULL || strcmp(symbol, result->name) != 0) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
+
 	if (!accel_budget_zero(statement->rhs)) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	local = accel_budget_find_local(state, result->name);
@@ -1263,9 +1177,7 @@ accel_budget_validate_initializer(
 	    local->declaration_kind != HIR_LOCAL_DECL_VAR ||
 	    local->declaration_stmt != statement ||
 	    local->initializer != statement->rhs) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	return true;
@@ -1289,15 +1201,12 @@ accel_budget_validate_device_initializer(
 
 	statement = block->val.basic.stmt_list;
 	if (statement == NULL || statement->next != NULL) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
+
 	symbol = accel_budget_symbol(statement->lhs);
 	if (symbol == NULL) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	buffer = NULL;
@@ -1309,16 +1218,15 @@ accel_budget_validate_device_initializer(
 		if (strcmp(program->buffer[i].name, symbol) != 0)
 			continue;
 		if (buffer != NULL) {
-			return accel_budget_error(
-				state,
-				N_TR("Accelerator plan does not match live HIR."));
+			return accel_budget_error(state,
+						  N_TR("Accelerator plan does not match live HIR."));
 		}
+
 		buffer = &program->buffer[i];
 	}
+
 	if (buffer == NULL) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	/* Revalidate the exact direct typed Packed constructor. */
@@ -1327,16 +1235,14 @@ accel_budget_validate_device_initializer(
 	    rhs->type != HIR_EXPR_THISCALL ||
 	    rhs->val.thiscall.arg_count != 1 ||
 	    rhs->val.thiscall.func == NULL) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
+
 	object_name = accel_budget_symbol(rhs->val.thiscall.obj);
 	if (object_name == NULL || strcmp(object_name, "Packed") != 0) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
+
 	function_name = NULL;
 	if (buffer->element_kind == NOCT_PACKED_INT32)
 		function_name = "int32";
@@ -1346,9 +1252,7 @@ accel_budget_validate_device_initializer(
 		function_name = "float32";
 	if (function_name == NULL ||
 	    strcmp(rhs->val.thiscall.func, function_name) != 0) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	/* Match the live local metadata without counting the removed statement. */
@@ -1357,9 +1261,7 @@ accel_budget_validate_device_initializer(
 	    local->declaration_stmt != statement ||
 	    local->initializer != rhs ||
 	    local->declared_packed_type != buffer->element_kind) {
-		return accel_budget_error(
-			state,
-			N_TR("Accelerator plan does not match live HIR."));
+		return accel_budget_error(state, N_TR("Accelerator plan does not match live HIR."));
 	}
 
 	/* Reports an exact constructor that contributes no virtual LIR scratch. */
@@ -1381,14 +1283,11 @@ accel_budget_args_count(
 	memset(occupied, 0, sizeof(occupied));
 	param_count = state->func_block->val.func.param_count;
 	if (param_count > HIR_PARAM_SIZE) {
-		return accel_budget_error(
-			state,
-			N_TR("Invalid accelerator parameter count."));
+		return accel_budget_error(state, N_TR("Invalid accelerator parameter count."));
 	}
+
 	if (program->parameter_count != param_count) {
-		return accel_budget_error(
-			state,
-			N_TR("Invalid accelerator parameter count."));
+		return accel_budget_error(state, N_TR("Invalid accelerator parameter count."));
 	}
 
 	/* Reserve every ordinary function parameter in declaration order. */
@@ -1404,10 +1303,9 @@ accel_budget_args_count(
 
 		slot = program->buffer[i].args_slot;
 		if (slot >= HIR_PARAM_SIZE || occupied[slot]) {
-			return accel_budget_error(
-				state,
-				N_TR("Invalid accelerator buffer slot."));
+			return accel_budget_error(state, N_TR("Invalid accelerator buffer slot."));
 		}
+
 		occupied[slot] = true;
 		if (slot >= *count)
 			*count = slot + 1;
@@ -1417,10 +1315,10 @@ accel_budget_args_count(
 	for (i = 0; i < program->scalar_result_count; i++) {
 		slot = program->scalar_result[i].args_slot;
 		if (slot >= HIR_PARAM_SIZE || occupied[slot]) {
-			return accel_budget_error(
-				state,
-				N_TR("Invalid accelerator scalar-result slot."));
+			return accel_budget_error(state,
+						  N_TR("Invalid accelerator scalar-result slot."));
 		}
+
 		occupied[slot] = true;
 		if (slot >= *count)
 			*count = slot + 1;
@@ -1429,9 +1327,8 @@ accel_budget_args_count(
 	/* Reject a sparse argument namespace that rewrite construction cannot fill. */
 	for (i = 0; i < *count; i++) {
 		if (!occupied[i]) {
-			return accel_budget_error(
-				state,
-				N_TR("Invalid accelerator argument slots."));
+			return accel_budget_error(state,
+						  N_TR("Invalid accelerator argument slots."));
 		}
 	}
 
@@ -1506,6 +1403,7 @@ accel_budget_zero(
 	    expression->val.term.term->type != HIR_TERM_INT) {
 		return false;
 	}
+
 	if (expression->val.term.term->val.i != 0)
 		return false;
 
@@ -1559,8 +1457,9 @@ accel_budget_typed_shift(
 
 	if (expression->type != HIR_EXPR_SHL && expression->type != HIR_EXPR_SHR)
 		return false;
-	if (getenv("NOCT_TYPED_DISABLE") != NULL)
-		return false;
+#ifdef DEBUG_DUMP
+	return false;
+#endif
 	if (expression->val.binary.expr[0] == NULL)
 		return false;
 
@@ -1577,10 +1476,9 @@ accel_budget_typed_shift(
 		return false;
 	if (right->val.term.term->val.i > 31)
 		return false;
-	if (accel_budget_expression_type(
-		state,
-		block,
-		expression->val.binary.expr[0]) != NOCT_VALUE_INT) {
+	if (accel_budget_expression_type(state,
+					 block,
+					 expression->val.binary.expr[0]) != NOCT_VALUE_INT) {
 		return false;
 	}
 
@@ -1624,29 +1522,19 @@ accel_budget_expression_type(
 		case HIR_TERM_EMPTY_DICT:
 			return NOCT_VALUE_DICT;
 		case HIR_TERM_SYMBOL:
-			return accel_budget_symbol_type(
-				state,
-				block,
-				expression->val.term.term->val.symbol);
+			return accel_budget_symbol_type(state,
+							block,
+							expression->val.term.term->val.symbol);
 		default:
 			return ACCEL_BUDGET_TYPE_UNKNOWN;
 		}
 	case HIR_EXPR_PAR:
 	case HIR_EXPR_NEG:
-		return accel_budget_expression_type(
-			state,
-			block,
-			expression->val.unary.expr);
+		return accel_budget_expression_type(state, block, expression->val.unary.expr);
 	case HIR_EXPR_CAPTURE:
-		return accel_budget_expression_type(
-			state,
-			block,
-			expression->val.capture.expr);
+		return accel_budget_expression_type(state, block, expression->val.capture.expr);
 	case HIR_EXPR_NOT:
-		left = accel_budget_expression_type(
-			state,
-			block,
-			expression->val.unary.expr);
+		left = accel_budget_expression_type(state, block, expression->val.unary.expr);
 		if (left == ACCEL_BUDGET_TYPE_UNKNOWN)
 			return ACCEL_BUDGET_TYPE_UNKNOWN;
 		return NOCT_VALUE_INT;
@@ -1654,14 +1542,8 @@ accel_budget_expression_type(
 	case HIR_EXPR_MINUS:
 	case HIR_EXPR_MUL:
 	case HIR_EXPR_DIV:
-		left = accel_budget_expression_type(
-			state,
-			block,
-			expression->val.binary.expr[0]);
-		right = accel_budget_expression_type(
-			state,
-			block,
-			expression->val.binary.expr[1]);
+		left = accel_budget_expression_type(state, block, expression->val.binary.expr[0]);
+		right = accel_budget_expression_type(state, block, expression->val.binary.expr[1]);
 		return accel_budget_promote_numeric(left, right);
 	case HIR_EXPR_MOD:
 	case HIR_EXPR_AND:
@@ -1669,20 +1551,15 @@ accel_budget_expression_type(
 	case HIR_EXPR_XOR:
 	case HIR_EXPR_SHL:
 	case HIR_EXPR_SHR:
-		left = accel_budget_expression_type(
-			state,
-			block,
-			expression->val.binary.expr[0]);
-		right = accel_budget_expression_type(
-			state,
-			block,
-			expression->val.binary.expr[1]);
+		left = accel_budget_expression_type(state, block, expression->val.binary.expr[0]);
+		right = accel_budget_expression_type(state, block, expression->val.binary.expr[1]);
 		if ((left == NOCT_VALUE_INT || left == NOCT_VALUE_LONG) &&
 		    (right == NOCT_VALUE_INT || right == NOCT_VALUE_LONG)) {
 			if (left == NOCT_VALUE_LONG || right == NOCT_VALUE_LONG)
 				return NOCT_VALUE_LONG;
 			return NOCT_VALUE_INT;
 		}
+
 		return ACCEL_BUDGET_TYPE_UNKNOWN;
 	case HIR_EXPR_LT:
 	case HIR_EXPR_LTE:
@@ -1690,18 +1567,13 @@ accel_budget_expression_type(
 	case HIR_EXPR_GTE:
 	case HIR_EXPR_EQ:
 	case HIR_EXPR_NEQ:
-		left = accel_budget_expression_type(
-			state,
-			block,
-			expression->val.binary.expr[0]);
-		right = accel_budget_expression_type(
-			state,
-			block,
-			expression->val.binary.expr[1]);
+		left = accel_budget_expression_type(state, block, expression->val.binary.expr[0]);
+		right = accel_budget_expression_type(state, block, expression->val.binary.expr[1]);
 		if (left != ACCEL_BUDGET_TYPE_UNKNOWN &&
 		    right != ACCEL_BUDGET_TYPE_UNKNOWN) {
 			return NOCT_VALUE_INT;
 		}
+
 		return ACCEL_BUDGET_TYPE_UNKNOWN;
 	case HIR_EXPR_PLOAD8U:
 	case HIR_EXPR_PLOAD8S:
@@ -1756,6 +1628,7 @@ accel_budget_symbol_type(
 		    parent->val.for_.typed_int_region) {
 			typed_int_region = true;
 		}
+
 		parent = parent->parent;
 	}
 

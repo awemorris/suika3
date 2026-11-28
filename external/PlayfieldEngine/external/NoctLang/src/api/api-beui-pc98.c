@@ -367,6 +367,8 @@ static bool cfunc_BeUI_close(NoctEnv *env);
 static bool cfunc_BeUI_isOpen(NoctEnv *env);
 static bool cfunc_BeUI_getWidth(NoctEnv *env);
 static bool cfunc_BeUI_getHeight(NoctEnv *env);
+static bool cfunc_BeUI_getBitsPerPixel(NoctEnv *env);
+static bool cfunc_BeUI_hasInput(NoctEnv *env);
 static bool cfunc_BeUI_poll(NoctEnv *env);
 static bool cfunc_BeUI_flush(NoctEnv *env);
 static bool cfunc_BeUI_fill(NoctEnv *env);
@@ -588,9 +590,7 @@ parse_layout(
 			return 0;
 
 		/* Rejects a palette end that cannot be represented. */
-		if (add_overflows(
-			layout->palette_offset,
-			(size_t)layout->palette_size * 4U))
+		if (add_overflows(layout->palette_offset, (size_t)layout->palette_size * 4U))
 			return 0;
 
 		/* Computes the validated palette end. */
@@ -1010,10 +1010,7 @@ beui_draw_image(
 		return 0;
 
 	/* Draws through the selected PC-98 display. */
-	call_result = display_draw_image(
-		x,
-		y,
-		image);
+	call_result = display_draw_image(x, y, image);
 
 	/* Reports whether the image was drawn. */
 	return call_result;
@@ -1095,11 +1092,7 @@ beui_draw_image_pattern(
 		return 0;
 
 	/* Draws through the selected PC-98 display. */
-	call_result = display_draw_image_pattern(
-		x,
-		y,
-		image,
-		pattern);
+	call_result = display_draw_image_pattern(x, y, image, pattern);
 
 	/* Reports whether the patterned image was drawn. */
 	return call_result;
@@ -1748,9 +1741,11 @@ glyph_draw(
 	rectangle.width = width;
 	rectangle.height = 16;
 
-	/* Fills the complete glyph background. */
-	if (!display_fill(&rectangle, background))
-		return 0;
+	/* Opaque text clears its cell; transparent text preserves the image. */
+	if (background != UINT32_MAX) {
+		if (!display_fill(&rectangle, background))
+			return 0;
+	}
 
 	/* Processes each glyph_draw item. */
 	for (band = 0; band < 2U; band++) {
@@ -1761,17 +1756,10 @@ glyph_draw(
 			rectangle.y = y + band * 8U;
 			rectangle.width = 8;
 			rectangle.height = 8;
-			pattern = font_pattern(
-				font,
-				width / 8U,
-				column,
-				band * 8U);
+			pattern = font_pattern(font, width / 8U, column, band * 8U);
 
 			/* Draws the extracted glyph tile. */
-			if (!display_pattern_fill(
-				&rectangle,
-				foreground,
-				pattern))
+			if (!display_pattern_fill(&rectangle, foreground, pattern))
 				return 0;
 		}
 	}
@@ -1938,8 +1926,10 @@ gdc_enter(
 	    gdc->planes[3] == NULL)
 		return 0;
 
-	/* Clear every graphics plane before starting the slave GDC.  Otherwise
-	 * firmware VRAM is briefly visible between GDC_START and this clear. */
+	/*
+	 * Clear every graphics plane before starting the slave GDC.  Otherwise
+	 * firmware VRAM is briefly visible between GDC_START and this clear.
+	 */
 	if (!gdc_clear_graphics(gdc))
 		return 0;
 
@@ -2154,11 +2144,7 @@ gdc_draw_image_common(
 			}
 			/* Converts and writes the selected image pixel. */
 			gdc_color = rgb_to_gdc(rgb);
-			gdc_write_pixel(
-				gdc,
-				destination_x + x,
-				destination_y + y,
-				gdc_color);
+			gdc_write_pixel(gdc, destination_x + x, destination_y + y, gdc_color);
 		}
 	}
 
@@ -2177,12 +2163,7 @@ gdc_draw_image(
 	int call_result;
 
 	/* Reports the gdc_draw_image result. */
-	call_result = gdc_draw_image_common(
-		gdc,
-		destination_x,
-		destination_y,
-		image,
-		UINT64_MAX);
+	call_result = gdc_draw_image_common(gdc, destination_x, destination_y, image, UINT64_MAX);
 
 	/* Reports the gdc_draw_image result. */
 	return call_result;
@@ -2200,12 +2181,7 @@ gdc_draw_image_pattern(
 	int call_result;
 
 	/* Reports the gdc_draw_image_pattern result. */
-	call_result = gdc_draw_image_common(
-		gdc,
-		destination_x,
-		destination_y,
-		image,
-		pattern);
+	call_result = gdc_draw_image_common(gdc, destination_x, destination_y, image, pattern);
 
 	/* Reports the gdc_draw_image_pattern result. */
 	return call_result;
@@ -2811,11 +2787,7 @@ cirrus_pattern_fill(
 		for (x = 0; x < rect->width; x++) {
 			/* Handles the next cirrus_pattern_fill decision. */
 			if (cirrus_pattern_bit(pattern, x, y)) {
-				cirrus_write_pixel(
-					cirrus,
-					rect->x + x,
-					rect->y + y,
-					color);
+				cirrus_write_pixel(cirrus, rect->x + x, rect->y + y, color);
 			}
 		}
 	}
@@ -2860,11 +2832,7 @@ cirrus_draw_image_common(
 				rgb = ((uint32_t)source[0] << 16) |
 				      ((uint32_t)source[1] << 8) | source[2];
 			}
-			cirrus_write_pixel(
-				cirrus,
-				destination_x + x,
-				destination_y + y,
-				rgb);
+			cirrus_write_pixel(cirrus, destination_x + x, destination_y + y, rgb);
 		}
 	}
 
@@ -3068,19 +3036,9 @@ display_draw_image_pattern(
 
 	/* Draws through the active concrete display. */
 	if (state.display_kind == DISPLAY_CIRRUS) {
-		call_result = cirrus_draw_image_pattern(
-			&cirrus,
-			x,
-			y,
-			image,
-			pattern);
+		call_result = cirrus_draw_image_pattern(&cirrus, x, y, image, pattern);
 	} else if (state.display_kind == DISPLAY_GDC) {
-		call_result = gdc_draw_image_pattern(
-			&gdc,
-			x,
-			y,
-			image,
-			pattern);
+		call_result = gdc_draw_image_pattern(&gdc, x, y, image, pattern);
 	} else {
 		return 0;
 	}
@@ -3176,9 +3134,7 @@ cfunc_BeUI_initWithHint(
 
 	/* Reads the requested display depth. */
 	if (!get_int_arg(env, 0, &bits_per_pixel)) {
-		noct_error(
-			env,
-			N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
+		noct_error(env, N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
 
 		/* Reports an invalid display depth argument. */
 		return false;
@@ -3186,9 +3142,7 @@ cfunc_BeUI_initWithHint(
 
 	/* Accepts only display depths supported by the public contract. */
 	if (bits_per_pixel != 8 && bits_per_pixel != 24) {
-		noct_error(
-			env,
-			N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
+		noct_error(env, N_TR("BeUI.initWithHint expects 8 or 24 bits per pixel."));
 
 		/* Reports the cfunc_BeUI_initWithHint result. */
 		return false;
@@ -3282,6 +3236,45 @@ cfunc_BeUI_getHeight(
 
 	/* Reports the cfunc_BeUI_getHeight result. */
 	return call_result;
+}
+
+/* Returns actual framebuffer storage depth rather than the initialization hint. */
+static bool
+cfunc_BeUI_getBitsPerPixel(
+	NoctEnv *env)
+{
+	bool call_result;
+	struct display_info info;
+
+	/* Handles the next cfunc_BeUI_getBitsPerPixel decision. */
+	if (!beui_get_display_info(&info)) {
+		noct_error(env, N_TR("BeUI is not open."));
+
+		/* Reports the cfunc_BeUI_getBitsPerPixel result. */
+		return false;
+	}
+
+	/* Reports the cfunc_BeUI_getBitsPerPixel result. */
+	call_result = return_int(env, (int)info.bits_per_pixel);
+
+	/* Reports the cfunc_BeUI_getBitsPerPixel result. */
+	return call_result;
+}
+
+/* Reports whether at least one usable input source remains attached. */
+static bool
+cfunc_BeUI_hasInput(
+	NoctEnv *env)
+{
+	int present;
+	bool returned;
+
+	/* These hosts expose input for the lifetime of their display session. */
+	present = beui_is_open();
+
+	/* Succeeded: returns a current attachment observation, not a key state. */
+	returned = return_int(env, present);
+	return returned;
 }
 
 /*
@@ -3471,12 +3464,7 @@ cfunc_BeUI_line(
 	}
 
 	/* Handles the next cfunc_BeUI_line decision. */
-	if (!beui_line(
-		(unsigned)x0,
-		(unsigned)y0,
-		(unsigned)x1,
-		(unsigned)y1,
-		(uint32_t)color)) {
+	if (!beui_line((unsigned)x0, (unsigned)y0, (unsigned)x1, (unsigned)y1, (uint32_t)color)) {
 		noct_error(env, N_TR("BeUI.line failed."));
 
 		/* Reports the cfunc_BeUI_line result. */
@@ -3505,9 +3493,7 @@ cfunc_BeUI_patternFill(
 
 	/* Reads the patterned fill origin. */
 	if (!get_int_arg(env, 0, &x)) {
-		noct_error(
-			env,
-			N_TR("BeUI.patternFill received an invalid argument."));
+		noct_error(env, N_TR("BeUI.patternFill received an invalid argument."));
 
 		/* Reports an invalid patterned fill argument. */
 		return false;
@@ -3515,9 +3501,7 @@ cfunc_BeUI_patternFill(
 
 	/* Reads the vertical patterned-fill origin. */
 	if (!get_int_arg(env, 1, &y)) {
-		noct_error(
-			env,
-			N_TR("BeUI.patternFill received an invalid argument."));
+		noct_error(env, N_TR("BeUI.patternFill received an invalid argument."));
 
 		/* Reports an invalid patterned fill argument. */
 		return false;
@@ -3525,9 +3509,7 @@ cfunc_BeUI_patternFill(
 
 	/* Reads the patterned fill extent. */
 	if (!get_int_arg(env, 2, &width)) {
-		noct_error(
-			env,
-			N_TR("BeUI.patternFill received an invalid argument."));
+		noct_error(env, N_TR("BeUI.patternFill received an invalid argument."));
 
 		/* Reports an invalid patterned fill argument. */
 		return false;
@@ -3535,9 +3517,7 @@ cfunc_BeUI_patternFill(
 
 	/* Reads the patterned-fill height. */
 	if (!get_int_arg(env, 3, &height)) {
-		noct_error(
-			env,
-			N_TR("BeUI.patternFill received an invalid argument."));
+		noct_error(env, N_TR("BeUI.patternFill received an invalid argument."));
 
 		/* Reports an invalid patterned fill argument. */
 		return false;
@@ -3545,9 +3525,7 @@ cfunc_BeUI_patternFill(
 
 	/* Reads the patterned fill color. */
 	if (!get_int_arg(env, 4, &color)) {
-		noct_error(
-			env,
-			N_TR("BeUI.patternFill received an invalid argument."));
+		noct_error(env, N_TR("BeUI.patternFill received an invalid argument."));
 
 		/* Reports an invalid patterned fill argument. */
 		return false;
@@ -3560,9 +3538,7 @@ cfunc_BeUI_patternFill(
 	    height <= 0 ||
 	    color < 0 ||
 	    color > 0xffffff) {
-		noct_error(
-			env,
-			N_TR("BeUI.patternFill received an invalid argument."));
+		noct_error(env, N_TR("BeUI.patternFill received an invalid argument."));
 
 		/* Reports the cfunc_BeUI_patternFill result. */
 		return false;
@@ -3586,9 +3562,7 @@ cfunc_BeUI_patternFill(
 
 	/* Handles the next cfunc_BeUI_patternFill decision. */
 	if (!ok) {
-		noct_error(
-			env,
-			N_TR("BeUI.patternFill received an invalid argument."));
+		noct_error(env, N_TR("BeUI.patternFill received an invalid argument."));
 
 		/* Reports the cfunc_BeUI_patternFill result. */
 		return false;
@@ -3599,10 +3573,7 @@ cfunc_BeUI_patternFill(
 	rectangle.height = (unsigned)height;
 
 	/* Handles the next cfunc_BeUI_patternFill decision. */
-	if (!beui_pattern_fill(
-		&rectangle,
-		(uint32_t)color,
-		(uint64_t)pattern)) {
+	if (!beui_pattern_fill(&rectangle, (uint32_t)color, (uint64_t)pattern)) {
 		noct_error(env, N_TR("BeUI.patternFill failed."));
 
 		/* Reports the cfunc_BeUI_patternFill result. */
@@ -3741,7 +3712,7 @@ cfunc_BeUI_drawText(
 	    y < 0 ||
 	    foreground < 0 ||
 	    foreground > 0xffffff ||
-	    background < 0 ||
+	    background < -1 ||
 	    background > 0xffffff) {
 		noct_error(env, N_TR("BeUI.drawText received an invalid argument."));
 
@@ -3764,12 +3735,11 @@ cfunc_BeUI_drawText(
 	}
 
 	/* Handles the next cfunc_BeUI_drawText decision. */
-	if (!beui_draw_text(
-		text,
-		(unsigned)x,
-		(unsigned)y,
-		(uint32_t)foreground,
-		(uint32_t)background)) {
+	if (!beui_draw_text(text,
+			    (unsigned)x,
+			    (unsigned)y,
+			    (uint32_t)foreground,
+			    (uint32_t)background)) {
 		noct_error(env, N_TR("BeUI.drawText failed."));
 		(void)noct_unpin_local(env, 1, &value);
 
@@ -4032,9 +4002,7 @@ cfunc_BeUI_getImageWidth(
 
 	/* Reads the image handle. */
 	if (!get_int_arg(env, 0, &handle)) {
-		noct_error(
-			env,
-			N_TR("BeUI.getImageWidth received an invalid handle."));
+		noct_error(env, N_TR("BeUI.getImageWidth received an invalid handle."));
 
 		/* Reports an invalid image handle. */
 		return false;
@@ -4043,9 +4011,7 @@ cfunc_BeUI_getImageWidth(
 	/* Resolves the image handle. */
 	image = image_get(handle);
 	if (image == NULL) {
-		noct_error(
-			env,
-			N_TR("BeUI.getImageWidth received an invalid handle."));
+		noct_error(env, N_TR("BeUI.getImageWidth received an invalid handle."));
 
 		/* Reports the cfunc_BeUI_getImageWidth result. */
 		return false;
@@ -4069,9 +4035,7 @@ cfunc_BeUI_getImageHeight(
 
 	/* Reads the image handle. */
 	if (!get_int_arg(env, 0, &handle)) {
-		noct_error(
-			env,
-			N_TR("BeUI.getImageHeight received an invalid handle."));
+		noct_error(env, N_TR("BeUI.getImageHeight received an invalid handle."));
 
 		/* Reports an invalid image handle. */
 		return false;
@@ -4080,9 +4044,7 @@ cfunc_BeUI_getImageHeight(
 	/* Resolves the image handle. */
 	image = image_get(handle);
 	if (image == NULL) {
-		noct_error(
-			env,
-			N_TR("BeUI.getImageHeight received an invalid handle."));
+		noct_error(env, N_TR("BeUI.getImageHeight received an invalid handle."));
 
 		/* Reports the cfunc_BeUI_getImageHeight result. */
 		return false;
@@ -4248,14 +4210,13 @@ cfunc_BeUI_drawImageRegion(
 	}
 
 	/* Draws the requested source region. */
-	if (!beui_draw_image_region(
-		image,
-		(unsigned)source_x,
-		(unsigned)source_y,
-		(unsigned)width,
-		(unsigned)height,
-		(unsigned)x,
-		(unsigned)y)) {
+	if (!beui_draw_image_region(image,
+				    (unsigned)source_x,
+				    (unsigned)source_y,
+				    (unsigned)width,
+				    (unsigned)height,
+				    (unsigned)x,
+				    (unsigned)y)) {
 		noct_error(env, N_TR("BeUI.drawImageRegion failed."));
 
 		/* Reports the cfunc_BeUI_drawImageRegion result. */
@@ -4284,9 +4245,7 @@ cfunc_BeUI_drawImagePattern(
 
 	/* Reads the patterned image handle. */
 	if (!get_int_arg(env, 0, &handle)) {
-		noct_error(
-			env,
-			N_TR("BeUI.drawImagePattern received an invalid argument."));
+		noct_error(env, N_TR("BeUI.drawImagePattern received an invalid argument."));
 
 		/* Reports an invalid patterned image argument. */
 		return false;
@@ -4294,9 +4253,7 @@ cfunc_BeUI_drawImagePattern(
 
 	/* Reads the patterned image destination. */
 	if (!get_int_arg(env, 1, &x)) {
-		noct_error(
-			env,
-			N_TR("BeUI.drawImagePattern received an invalid argument."));
+		noct_error(env, N_TR("BeUI.drawImagePattern received an invalid argument."));
 
 		/* Reports an invalid patterned image argument. */
 		return false;
@@ -4304,9 +4261,7 @@ cfunc_BeUI_drawImagePattern(
 
 	/* Reads the vertical patterned-image destination. */
 	if (!get_int_arg(env, 2, &y)) {
-		noct_error(
-			env,
-			N_TR("BeUI.drawImagePattern received an invalid argument."));
+		noct_error(env, N_TR("BeUI.drawImagePattern received an invalid argument."));
 
 		/* Reports an invalid patterned image argument. */
 		return false;
@@ -4314,9 +4269,7 @@ cfunc_BeUI_drawImagePattern(
 
 	/* Validates the patterned image destination. */
 	if (x < 0 || y < 0) {
-		noct_error(
-			env,
-			N_TR("BeUI.drawImagePattern received an invalid argument."));
+		noct_error(env, N_TR("BeUI.drawImagePattern received an invalid argument."));
 
 		/* Reports the cfunc_BeUI_drawImagePattern result. */
 		return false;
@@ -4356,11 +4309,7 @@ cfunc_BeUI_drawImagePattern(
 	}
 
 	/* Draws the image through the patterned backend operation. */
-	if (!beui_draw_image_pattern(
-		(unsigned)x,
-		(unsigned)y,
-		image,
-		(uint64_t)pattern)) {
+	if (!beui_draw_image_pattern((unsigned)x, (unsigned)y, image, (uint64_t)pattern)) {
 		noct_error(env, N_TR("BeUI.drawImagePattern failed."));
 
 		/* Reports the cfunc_BeUI_drawImagePattern result. */
@@ -4435,12 +4384,11 @@ register_int_dictionary(
 	/* Processes each register_int_dictionary item. */
 	for (index = 0; index < count; index++) {
 		/* Handles the next register_int_dictionary decision. */
-		if (!noct_set_dict_elem_make_int(
-			env,
-			&dictionary,
-			entries[index].name,
-			&scratch,
-			entries[index].value)) {
+		if (!noct_set_dict_elem_make_int(env,
+						 &dictionary,
+						 entries[index].name,
+						 &scratch,
+						 entries[index].value)) {
 			(void)noct_unpin_local(env, 2, &dictionary, &scratch);
 
 			/* Reports the register_int_dictionary result. */
@@ -4473,6 +4421,8 @@ register_beui_api(
 		{"BeUI.isOpen", "isOpen", 0, {NULL}, cfunc_BeUI_isOpen},
 		{"BeUI.getWidth", "getWidth", 0, {NULL}, cfunc_BeUI_getWidth},
 		{"BeUI.getHeight", "getHeight", 0, {NULL}, cfunc_BeUI_getHeight},
+		{"BeUI.getBitsPerPixel", "getBitsPerPixel", 0, {NULL}, cfunc_BeUI_getBitsPerPixel},
+		{"BeUI.hasInput", "hasInput", 0, {NULL}, cfunc_BeUI_hasInput},
 		{"BeUI.poll", "poll", 0, {NULL}, cfunc_BeUI_poll},
 		{"BeUI.flush", "flush", 0, {NULL}, cfunc_BeUI_flush},
 		{"BeUI.fill", "fill", 5, {"x", "y", "width", "height", "color"}, cfunc_BeUI_fill},
@@ -4530,34 +4480,26 @@ register_beui_api(
 	item_count = sizeof(ffi_items) / sizeof(ffi_items[0]);
 	for (index = 0; index < item_count; index++) {
 		item = &ffi_items[index];
-		registered = noct_register_cfunc(
-			env,
-			item->global_name,
-			item->param_count,
-			(const char **)item->param,
-			item->cfunc,
-			NULL);
+		registered = noct_register_cfunc(env,
+						 item->global_name,
+						 item->param_count,
+						 (const char **)item->param,
+						 item->cfunc,
+						 NULL);
 		if (!registered) {
 			(void)noct_unpin_local(env, 2, &beui_dict, &function);
 			return false;
 		}
 
 		/* Reads the registered function value. */
-		registered = noct_get_global(
-			env,
-			item->global_name,
-			&function);
+		registered = noct_get_global(env, item->global_name, &function);
 		if (!registered) {
 			(void)noct_unpin_local(env, 2, &beui_dict, &function);
 			return false;
 		}
 
 		/* Adds the registered function to the public dictionary. */
-		registered = noct_set_dict_elem_cstr(
-			env,
-			&beui_dict,
-			item->field_name,
-			&function);
+		registered = noct_set_dict_elem_cstr(env, &beui_dict, item->field_name, &function);
 		if (!registered) {
 			(void)noct_unpin_local(env, 2, &beui_dict, &function);
 			return false;
@@ -4566,11 +4508,7 @@ register_beui_api(
 
 	/* Publishes the key-code dictionary. */
 	key_count = sizeof(beui_keys) / sizeof(beui_keys[0]);
-	registered = register_int_dictionary(
-		env,
-		"Key",
-		beui_keys,
-		key_count);
+	registered = register_int_dictionary(env, "Key", beui_keys, key_count);
 	if (!registered) {
 		(void)noct_unpin_local(env, 2, &beui_dict, &function);
 		return false;
@@ -4578,11 +4516,7 @@ register_beui_api(
 
 	/* Publishes the pointer-button dictionary. */
 	button_count = sizeof(beui_buttons) / sizeof(beui_buttons[0]);
-	registered = register_int_dictionary(
-		env,
-		"Button",
-		beui_buttons,
-		button_count);
+	registered = register_int_dictionary(env, "Button", beui_buttons, button_count);
 	if (!registered) {
 		(void)noct_unpin_local(env, 2, &beui_dict, &function);
 		return false;
@@ -4724,9 +4658,11 @@ clock_start(
 		clock_state.reload = 0; /* 65536 */
 		clock_state.last_count = 0;
 	} else {
-		/* Gate held off: fall back to the DOS system counter with a
+		/*
+		 * Gate held off: fall back to the DOS system counter with a
 		 * measured reload.  The maximum latched value across several
-		 * periods approximates the reload. */
+		 * periods approximates the reload.
+		 */
 		for (spins = 0; spins < 200000U; spins++) {
 			value = latch_counter(PIT_LATCH_CH0, PIT_COUNTER0);
 
@@ -4736,9 +4672,7 @@ clock_start(
 		}
 		clock_state.use_channel0 = 1;
 		clock_state.reload = (uint16_t)(maximum + 1U);
-		clock_state.last_count = latch_counter(
-			PIT_LATCH_CH0,
-			PIT_COUNTER0);
+		clock_state.last_count = latch_counter(PIT_LATCH_CH0, PIT_COUNTER0);
 	}
 	clock_state.initialized = 1;
 }
@@ -4876,8 +4810,10 @@ input_is_key_down(
 	/* Handles the next input_is_key_down decision. */
 	if (scan < 0)
 		return -1;
-	/* The ROM keyboard handler keeps a 16-byte bitmap of pressed keys
-	 * at 0000:052Ah; with interrupts enabled it is always current. */
+	/*
+	 * The ROM keyboard handler keeps a 16-byte bitmap of pressed keys
+	 * at 0000:052Ah; with interrupts enabled it is always current.
+	 */
 	bits = read_low_byte(BIOS_KEY_STATE_TABLE + ((unsigned)scan >> 3));
 
 	/* Reports the input_is_key_down result. */

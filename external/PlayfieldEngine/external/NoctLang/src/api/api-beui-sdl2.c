@@ -252,6 +252,8 @@ static bool cfunc_BeUI_close(NoctEnv *env);
 static bool cfunc_BeUI_isOpen(NoctEnv *env);
 static bool cfunc_BeUI_getWidth(NoctEnv *env);
 static bool cfunc_BeUI_getHeight(NoctEnv *env);
+static bool cfunc_BeUI_getBitsPerPixel(NoctEnv *env);
+static bool cfunc_BeUI_hasInput(NoctEnv *env);
 static bool cfunc_BeUI_poll(NoctEnv *env);
 static bool cfunc_BeUI_flush(NoctEnv *env);
 static bool cfunc_BeUI_fill(NoctEnv *env);
@@ -817,10 +819,7 @@ beui_measure_text(
 		}
 
 		/* Measures the next printable glyph. */
-		measured = sdl2_glyph_measure(
-			codepoint,
-			&glyph_width,
-			&glyph_height);
+		measured = sdl2_glyph_measure(codepoint, &glyph_width, &glyph_height);
 		if (!measured)
 			return 0;
 
@@ -1116,13 +1115,7 @@ image_load_bmp(
 	}
 
 	/* Measures the BMP before allocating its decoded storage. */
-	measured = bmp_measure(
-		data,
-		size,
-		&format,
-		&width,
-		&height,
-		&pixel_size);
+	measured = bmp_measure(data, size, &format, &width, &height, &pixel_size);
 	if (!measured)
 		return 0;
 
@@ -1408,9 +1401,7 @@ parse_layout(
 			return 0;
 
 		palette_bytes = (size_t)layout->palette_size * 4U;
-		overflows = add_overflows(
-			layout->palette_offset,
-			palette_bytes);
+		overflows = add_overflows(layout->palette_offset, palette_bytes);
 		if (overflows)
 			return 0;
 
@@ -1815,6 +1806,45 @@ cfunc_BeUI_getHeight(
 	return returned;
 }
 
+/* Returns actual framebuffer storage depth rather than the initialization hint. */
+static bool
+cfunc_BeUI_getBitsPerPixel(
+	NoctEnv *env)
+{
+	struct display_info info;
+	int available;
+	bool returned;
+
+	/* Reads the active display description. */
+	available = beui_get_display_info(&info);
+	if (!available) {
+		noct_error(env, N_TR("BeUI is not open."));
+		return false;
+	}
+
+	/* Returns the active display depth. */
+	returned = return_int(env, (int)info.bits_per_pixel);
+
+	/* Reports whether the depth was returned. */
+	return returned;
+}
+
+/* Reports whether at least one usable input source remains attached. */
+static bool
+cfunc_BeUI_hasInput(
+	NoctEnv *env)
+{
+	int present;
+	bool returned;
+
+	/* These hosts expose input for the lifetime of their display session. */
+	present = beui_is_open();
+
+	/* Succeeded: returns a current attachment observation, not a key state. */
+	returned = return_int(env, present);
+	return returned;
+}
+
 /* Implements BeUI.poll(). */
 static bool
 cfunc_BeUI_poll(
@@ -1997,12 +2027,7 @@ cfunc_BeUI_line(
 	}
 
 	/* Draws the validated line. */
-	drawn = beui_line(
-		(unsigned)x0,
-		(unsigned)y0,
-		(unsigned)x1,
-		(unsigned)y1,
-		(uint32_t)color);
+	drawn = beui_line((unsigned)x0, (unsigned)y0, (unsigned)x1, (unsigned)y1, (uint32_t)color);
 	if (!drawn) {
 		noct_error(env, N_TR("BeUI.line failed."));
 		return false;
@@ -2184,11 +2209,7 @@ cfunc_BeUI_textWidth(
 	bool returned;
 
 	/* Measures the first string argument. */
-	measured = measure_text_arg(
-		env,
-		"BeUI.textWidth",
-		&width,
-		&height);
+	measured = measure_text_arg(env, "BeUI.textWidth", &width, &height);
 	if (!measured)
 		return false;
 
@@ -2271,7 +2292,7 @@ cfunc_BeUI_drawText(
 	    y < 0 ||
 	    foreground < 0 ||
 	    foreground > 0xffffff ||
-	    background < 0 ||
+	    background < -1 ||
 	    background > 0xffffff) {
 		noct_error(env, N_TR("BeUI.drawText received an invalid argument."));
 		return false;
@@ -2569,9 +2590,7 @@ cfunc_BeUI_getImageWidth(
 	/* Reads the image handle. */
 	valid = get_int_arg(env, 0, &handle);
 	if (!valid) {
-		noct_error(
-			env,
-			N_TR("BeUI.getImageWidth received an invalid handle."));
+		noct_error(env, N_TR("BeUI.getImageWidth received an invalid handle."));
 		return false;
 	}
 
@@ -2603,9 +2622,7 @@ cfunc_BeUI_getImageHeight(
 	/* Reads the image handle. */
 	valid = get_int_arg(env, 0, &handle);
 	if (!valid) {
-		noct_error(
-			env,
-			N_TR("BeUI.getImageHeight received an invalid handle."));
+		noct_error(env, N_TR("BeUI.getImageHeight received an invalid handle."));
 		return false;
 	}
 
@@ -2951,11 +2968,7 @@ register_int_dictionary(
 							 &scratch,
 							 entries[index].value);
 		if (!registered) {
-			(void)noct_unpin_local(
-				env,
-				2,
-				&dictionary,
-				&scratch);
+			(void)noct_unpin_local(env, 2, &dictionary, &scratch);
 			return false;
 		}
 	}
@@ -2986,6 +2999,8 @@ register_beui_api(
 		{"BeUI.isOpen", "isOpen", 0, {NULL}, cfunc_BeUI_isOpen},
 		{"BeUI.getWidth", "getWidth", 0, {NULL}, cfunc_BeUI_getWidth},
 		{"BeUI.getHeight", "getHeight", 0, {NULL}, cfunc_BeUI_getHeight},
+		{"BeUI.getBitsPerPixel", "getBitsPerPixel", 0, {NULL}, cfunc_BeUI_getBitsPerPixel},
+		{"BeUI.hasInput", "hasInput", 0, {NULL}, cfunc_BeUI_hasInput},
 		{"BeUI.poll", "poll", 0, {NULL}, cfunc_BeUI_poll},
 		{"BeUI.flush", "flush", 0, {NULL}, cfunc_BeUI_flush},
 		{"BeUI.fill", "fill", 5, {"x", "y", "width", "height", "color"}, cfunc_BeUI_fill},
@@ -3509,10 +3524,7 @@ sdl2_draw_image_common(
 			/* Tests the optional pattern at the destination pixel. */
 			selected = !patterned;
 			if (!selected) {
-				selected = sdl2_pattern_bit(
-					pattern,
-					x + source_x,
-					y + source_y);
+				selected = sdl2_pattern_bit(pattern, x + source_x, y + source_y);
 			}
 
 			/* Copies a pixel selected by the optional pattern. */
@@ -3842,10 +3854,12 @@ sdl2_glyph_draw(
 	rect.width = width;
 	rect.height = 16;
 
-	/* Clears the complete glyph cell. */
-	filled = sdl2_fill(context, &rect, background);
-	if (!filled)
-		return 0;
+	/* Opaque text clears its cell; transparent text preserves the image. */
+	if (background != UINT32_MAX) {
+		filled = sdl2_fill(context, &rect, background);
+		if (!filled)
+			return 0;
+	}
 
 	/* Locks the destination framebuffer. */
 	locked = sdl2_lock_framebuffer(context);
@@ -3882,16 +3896,8 @@ sdl2_glyph_draw(
 		for (column = 0; column < 5; column++) {
 			/* Draws one selected compact-font pixel. */
 			if ((rows[row] & (uint8_t)(16U >> column)) != 0) {
-				sdl2_put_pixel(
-					context,
-					x + column + 1,
-					y + row * 2U + 1U,
-					foreground);
-				sdl2_put_pixel(
-					context,
-					x + column + 1,
-					y + row * 2U + 2U,
-					foreground);
+				sdl2_put_pixel(context, x + column + 1, y + row * 2U + 1U, foreground);
+				sdl2_put_pixel(context, x + column + 1, y + row * 2U + 2U, foreground);
 			}
 		}
 	}

@@ -22,16 +22,12 @@ struct accel_prepared_program {
 };
 
 struct accel_backend_ops {
-	enum accel_compile_status (*prepare_program)(
-		void *backend_state,
-		const struct accel_program *program,
-		struct accel_prepared_program *result);
-	void (*destroy_prepared_program)(
-		void *backend_state,
-		struct accel_prepared_program *program);
-	bool (*register_runtime)(
-		struct accel_context *context,
-		struct rt_env *env);
+	enum accel_compile_status (*prepare_program)(void *backend_state,
+						     const struct accel_program *program,
+						     struct accel_prepared_program *result);
+	void (*destroy_prepared_program)(void *backend_state,
+					 struct accel_prepared_program *program);
+	bool (*register_runtime)(struct accel_context *context, struct rt_env *env);
 	void (*destroy_backend_state)(void *backend_state);
 };
 

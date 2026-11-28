@@ -18,7 +18,7 @@
 #define HIR_PARAM_SIZE		32
 
 /* Compiler-only return annotation, not a rt_value tag. */
-#define HIR_TYPE_VOID (-2)
+#define HIR_TYPE_VOID		(-2)
 
 /*
  * HIR Block Type

@@ -194,7 +194,7 @@ struct rt_gc_object {
 	 * Intrusive doubly-linked list for the remember set.
 	 */
 	struct rt_gc_object *rem_prev;
-	struct rt_gc_object *rem_next; 
+	struct rt_gc_object *rem_next;
 	bool rem_flg;
 
 	/*
