@@ -1161,10 +1161,53 @@ noct_ex_not_helper(
 		break;
 	case NOCT_VALUE_LONG:
 		dst_val->type = NOCT_VALUE_INT;
-		dst_val->val.l = src_val->val.l == 0 ? 1 : 0;
+		dst_val->val.i = src_val->val.l == 0 ? 1 : 0;
 		break;
 	default:
 		rt_error(env, N_TR("Value is not an integer."));
+		return false;
+	}
+
+	return true;
+}
+
+/*
+ * COND helper
+ */
+NOCT_DLL
+bool
+CDECL
+noct_ex_cond_helper(
+	NoctEnv *env,
+	int dst,
+	int src)
+{
+	struct rt_value *dst_val;
+	struct rt_value *src_val;
+
+	dst_val = &env->frame->tmpvar[dst];
+	src_val = &env->frame->tmpvar[src];
+
+	/* Evaluates the numeric condition into a 0/1 integer. */
+	switch (src_val->type) {
+	case NOCT_VALUE_INT:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.i != 0 ? 1 : 0;
+		break;
+	case NOCT_VALUE_LONG:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.l != 0 ? 1 : 0;
+		break;
+	case NOCT_VALUE_FLOAT:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.f != 0.0f ? 1 : 0;
+		break;
+	case NOCT_VALUE_DOUBLE:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.lf != 0.0 ? 1 : 0;
+		break;
+	default:
+		rt_error(env, N_TR("Condition is not a number."));
 		return false;
 	}
 
@@ -3252,6 +3295,7 @@ noct_ex_condition_helper(
 	struct rt_value *v;
 
 	v = &env->frame->tmpvar[slot];
+
 	/* Evaluates the numeric condition. */
 	switch (v->type) {
 	case NOCT_VALUE_INT:

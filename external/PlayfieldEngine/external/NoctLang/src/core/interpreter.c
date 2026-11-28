@@ -787,6 +787,32 @@ rt_visit_not_op(
 	return true;
 }
 
+/* Visits an OP_COND instruction. */
+static INLINE bool
+rt_visit_cond_op(
+	struct rt_env *env,
+	struct rt_func *func,
+	uint32_t *pc)
+{
+	int dst;
+	int src;
+	bool ok;
+
+	DEBUG_TRACE(*pc, "COND");
+
+	/* Reads the destination and source temporary variable indices. */
+	GET_TMPVAR(&dst);
+	GET_TMPVAR(&src);
+
+	/* Evaluates the numeric condition into a 0/1 integer. */
+	ok = noct_ex_cond_helper(env, dst, src);
+	if (!ok)
+		return false;
+
+	/* Succeeded: COND completed. */
+	return true;
+}
+
 /* Visits an OP_LT instruction. */
 static INLINE bool
 rt_visit_lt_op(
@@ -3528,6 +3554,11 @@ rt_visit_op(
 		break;
 	case OP_NOT:
 		ok = rt_visit_not_op(env, func, pc);
+		if (!ok)
+			return false;
+		break;
+	case OP_COND:
+		ok = rt_visit_cond_op(env, func, pc);
 		if (!ok)
 			return false;
 		break;

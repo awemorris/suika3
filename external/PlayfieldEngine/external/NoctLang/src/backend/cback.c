@@ -1093,6 +1093,23 @@ cback_visit_not_op(
 	return true;
 }
 
+/* Emit a unary condition normalization helper call for OP_COND. */
+static INLINE bool
+cback_visit_cond_op(
+	struct lir_func *func,
+	uint32_t *pc)
+{
+	bool ok;
+
+	/* Emit the unary condition normalization helper. */
+	ok = cback_emit_unary_op(func, pc, "noct_ex_cond_helper");
+	if (!ok)
+		return false;
+
+	/* Succeeded: condition normalization emitted. */
+	return true;
+}
+
 /* Emit a less-than comparison helper call for LOP_LT. */
 static INLINE bool
 cback_visit_lt_op(
@@ -3087,6 +3104,11 @@ cback_visit_op(
 		break;
 	case OP_NOT:
 		ok = cback_visit_not_op(func, pc);
+		if (!ok)
+			return false;
+		break;
+	case OP_COND:
+		ok = cback_visit_cond_op(func, pc);
 		if (!ok)
 			return false;
 		break;

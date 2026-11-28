@@ -191,6 +191,14 @@ noct_ex_not_helper(
 NOCT_DLL
 bool
 CDECL
+noct_ex_cond_helper(
+	NoctEnv *rt,
+	int dst,
+	int src);
+
+NOCT_DLL
+bool
+CDECL
 noct_ex_lt_helper(
 	NoctEnv *rt,
 	int dst,

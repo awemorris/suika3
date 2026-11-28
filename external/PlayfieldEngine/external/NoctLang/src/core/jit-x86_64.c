@@ -3542,6 +3542,23 @@ jit_visit_not_op(
 	return true;
 }
 
+/* Visit a OP_COND instruction. */
+static INLINE bool
+jit_visit_cond_op(
+	struct rt_jit_context *ctx)
+{
+	int dst;
+	int src;
+
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src);
+
+	/* if (!ex_cond_helper(env, dst, src)) return false; */
+	ASM_UNARY_OP(ex_cond_helper);
+
+	return true;
+}
+
 /* Visit a OP_LT instruction. */
 static INLINE bool
 jit_visit_lt_op(
@@ -10728,6 +10745,11 @@ jit_visit_bytecode(
 			break;
 		case OP_NOT:
 			ok = jit_visit_not_op(ctx);
+			if (!ok)
+				return false;
+			break;
+		case OP_COND:
+			ok = jit_visit_cond_op(ctx);
 			if (!ok)
 				return false;
 			break;

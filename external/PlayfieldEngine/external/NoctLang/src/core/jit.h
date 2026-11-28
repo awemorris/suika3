@@ -35,6 +35,7 @@
 #define ex_shr_helper noct_ex_shr_helper
 #define ex_neg_helper noct_ex_neg_helper
 #define ex_not_helper noct_ex_not_helper
+#define ex_cond_helper noct_ex_cond_helper
 #define ex_lt_helper noct_ex_lt_helper
 #define ex_lte_helper noct_ex_lte_helper
 #define ex_eq_helper noct_ex_eq_helper

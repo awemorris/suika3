@@ -1698,6 +1698,24 @@ jit_visit_not_op(
 	return true;
 }
 
+/* Visit a OP_COND instruction. */
+static INLINE bool
+jit_visit_cond_op(
+	struct rt_jit_context *ctx)
+{
+	int dst;
+	int src;
+
+	CONSUME_TMPVAR(dst);
+	CONSUME_TMPVAR(src);
+
+	/* if (!ex_cond_helper(env, dst, src)) return false; */
+	ASM_UNARY_OP(ex_cond_helper);
+
+	/* Succeeded: lowered the bytecode instruction. */
+	return true;
+}
+
 /* Visit a OP_LT instruction. */
 static INLINE bool
 jit_visit_lt_op(
@@ -2601,6 +2619,8 @@ jit_visit_safepoint_op(
 	/* Succeeded: lowered the bytecode instruction. */
 	return true;
 }
+
+#if defined(NOCT_USE_OPTIMIZER)
 
 /* Visit a OP_PBASE instruction. */
 static INLINE bool
@@ -3599,7 +3619,6 @@ jit_visit_imod_checked_op(
 	return true;
 }
 
-#if defined(NOCT_USE_OPTIMIZER)
 /* Visit an OP_VLOADI32X4 instruction. */
 static INLINE bool
 jit_visit_vloadi32x4_op(
@@ -5335,6 +5354,10 @@ jit_visit_bytecode(
 			if (!jit_visit_not_op(ctx))
 				return false;
 			break;
+		case OP_COND:
+			if (!jit_visit_cond_op(ctx))
+				return false;
+			break;
 		case OP_LT:
 			if (!jit_visit_lt_op(ctx))
 				return false;
@@ -5429,6 +5452,7 @@ jit_visit_bytecode(
 				return false;
 #endif
 			break;
+#if defined(NOCT_USE_OPTIMIZER)
 		case OP_PBASE:
 			if (!jit_visit_pbase_op(ctx))
 				return false;
@@ -5497,12 +5521,10 @@ jit_visit_bytecode(
 			if (!jit_visit_pstoref32_op(ctx))
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VINDEX_HINT:
 			if (!jit_visit_vindex_hint_op(ctx))
 				return false;
 			break;
-#endif
 		case OP_PLOOP_HINT:
 			if (!rt_jit_visit_ploop_hint_op(ctx))
 				return false;
@@ -5519,7 +5541,6 @@ jit_visit_bytecode(
 			if (!jit_visit_subjnz_op(ctx))
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VORI32X4I:
 			if (!jit_visit_vori32x4i_op(ctx))
 				return false;
@@ -5528,7 +5549,6 @@ jit_visit_bytecode(
 			if (!jit_visit_vfmaf32x4_op(ctx))
 				return false;
 			break;
-#endif
 
 		case OP_IADD:
 			if (!jit_visit_iadd_op(ctx))
@@ -5626,7 +5646,6 @@ jit_visit_bytecode(
 			if (!jit_visit_imod_checked_op(ctx))
 				return false;
 			break;
-#if defined(NOCT_USE_OPTIMIZER)
 		case OP_VLOADI32X4:
 			if (!jit_visit_vloadi32x4_op(ctx))
 				return false;
