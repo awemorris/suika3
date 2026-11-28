@@ -2189,6 +2189,7 @@ cback_visit_checktype_op(
 	return true;
 }
 
+#if defined(NOCT_USE_OPTIMIZER)
 /*
  * Emit an OP_IADD..OP_FGTE typed arithmetic or comparison instruction.
  *
@@ -2331,7 +2332,9 @@ cback_visit_typed_op(
 	/* Succeeded: typed instruction emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /*
  * Emit an OP_VLOADI32X4..OP_VCVTF32I32X4 128-bit SIMD helper call.
  *
@@ -2451,7 +2454,9 @@ cback_visit_vector_op(
 	/* Succeeded: vector instruction emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Consume and ignore a JIT vector-index hint for OP_VINDEX_HINT. */
 static INLINE bool
 cback_visit_vindex_hint_op(
@@ -2501,7 +2506,9 @@ cback_visit_vindex_hint_op(
 	/* Succeeded: hint operands consumed. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Consume and ignore a JIT Packed-loop hint for OP_PLOOP_HINT. */
 static INLINE bool
 cback_visit_ploop_hint_op(
@@ -2545,7 +2552,9 @@ cback_visit_ploop_hint_op(
 	/* Succeeded: hint operands consumed. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Validate and consume a temporary-type annotation for OP_TMPVAR_TYPE. */
 static INLINE bool
 cback_visit_tmpvar_type_op(
@@ -2585,7 +2594,9 @@ cback_visit_tmpvar_type_op(
 	/* Reject unsupported tmpvar type annotations. */
 	return false;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Validate and consume a type-materialization annotation for OP_MATERIALIZE_TYPE. */
 static INLINE bool
 cback_visit_materialize_type_op(
@@ -2620,7 +2631,9 @@ cback_visit_materialize_type_op(
 	/* Reject unsupported materialization types. */
 	return false;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a decrement-and-branch-if-nonzero loop step for OP_SUBJNZ. */
 static INLINE bool
 cback_visit_subjnz_op(
@@ -2652,7 +2665,9 @@ cback_visit_subjnz_op(
 	/* Succeeded: loop-step branch emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a 128-bit vector OR-immediate helper call for OP_VORI32X4I. */
 static INLINE bool
 cback_visit_vori32x4i_op(
@@ -2688,7 +2703,9 @@ cback_visit_vori32x4i_op(
 	/* Succeeded: vector OR-immediate emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a 4-lane float fused multiply-add helper call for OP_VFMAF32X4. */
 static INLINE bool
 cback_visit_vfmaf32x4_op(
@@ -2724,7 +2741,9 @@ cback_visit_vfmaf32x4_op(
 	/* Succeeded: vector FMA emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a 4-lane vector comparison helper call for OP_VCMPI32X4 / OP_VCMPF32X4. */
 static INLINE bool
 cback_visit_vcmp_op(
@@ -2768,7 +2787,9 @@ cback_visit_vcmp_op(
 	/* Succeeded: vector comparison emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a 128-bit masked vector select helper call for OP_VSELECT128. */
 static INLINE bool
 cback_visit_vselect128_op(
@@ -2804,7 +2825,9 @@ cback_visit_vselect128_op(
 	/* Succeeded: vector select emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a 4-lane signed min/max helper call for OP_VMINS32X4 / OP_VMAXS32X4. */
 static INLINE bool
 cback_visit_vminmaxs32x4_op(
@@ -2843,7 +2866,9 @@ cback_visit_vminmaxs32x4_op(
 	/* Succeeded: vector min/max emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a masked 4-lane 32-bit store helper call for OP_VMASKSTOREI32X4. */
 static INLINE bool
 cback_visit_vmaskstorei32x4_op(
@@ -2879,7 +2904,9 @@ cback_visit_vmaskstorei32x4_op(
 	/* Succeeded: masked vector store emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a 4-lane float induction-vector helper call for OP_VINDUCTF32X4. */
 static INLINE bool
 cback_visit_vinductf32x4_op(
@@ -2910,7 +2937,9 @@ cback_visit_vinductf32x4_op(
 	/* Succeeded: float induction vector emitted. */
 	return true;
 }
+#endif
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Emit a bounds-checked 4-lane gather helper call for OP_VGATHERI32X4_CHECKED. */
 static INLINE bool
 cback_visit_vgatheri32x4_checked_op(
@@ -2946,6 +2975,7 @@ cback_visit_vgatheri32x4_checked_op(
 	/* Succeeded: bounds-checked gather emitted. */
 	return true;
 }
+#endif
 
 /* Decode and emit one bytecode instruction at *pc. */
 static bool
@@ -3197,6 +3227,7 @@ cback_visit_op(
 		if (!ok)
 			return false;
 		break;
+#if defined(NOCT_USE_OPTIMIZER)
 	case OP_PBASE:
 		ok = cback_visit_pbase_op(func, pc);
 		if (!ok)
@@ -3406,6 +3437,7 @@ cback_visit_op(
 		if (!ok)
 			return false;
 		break;
+#endif
 	default:
 		printf(N_TR("Unknown opcode."));
 		return false;

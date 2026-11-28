@@ -266,18 +266,10 @@ static bool lir_visit_stmt(struct hir_block *parent, struct hir_stmt *stmt);
 static bool lir_check_lhs_local(struct hir_block *block, struct hir_expr *lhs, int *rhs_tmpvar);
 static bool lir_visit_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static void lir_note_tmpvar_type(int tmpvar, int type);
-static bool lir_put_materialize_type(int tmpvar, int type);
-static bool lir_prepend_tmpvar_types(uint32_t *prefix);
+static bool lir_visit_binary_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_unary_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_patch_u32(uint32_t at, uint32_t value);
 static bool lir_visit_logical_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
-static bool lir_visit_abce_unary_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
-static bool lir_visit_abce_typetest_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
-static int lir_promote_numeric_type(int a, int b);
-static int lir_symbol_proven_type(const char *symbol, struct hir_block *block);
-static int lir_expr_proven_type(struct hir_expr *expr, struct hir_block *block);
-static int lir_typed_binary_opcode(struct hir_expr *expr, struct hir_block *block);
-static bool lir_visit_binary_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_dot_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_capture_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
 static bool lir_visit_call_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
@@ -294,9 +286,7 @@ static bool lir_visit_double_term(int dst_tmpvar, struct hir_term *term);
 static bool lir_visit_string_term(int dst_tmpvar, struct hir_term *term);
 static bool lir_visit_empty_array_term(int dst_tmpvar, struct hir_term *term);
 static bool lir_visit_empty_dict_term(int dst_tmpvar, struct hir_term *term);
-static int lir_typecheck_code(int type, int packed_type, bool restricted, bool is_return, bool is_local);
 static struct hir_block *lir_root_func(struct hir_block *block);
-static bool lir_emit_return_check(struct hir_block *block);
 static bool lir_increment_tmpvar(int *tmpvar_index);
 static bool lir_decrement_tmpvar(int tmpvar_index);
 static bool lir_put_opcode(uint8_t opcode);
@@ -316,6 +306,19 @@ static void patch_block_address(uint32_t prefix);
 static void lir_fatal(const char *msg, ...);
 static void lir_out_of_memory(void);
 static void lir_free_func_body(struct lir_func *func);
+
+#if defined(NOCT_USE_OPTIMIZER)
+static bool lir_put_materialize_type(int tmpvar, int type);
+static bool lir_prepend_tmpvar_types(uint32_t *prefix);
+static bool lir_visit_abce_unary_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
+static bool lir_visit_abce_typetest_expr(int dst_tmpvar, struct hir_expr *expr, struct hir_block *block);
+static int lir_promote_numeric_type(int a, int b);
+static int lir_symbol_proven_type(const char *symbol, struct hir_block *block);
+static int lir_expr_proven_type(struct hir_expr *expr, struct hir_block *block);
+static int lir_typed_binary_opcode(struct hir_expr *expr, struct hir_block *block);
+static int lir_typecheck_code(int type, int packed_type, bool restricted, bool is_return, bool is_local);
+static bool lir_emit_return_check(struct hir_block *block);
+#endif
 
 #ifdef NOCT_USE_OPTIMIZER
 static int lir_vfor_local_type(struct vfor_plan *plan, const char *sym);
@@ -380,6 +383,7 @@ lir_build(
 
 	/* Clears the caller's output pointer before lowering begins. */
 	*lir_func = NULL;
+	prefix = 0;
 
 	/* Copies the source file name for error reporting. */
 	noct_free(lir_file_name);
@@ -453,6 +457,7 @@ lir_build(
 	/* Resets the relocation table for this function. */
 	loc_count = 0;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/* Emits parameter type checks at entry for -O1+ and __fast functions. */
 	if (lir_optimize_level >= 1 || hir_func->val.func.is_fast) {
 		/* Checks each typed parameter slot against its declared contract. */
@@ -479,6 +484,7 @@ lir_build(
 				return false;
 		}
 	}
+#endif
 
 	/* Lowers every HIR block in the function body. */
 	cur_block = hir_func->val.func.inner;
@@ -496,10 +502,12 @@ lir_build(
 		cur_block = cur_block->succ;
 	}
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/* Prepends OP_TMPVAR_TYPE metadata before the lowered body. */
 	ok = lir_prepend_tmpvar_types(&prefix);
 	if (!ok)
 		return false;
+#endif
 
 	/* Resolves all jump relocations with the final prefix offset. */
 	patch_block_address(prefix);
@@ -1023,6 +1031,151 @@ lir_dump(
 			IMM2(src2);
 			printf("%04d: SHR(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
 			break;
+		case OP_LT:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: LT(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_LTE:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: LTE(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_GT:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: GT(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_GTE:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: GTE(dst:%d, src1:%d, src2:%d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_EQ:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: EQ(dst:%d, src1:%d, src2:%d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_EQI:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: EQI(dst:%d, src1:%d, src2:%d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_NEQ:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: NEQ(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_LOADARRAY:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: LOADARRAY(dst:%d, arr:%d, subsc:%d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_STOREARRAY:
+			IMM2(dst);
+			IMM2(src1);
+			IMM2(src2);
+			printf("%04d: STOREARRAY(arr:%d, subsc:%d, val:%d)\n", ofs, dst, src1, src2);
+			break;
+		case OP_LEN:
+			IMM2(dst);
+			IMM2(src);
+			printf("%04d: LEN(dst:%d, src:%d)\n", ofs, dst, src);
+			break;
+		case OP_GETDICTKEYBYINDEX:
+			IMM2(dst);
+			IMM2(dict);
+			IMM2(index);
+			printf("%04d: GETDICTKEYBYINDEX(dst:%d, dict:%d, index:%d)\n", ofs, dst, dict, index);
+			break;
+		case OP_GETDICTVALBYINDEX:
+			IMM2(dst);
+			IMM2(dict);
+			IMM2(index);
+			printf("%04d: GETDICTKEYBYINDEX(dst:%d, dict:%d, index:%d)\n", ofs, dst, dict, index);
+			break;
+		case OP_STOREDOT:
+			IMM2(obj);
+			IMMS(symbol);
+			IMM2(src);
+			printf("%04d: STOREDOT(obj:%d, symbol:%s, src:%d)\n", ofs, obj, symbol, src);
+			break;
+		case OP_LOADDOT:
+			IMM2(dst);
+			IMM2(obj);
+			IMMS(symbol);
+			printf("%04d: LOADDOT(dst: %d, obj:%d, symbol:%s)\n", ofs, dst, obj, symbol);
+			break;
+		case OP_STORESYMBOL:
+			IMMS(symbol);
+			IMM2(src);
+			printf("%04d: STORESYMBOL(symbol:%s, src:%d)\n", ofs, symbol, src);
+			break;
+		case OP_LOADSYMBOL:
+			IMM2(dst);
+			IMMS(symbol);
+			printf("%04d: LOADSYMBOL(src: %d, symbol:%s)\n", ofs, dst, symbol);
+			break;
+		case OP_CALL:
+			IMM2(dst);
+			IMM2(func_slot);
+			IMM1(arg_count);
+			printf("%04d: CALL(dst: %d, arg_count:%d", ofs, dst, arg_count);
+
+			/* Prints each call argument slot index. */
+			for (i = 0; i < arg_count; i++) {
+				IMM2(arg);
+				printf(", %d", arg);
+			}
+
+			printf(")\n");
+			break;
+		case OP_THISCALL:
+			IMM2(dst);
+			IMM2(obj);
+			IMM2(func_slot);
+			IMM1(arg_count);
+			printf("%04d: THISCALL(dst: %d, obj: %d,arg_count:%d", ofs, dst, obj, arg_count);
+
+			/* Prints each method call argument slot index. */
+			for (i = 0; i < arg_count; i++) {
+				IMM2(arg);
+				printf(", %d", arg);
+			}
+
+			printf(")\n");
+			break;
+		case OP_JMP:
+			IMM4(target);
+			printf("%04d: JMP(target:%d)\n", ofs, target);
+			break;
+		case OP_JMPIFTRUE:
+			IMM2(src);
+			IMM4(target);
+			printf("%04d: JMPIFTRUE(src:%d, target:%d)\n", ofs, src, target);
+			break;
+		case OP_JMPIFFALSE:
+			IMM2(src);
+			IMM4(target);
+			printf("%04d: JMPIFFALSE(src:%d, target:%d)\n", ofs, src, target);
+			break;
+		case OP_JMPIFEQ:
+			IMM2(src);
+			IMM4(target);
+			printf("%04d: JMPIFEQ(src:%d, target:%d)\n", ofs, src, target);
+			break;
+		case OP_SAFEPOINT:
+			printf("%04d: SAFEPOINT()\n", ofs);
+			break;
+#if defined(NOCT_USE_OPTIMIZER)
 		case OP_PBASE:
 			IMM2(dst);
 			IMM2(src);
@@ -1396,150 +1549,7 @@ lir_dump(
 			       src1,
 			       src2);
 			break;
-		case OP_LT:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: LT(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_LTE:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: LTE(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_GT:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: GT(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_GTE:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: GTE(dst:%d, src1:%d, src2:%d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_EQ:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: EQ(dst:%d, src1:%d, src2:%d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_EQI:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: EQI(dst:%d, src1:%d, src2:%d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_NEQ:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: NEQ(dst:%d, src1:%d, src2: %d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_LOADARRAY:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: LOADARRAY(dst:%d, arr:%d, subsc:%d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_STOREARRAY:
-			IMM2(dst);
-			IMM2(src1);
-			IMM2(src2);
-			printf("%04d: STOREARRAY(arr:%d, subsc:%d, val:%d)\n", ofs, dst, src1, src2);
-			break;
-		case OP_LEN:
-			IMM2(dst);
-			IMM2(src);
-			printf("%04d: LEN(dst:%d, src:%d)\n", ofs, dst, src);
-			break;
-		case OP_GETDICTKEYBYINDEX:
-			IMM2(dst);
-			IMM2(dict);
-			IMM2(index);
-			printf("%04d: GETDICTKEYBYINDEX(dst:%d, dict:%d, index:%d)\n", ofs, dst, dict, index);
-			break;
-		case OP_GETDICTVALBYINDEX:
-			IMM2(dst);
-			IMM2(dict);
-			IMM2(index);
-			printf("%04d: GETDICTKEYBYINDEX(dst:%d, dict:%d, index:%d)\n", ofs, dst, dict, index);
-			break;
-		case OP_STOREDOT:
-			IMM2(obj);
-			IMMS(symbol);
-			IMM2(src);
-			printf("%04d: STOREDOT(obj:%d, symbol:%s, src:%d)\n", ofs, obj, symbol, src);
-			break;
-		case OP_LOADDOT:
-			IMM2(dst);
-			IMM2(obj);
-			IMMS(symbol);
-			printf("%04d: LOADDOT(dst: %d, obj:%d, symbol:%s)\n", ofs, dst, obj, symbol);
-			break;
-		case OP_STORESYMBOL:
-			IMMS(symbol);
-			IMM2(src);
-			printf("%04d: STORESYMBOL(symbol:%s, src:%d)\n", ofs, symbol, src);
-			break;
-		case OP_LOADSYMBOL:
-			IMM2(dst);
-			IMMS(symbol);
-			printf("%04d: LOADSYMBOL(src: %d, symbol:%s)\n", ofs, dst, symbol);
-			break;
-		case OP_CALL:
-			IMM2(dst);
-			IMM2(func_slot);
-			IMM1(arg_count);
-			printf("%04d: CALL(dst: %d, arg_count:%d", ofs, dst, arg_count);
-
-			/* Prints each call argument slot index. */
-			for (i = 0; i < arg_count; i++) {
-				IMM2(arg);
-				printf(", %d", arg);
-			}
-
-			printf(")\n");
-			break;
-		case OP_THISCALL:
-			IMM2(dst);
-			IMM2(obj);
-			IMM2(func_slot);
-			IMM1(arg_count);
-			printf("%04d: THISCALL(dst: %d, obj: %d,arg_count:%d", ofs, dst, obj, arg_count);
-
-			/* Prints each method call argument slot index. */
-			for (i = 0; i < arg_count; i++) {
-				IMM2(arg);
-				printf(", %d", arg);
-			}
-
-			printf(")\n");
-			break;
-		case OP_JMP:
-			IMM4(target);
-			printf("%04d: JMP(target:%d)\n", ofs, target);
-			break;
-		case OP_JMPIFTRUE:
-			IMM2(src);
-			IMM4(target);
-			printf("%04d: JMPIFTRUE(src:%d, target:%d)\n", ofs, src, target);
-			break;
-		case OP_JMPIFFALSE:
-			IMM2(src);
-			IMM4(target);
-			printf("%04d: JMPIFFALSE(src:%d, target:%d)\n", ofs, src, target);
-			break;
-		case OP_JMPIFEQ:
-			IMM2(src);
-			IMM4(target);
-			printf("%04d: JMPIFEQ(src:%d, target:%d)\n", ofs, src, target);
-			break;
-		case OP_SAFEPOINT:
-			printf("%04d: SAFEPOINT()\n", ofs);
-			break;
+#endif
 		default:
 			printf("Unknown Opcode: 0x%x\n", opcode);
 			assert(INVALID_OPCODE);
@@ -1661,6 +1671,7 @@ lir_visit_basic_block(
 		stmt = stmt->next;
 	}
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/*
 	 * A source-level fallthrough has no return operand to prove.
 	 * Check the existing implicit return slot only on that edge.
@@ -1672,6 +1683,7 @@ lir_visit_basic_block(
 		if (!ok)
 			return false;
 	}
+#endif
 
 	/*
 	 * If the block is the tail of the siblings, it needs an explicit
@@ -1815,10 +1827,12 @@ lir_visit_if_block(
 		if (!ok)
 			return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 		proven_type = lir_expr_proven_type(block->val.if_.cond, block);
 		ok = lir_put_materialize_type(cond_tmpvar, proven_type);
 		if (!ok)
 			return false;
+#endif
 
 		ok = lir_put_opcode(OP_JMPIFFALSE);
 		if (!ok)
@@ -2045,6 +2059,7 @@ lir_visit_for_range_block(
 	if (!ok)
 		return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/*
 	 * ABCE-proven scalar Packed loops use the same countdown latch as a
 	 * vector remainder.  OP_PLOOP_HINT is semantic no-op metadata; an older
@@ -2167,6 +2182,7 @@ lir_visit_for_range_block(
 		/* Succeeded: lowered the packed scalar ranged loop. */
 		return true;
 	}
+#endif
 
 	/* Emits the loop-header equality check against the stop value. */
 	loop_addr = (uint32_t)bytecode_top;
@@ -2721,10 +2737,12 @@ lir_visit_while_block(
 	if (!ok)
 		return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	proven_type = lir_expr_proven_type(block->val.while_.cond, block);
 	ok = lir_put_materialize_type(cmp_tmpvar, proven_type);
 	if (!ok)
 		return false;
+#endif
 
 	ok = lir_put_opcode(OP_JMPIFFALSE);
 	if (!ok)
@@ -2835,6 +2853,7 @@ lir_visit_stmt(
 	if (!ok)
 		return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/*
 	 * Primitive annotations are checked at -O1 and above.  A source fast
 	 * hint keeps this ordinary checked path even without optimization.
@@ -2876,6 +2895,7 @@ lir_visit_stmt(
 			}
 		}
 	}
+#endif
 
 	/*
 	 * Return contracts are checked at level 2, or on the ordinary checked
@@ -2894,6 +2914,7 @@ lir_visit_stmt(
 			return false;
 		}
 
+#if defined(NOCT_USE_OPTIMIZER)
 		if (func->val.func.return_type >= 0) {
 			proven = lir_expr_proven_type(stmt->rhs, parent);
 			if (proven >= 0 && proven != func->val.func.return_type) {
@@ -2908,8 +2929,10 @@ lir_visit_stmt(
 					return false;
 			}
 		}
+#endif
 	}
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/* Materializes a proven primitive tag on the return slot if needed. */
 	if (is_return) {
 		proven_rhs = lir_expr_proven_type(stmt->rhs, parent);
@@ -2917,16 +2940,19 @@ lir_visit_stmt(
 		if (!ok)
 			return false;
 	}
+#endif
 
 	/* Stores RHS into a non-local target (symbol, subscript, raw store, dot). */
 	if (stmt->lhs != NULL && !is_lhs_local) {
 		if (stmt->lhs->type == HIR_EXPR_TERM) {
 			assert(stmt->lhs->val.term.term->type == HIR_TERM_SYMBOL);
 
+#if defined(NOCT_USE_OPTIMIZER)
 			proven_rhs = lir_expr_proven_type(stmt->rhs, parent);
 			ok = lir_put_materialize_type(rhs_tmpvar, proven_rhs);
 			if (!ok)
 				return false;
+#endif
 
 			ok = lir_put_opcode(OP_STORESYMBOL);
 			if (!ok)
@@ -2961,6 +2987,7 @@ lir_visit_stmt(
 			if (!ok)
 				return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 			proven_sub = lir_expr_proven_type(stmt->lhs->val.binary.expr[1], parent);
 			ok = lir_put_materialize_type(access_tmpvar, proven_sub);
 			if (!ok)
@@ -2970,6 +2997,7 @@ lir_visit_stmt(
 			ok = lir_put_materialize_type(rhs_tmpvar, proven_rhs);
 			if (!ok)
 				return false;
+#endif
 
 			/* Emits the array/dictionary element store. */
 			ok = lir_put_opcode(OP_STOREARRAY);
@@ -2990,7 +3018,9 @@ lir_visit_stmt(
 
 			lir_decrement_tmpvar(access_tmpvar);
 			lir_decrement_tmpvar(obj_tmpvar);
-		} else if (stmt->lhs->type == HIR_EXPR_PSTORE8 ||
+		}
+#if defined(NOCT_USE_OPTIMIZER)
+		else if (stmt->lhs->type == HIR_EXPR_PSTORE8 ||
 			   stmt->lhs->type == HIR_EXPR_PSTORE16 ||
 			   stmt->lhs->type == HIR_EXPR_PSTORE32 ||
 			   stmt->lhs->type == HIR_EXPR_PSTORE64 ||
@@ -3053,7 +3083,9 @@ lir_visit_stmt(
 
 			lir_decrement_tmpvar(access_tmpvar);
 			lir_decrement_tmpvar(obj_tmpvar);
-		} else if (stmt->lhs->type == HIR_EXPR_DOT) {
+		}
+#endif
+		else if (stmt->lhs->type == HIR_EXPR_DOT) {
 			assert(stmt->lhs->val.dot.obj != NULL);
 			assert(stmt->lhs->val.dot.symbol != NULL);
 
@@ -3066,10 +3098,12 @@ lir_visit_stmt(
 			if (!ok)
 				return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 			proven_rhs = lir_expr_proven_type(stmt->rhs, parent);
 			ok = lir_put_materialize_type(rhs_tmpvar, proven_rhs);
 			if (!ok)
 				return false;
+#endif
 
 			/* Emits the property store. */
 			ok = lir_put_opcode(OP_STOREDOT);
@@ -3201,39 +3235,7 @@ lir_visit_expr(
 	case HIR_EXPR_SHL:
 	case HIR_EXPR_SHR:
 	case HIR_EXPR_SUBSCR:
-	case HIR_EXPR_PLOAD8U:
-	case HIR_EXPR_PLOAD8S:
-	case HIR_EXPR_PLOAD16U:
-	case HIR_EXPR_PLOAD16S:
-	case HIR_EXPR_PLOAD32:
-	case HIR_EXPR_PLOAD64:
-	case HIR_EXPR_PLOADF32:
 		ok = lir_visit_binary_expr(dst_tmpvar, expr, block);
-		if (!ok)
-			return false;
-		break;
-	case HIR_EXPR_PGATHER32:
-		/*
-		 * Scalar remainder/fallback retains the ordinary checked
-		 * subscript semantics through the owner packed object.
-		 */
-		memset(&sub, 0, sizeof(sub));
-		sub.type = HIR_EXPR_SUBSCR;
-		sub.val.binary.expr[0] = expr->val.gather.packed;
-		sub.val.binary.expr[1] = expr->val.gather.index;
-		ok = lir_visit_binary_expr(dst_tmpvar, &sub, block);
-		if (!ok)
-			return false;
-		break;
-	case HIR_EXPR_PBASE:
-	case HIR_EXPR_PLEN:
-		ok = lir_visit_abce_unary_expr(dst_tmpvar, expr, block);
-		if (!ok)
-			return false;
-		break;
-	case HIR_EXPR_PCHECK:
-	case HIR_EXPR_TYPEIS:
-		ok = lir_visit_abce_typetest_expr(dst_tmpvar, expr, block);
 		if (!ok)
 			return false;
 		break;
@@ -3278,12 +3280,51 @@ lir_visit_expr(
 		if (!ok)
 			return false;
 		break;
+#if defined(NOCT_USE_OPTIMIZER)
+	case HIR_EXPR_PBASE:
+	case HIR_EXPR_PLEN:
+		ok = lir_visit_abce_unary_expr(dst_tmpvar, expr, block);
+		if (!ok)
+			return false;
+		break;
+	case HIR_EXPR_PCHECK:
+	case HIR_EXPR_TYPEIS:
+		ok = lir_visit_abce_typetest_expr(dst_tmpvar, expr, block);
+		if (!ok)
+			return false;
+		break;
+	case HIR_EXPR_PLOAD8U:
+	case HIR_EXPR_PLOAD8S:
+	case HIR_EXPR_PLOAD16U:
+	case HIR_EXPR_PLOAD16S:
+	case HIR_EXPR_PLOAD32:
+	case HIR_EXPR_PLOAD64:
+	case HIR_EXPR_PLOADF32:
+		ok = lir_visit_binary_expr(dst_tmpvar, expr, block);
+		if (!ok)
+			return false;
+		break;
+	case HIR_EXPR_PGATHER32:
+		/*
+		 * Scalar remainder/fallback retains the ordinary checked
+		 * subscript semantics through the owner packed object.
+		 */
+		memset(&sub, 0, sizeof(sub));
+		sub.type = HIR_EXPR_SUBSCR;
+		sub.val.binary.expr[0] = expr->val.gather.packed;
+		sub.val.binary.expr[1] = expr->val.gather.index;
+		ok = lir_visit_binary_expr(dst_tmpvar, &sub, block);
+		if (!ok)
+			return false;
+		break;
+#endif
 	default:
 		assert(NEVER_COME_HERE);
 		abort();
 		break;
 	}
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/*
 	 * Aggregate all definitions of a VM-frame slot.  A slot reused by
 	 * multiple compiler-temporary lifetimes remains fixed only when every
@@ -3291,6 +3332,7 @@ lir_visit_expr(
 	 */
 	proven_type = lir_expr_proven_type(expr, block);
 	lir_note_tmpvar_type(dst_tmpvar, proven_type);
+#endif
 
 	/* Succeeded: lowered the expression. */
 	return true;
@@ -3344,107 +3386,6 @@ lir_note_tmpvar_type(
 	}
 }
 
-/* Emits OP_MATERIALIZE_TYPE when a slot carries a proven primitive type. */
-static bool
-lir_put_materialize_type(
-	int tmpvar,
-	int type)
-{
-	bool ok;
-
-	if (lir_optimize_level < 1)
-		return true;
-
-	/* Only primitive numeric slots need tag materialization. */
-	if (type != NOCT_VALUE_INT &&
-	    type != NOCT_VALUE_LONG &&
-	    type != NOCT_VALUE_FLOAT &&
-	    type != NOCT_VALUE_DOUBLE)
-		return true;
-
-	/* Writes the materialize-type instruction and operands. */
-	ok = lir_put_opcode(OP_MATERIALIZE_TYPE);
-	if (!ok)
-		return false;
-
-	ok = lir_put_tmpvar((uint16_t)tmpvar);
-	if (!ok)
-		return false;
-
-	ok = lir_put_imm8((uint8_t)type);
-	if (!ok)
-		return false;
-
-	materialize_emit_count++;
-
-	/* Succeeded: emitted type materialization. */
-	return true;
-}
-
-/*
- * Prepends OP_TMPVAR_TYPE metadata before the lowered bytecode body.
- *
- * OP_TMPVAR_TYPE is metadata and therefore may be prepended after the body
- * has established the complete slot-type meet.  Relocation offsets and
- * targets are adjusted by patch_block_address(prefix).
- */
-static bool
-lir_prepend_tmpvar_types(
-	uint32_t *prefix)
-{
-	uint32_t i;
-	uint32_t count;
-	uint32_t p;
-	uint8_t type_byte;
-
-	/* Counts how many frame slots require a type-metadata prefix entry. */
-	count = 0;
-	for (i = 0; i < tmpvar_count; i++) {
-		if (tmpvar_type_state[i] == LIR_TMP_TYPE_FIXED ||
-		    i >= tmpvar_local_count)
-			count++;
-	}
-
-	*prefix = count * 4;
-	if (*prefix == 0)
-		return true;
-
-	if (bytecode_top > BYTECODE_BUF_SIZE - *prefix) {
-		lir_fatal(N_TR("Bytecode is too large."));
-		return false;
-	}
-
-	/* Shifts the lowered body forward to make room for the prefix. */
-	memmove(bytecode + *prefix, bytecode, bytecode_top);
-	bytecode_top += *prefix;
-
-	/* Writes one 4-byte OP_TMPVAR_TYPE record per selected slot. */
-	p = 0;
-	for (i = 0; i < tmpvar_count; i++) {
-		if (tmpvar_type_state[i] != LIR_TMP_TYPE_FIXED &&
-		    i < tmpvar_local_count)
-			continue;
-
-		if (tmpvar_type_state[i] == LIR_TMP_TYPE_FIXED)
-			type_byte = (uint8_t)tmpvar_fixed_type[i];
-		else
-			type_byte = TMPVAR_TYPE_DYNAMIC;
-
-		if (i >= tmpvar_local_count)
-			type_byte |= TMPVAR_TYPE_COMPILER_TEMP;
-
-		bytecode[p++] = OP_TMPVAR_TYPE;
-		bytecode[p++] = (uint8_t)(i >> 8);
-		bytecode[p++] = (uint8_t)i;
-		bytecode[p++] = type_byte;
-	}
-
-	assert(p == *prefix);
-
-	/* Succeeded: prepended slot-type metadata. */
-	return true;
-}
-
 /* Lowers a unary negation or logical-not expression. */
 static bool
 lir_visit_unary_expr(
@@ -3468,10 +3409,12 @@ lir_visit_unary_expr(
 	if (!ok)
 		return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	proven_type = lir_expr_proven_type(expr->val.unary.expr, block);
 	ok = lir_put_materialize_type(opr_tmpvar, proven_type);
 	if (!ok)
 		return false;
+#endif
 
 	/* Emits the unary opcode for NEG or NOT. */
 	switch (expr->type) {
@@ -3593,10 +3536,12 @@ lir_visit_logical_expr(
 	if (!ok)
 		return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	proven_type = lir_expr_proven_type(expr->val.binary.expr[0], block);
 	ok = lir_put_materialize_type(cond_tmpvar, proven_type);
 	if (!ok)
 		return false;
+#endif
 
 	ok = lir_put_opcode(short_op);
 	if (!ok)
@@ -3616,10 +3561,12 @@ lir_visit_logical_expr(
 	if (!ok)
 		return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	proven_type = lir_expr_proven_type(expr->val.binary.expr[1], block);
 	ok = lir_put_materialize_type(cond_tmpvar, proven_type);
 	if (!ok)
 		return false;
+#endif
 
 	ok = lir_put_opcode(short_op);
 	if (!ok)
@@ -3691,446 +3638,6 @@ lir_visit_logical_expr(
 	return true;
 }
 
-/* Lowers an ABCE unary expression (PBASE or PLEN). */
-static bool
-lir_visit_abce_unary_expr(
-	int dst_tmpvar,
-	struct hir_expr *expr,
-	struct hir_block *block)
-{
-	int opr_tmpvar;
-	int opcode;
-	uint8_t base_id;
-	bool ok;
-
-	assert(expr != NULL);
-
-	/* Evaluates the packed-object operand into a scratch slot. */
-	ok = lir_increment_tmpvar(&opr_tmpvar);
-	if (!ok)
-		return false;
-
-	ok = lir_visit_expr(opr_tmpvar, expr->val.unary.expr, block);
-	if (!ok)
-		return false;
-
-	/* Emits OP_PBASE or OP_PLEN and its operands. */
-	opcode = (expr->type == HIR_EXPR_PBASE) ? OP_PBASE : OP_PLEN;
-	ok = lir_put_opcode((uint8_t)opcode);
-	if (!ok)
-		return false;
-
-	ok = lir_put_tmpvar((uint16_t)dst_tmpvar);
-	if (!ok)
-		return false;
-
-	ok = lir_put_tmpvar((uint16_t)opr_tmpvar);
-	if (!ok)
-		return false;
-
-	if (opcode == OP_PBASE) {
-		if (pbase_hint_next < 2) {
-			base_id = pbase_hint_next;
-			pbase_hint_next++;
-		} else {
-			base_id = 0xff;
-		}
-
-		ok = lir_put_imm8(base_id);
-		if (!ok)
-			return false;
-	}
-
-	lir_decrement_tmpvar(opr_tmpvar);
-
-	/* Succeeded: lowered the ABCE unary expression. */
-	return true;
-}
-
-/* Lowers an ABCE type-test expression (PCHECK or TYPEIS). */
-static bool
-lir_visit_abce_typetest_expr(
-	int dst_tmpvar,
-	struct hir_expr *expr,
-	struct hir_block *block)
-{
-	int opr_tmpvar;
-	int opcode;
-	int imm;
-	int proven_type;
-	bool ok;
-
-	assert(expr != NULL);
-	assert(expr->val.binary.expr[1]->type == HIR_EXPR_TERM);
-	assert(expr->val.binary.expr[1]->val.term.term->type == HIR_TERM_INT);
-
-	/* Evaluates the tested value expression into a scratch slot. */
-	ok = lir_increment_tmpvar(&opr_tmpvar);
-	if (!ok)
-		return false;
-
-	ok = lir_visit_expr(opr_tmpvar, expr->val.binary.expr[0], block);
-	if (!ok)
-		return false;
-
-	proven_type = lir_expr_proven_type(expr->val.binary.expr[0], block);
-	ok = lir_put_materialize_type(opr_tmpvar, proven_type);
-	if (!ok)
-		return false;
-
-	/* Emits OP_PCHECK or OP_TYPEIS with the constant type immediate. */
-	imm = expr->val.binary.expr[1]->val.term.term->val.i;
-	opcode = (expr->type == HIR_EXPR_PCHECK) ? OP_PCHECK : OP_TYPEIS;
-	ok = lir_put_opcode((uint8_t)opcode);
-	if (!ok)
-		return false;
-
-	ok = lir_put_tmpvar((uint16_t)dst_tmpvar);
-	if (!ok)
-		return false;
-
-	ok = lir_put_tmpvar((uint16_t)opr_tmpvar);
-	if (!ok)
-		return false;
-
-	ok = lir_put_imm8((uint8_t)imm);
-	if (!ok)
-		return false;
-
-	lir_decrement_tmpvar(opr_tmpvar);
-
-	/* Succeeded: lowered the ABCE type-test expression. */
-	return true;
-}
-
-/* Promotes two proven numeric types according to Noct arithmetic widening. */
-static int
-lir_promote_numeric_type(
-	int a,
-	int b)
-{
-	/* Rejects non-numeric or unknown operands. */
-	if ((a != TYPED_INT &&
-	     a != TYPED_LONG &&
-	     a != TYPED_FLOAT &&
-	     a != TYPED_DOUBLE) ||
-	    (b != TYPED_INT &&
-	     b != TYPED_LONG &&
-	     b != TYPED_FLOAT &&
-	     b != TYPED_DOUBLE))
-		return TYPED_UNKNOWN;
-
-	/* Widens to the widest numeric type present. */
-	if (a == TYPED_DOUBLE || b == TYPED_DOUBLE)
-		return TYPED_DOUBLE;
-	if (a == TYPED_FLOAT || b == TYPED_FLOAT)
-		return TYPED_FLOAT;
-	if (a == TYPED_LONG || b == TYPED_LONG)
-		return TYPED_LONG;
-	if (a == TYPED_INT && b == TYPED_INT)
-		return TYPED_INT;
-
-	/* Reports an unknown promoted type. */
-	return TYPED_UNKNOWN;
-}
-
-/* Returns the proven runtime tag for a symbol reference, or TYPED_UNKNOWN. */
-static int
-lir_symbol_proven_type(
-	const char *symbol,
-	struct hir_block *block)
-{
-	struct hir_block *func;
-	struct hir_block *b;
-	struct hir_local *local;
-	bool in_region;
-
-	/*
-	 * Stage A: an enclosing ABCE fast loop proves int for every
-	 * local/param read under it (globals cannot appear there, but
-	 * the local-list check below keeps this safe regardless).
-	 */
-	in_region = false;
-	b = block;
-	while (b != NULL && b->type != HIR_BLOCK_FUNC) {
-		if (b->type == HIR_BLOCK_FOR && b->val.for_.typed_int_region)
-			in_region = true;
-
-		b = b->parent;
-	}
-
-	if (b == NULL)
-		return TYPED_UNKNOWN;
-
-	func = b;
-
-	/* Globals prove nothing. */
-	local = func->val.func.local;
-	while (local != NULL) {
-		if (strcmp(local->symbol, symbol) == 0)
-			break;
-
-		local = local->next;
-	}
-
-	if (local == NULL)
-		return TYPED_UNKNOWN;
-	if (in_region)
-		return TYPED_INT;
-
-	/*
-	 * Stage B lattice proof (rule 5b), computed by
-	 * hir_opt_typed_func().  This subsumes the plain "annotated
-	 * parameter" rule 5a: the lattice seeds parameters from their
-	 * (CHECKTYPE-backed) annotations and then meets every body
-	 * assignment in, so a reassigned parameter correctly loses
-	 * its proof -- consulting the annotation directly here would
-	 * be unsound (found in review: "func f(a: int) { a = 1.5;
-	 * ... }" changes a's runtime tag after the entry check).
-	 * Without the optimizer, proven_type stays -1 and no typed op
-	 * is ever emitted.
-	 */
-	if (local->proven_type == NOCT_VALUE_INT)
-		return TYPED_INT;
-	if (local->proven_type == NOCT_VALUE_LONG)
-		return TYPED_LONG;
-	if (local->proven_type == NOCT_VALUE_FLOAT)
-		return TYPED_FLOAT;
-	if (local->proven_type == NOCT_VALUE_DOUBLE)
-		return TYPED_DOUBLE;
-
-	/* Reports that the symbol has no proven primitive tag. */
-	return TYPED_UNKNOWN;
-}
-
-/* Returns the proven runtime tag of an HIR expression, or TYPED_UNKNOWN. */
-static int
-lir_expr_proven_type(
-	struct hir_expr *expr,
-	struct hir_block *block)
-{
-	int a;
-	int b;
-	int intrinsic;
-
-	/* Classifies the expression's proven runtime tag by node kind. */
-	switch (expr->type) {
-	case HIR_EXPR_TERM:
-		switch (expr->val.term.term->type) {
-		case HIR_TERM_INT:
-			return TYPED_INT;
-		case HIR_TERM_LONG:
-			return NOCT_VALUE_LONG;
-		case HIR_TERM_FLOAT:
-			return TYPED_FLOAT;
-		case HIR_TERM_DOUBLE:
-			return NOCT_VALUE_DOUBLE;
-		case HIR_TERM_STRING:
-			return NOCT_VALUE_STRING;
-		case HIR_TERM_EMPTY_ARRAY:
-			return NOCT_VALUE_ARRAY;
-		case HIR_TERM_EMPTY_DICT:
-			return NOCT_VALUE_DICT;
-		case HIR_TERM_SYMBOL:
-			return lir_symbol_proven_type(expr->val.term.term->val.symbol, block);
-		default:
-			return TYPED_UNKNOWN;
-		}
-	case HIR_EXPR_PAR:
-		return lir_expr_proven_type(expr->val.unary.expr, block);
-	case HIR_EXPR_NEG:
-		return lir_expr_proven_type(expr->val.unary.expr, block);
-	case HIR_EXPR_NOT:
-		a = lir_expr_proven_type(expr->val.unary.expr, block);
-		if (a == TYPED_UNKNOWN)
-			return TYPED_UNKNOWN;
-
-		return TYPED_INT;
-	case HIR_EXPR_CAPTURE:
-		return lir_expr_proven_type(expr->val.capture.expr, block);
-	case HIR_EXPR_PLUS:
-	case HIR_EXPR_MINUS:
-	case HIR_EXPR_MUL:
-	case HIR_EXPR_DIV:
-		a = lir_expr_proven_type(expr->val.binary.expr[0], block);
-		b = lir_expr_proven_type(expr->val.binary.expr[1], block);
-		return lir_promote_numeric_type(a, b);
-	case HIR_EXPR_MOD:
-	case HIR_EXPR_AND:
-	case HIR_EXPR_OR:
-	case HIR_EXPR_XOR:
-	case HIR_EXPR_SHL:
-	case HIR_EXPR_SHR:
-		a = lir_expr_proven_type(expr->val.binary.expr[0], block);
-		b = lir_expr_proven_type(expr->val.binary.expr[1], block);
-		if ((a == TYPED_INT || a == TYPED_LONG) &&
-		    (b == TYPED_INT || b == TYPED_LONG)) {
-			if (a == TYPED_LONG || b == TYPED_LONG)
-				return TYPED_LONG;
-
-			return TYPED_INT;
-		}
-
-		return TYPED_UNKNOWN;
-	case HIR_EXPR_LT:
-	case HIR_EXPR_LTE:
-	case HIR_EXPR_GT:
-	case HIR_EXPR_GTE:
-	case HIR_EXPR_EQ:
-	case HIR_EXPR_NEQ:
-		/*
-		 * Comparisons yield an int 0/1 when they yield at all;
-		 * conservatively require proven operands (rule 3).
-		 */
-		a = lir_expr_proven_type(expr->val.binary.expr[0], block);
-		b = lir_expr_proven_type(expr->val.binary.expr[1], block);
-		if (a != TYPED_UNKNOWN && b != TYPED_UNKNOWN)
-			return TYPED_INT;
-
-		return TYPED_UNKNOWN;
-	case HIR_EXPR_PLOAD8U:
-	case HIR_EXPR_PLOAD8S:
-	case HIR_EXPR_PLOAD16U:
-	case HIR_EXPR_PLOAD16S:
-	case HIR_EXPR_PLOAD32:
-	case HIR_EXPR_PLEN:
-	case HIR_EXPR_PCHECK:
-	case HIR_EXPR_TYPEIS:
-		return TYPED_INT;
-	case HIR_EXPR_PLOADF32:
-		return TYPED_FLOAT;
-	case HIR_EXPR_PLOAD64:
-	case HIR_EXPR_PBASE:
-		return TYPED_LONG;
-	case HIR_EXPR_CALL:
-		intrinsic = hir_get_intrinsic_call(expr);
-		switch (intrinsic) {
-		case HIR_INTRINSIC_INT_FROM:
-			return TYPED_INT;
-		case HIR_INTRINSIC_FLOAT_FROM:
-			return TYPED_FLOAT;
-		default:
-			return TYPED_UNKNOWN;
-		}
-	case HIR_EXPR_ARRAY:
-		return NOCT_VALUE_ARRAY;
-	case HIR_EXPR_DICT:
-		return NOCT_VALUE_DICT;
-	default:
-		return TYPED_UNKNOWN;
-	}
-}
-
-/*
- * Selects a typed opcode for a binary expression, or returns -1 for generic.
- * Never called for SHL/SHR (handled inline in lir_visit_binary_expr).
- */
-static int
-lir_typed_binary_opcode(
-	struct hir_expr *expr,
-	struct hir_block *block)
-{
-	int a;
-	int b;
-	struct hir_expr *rhs;
-
-	if (lir_optimize_level < 1 || typed_disabled)
-		return -1;
-
-	/* Filters to operators that have typed bytecode forms. */
-	switch (expr->type) {
-	case HIR_EXPR_PLUS:
-	case HIR_EXPR_MINUS:
-	case HIR_EXPR_MUL:
-	case HIR_EXPR_DIV:
-	case HIR_EXPR_MOD:
-	case HIR_EXPR_AND:
-	case HIR_EXPR_OR:
-	case HIR_EXPR_XOR:
-	case HIR_EXPR_LT:
-	case HIR_EXPR_LTE:
-	case HIR_EXPR_GT:
-	case HIR_EXPR_GTE:
-		break;
-	default:
-		return -1;
-	}
-
-	/* Queries proven operand types before selecting an opcode. */
-	a = lir_expr_proven_type(expr->val.binary.expr[0], block);
-	b = lir_expr_proven_type(expr->val.binary.expr[1], block);
-
-	if (a == TYPED_INT && b == TYPED_INT) {
-		/* Selects the proven-int binary opcode. */
-		switch (expr->type) {
-		case HIR_EXPR_PLUS:
-			return OP_IADD;
-		case HIR_EXPR_MINUS:
-			return OP_ISUB;
-		case HIR_EXPR_MUL:
-			return OP_IMUL;
-		case HIR_EXPR_DIV:
-		case HIR_EXPR_MOD:
-			/*
-			 * Keep statically error-free literal divisions on the
-			 * unchecked fast path.  All other proven-int divisions
-			 * use the checked typed op rather than generic dispatch.
-			 */
-			rhs = expr->val.binary.expr[1];
-			if (rhs->type == HIR_EXPR_TERM &&
-			    rhs->val.term.term->type == HIR_TERM_INT &&
-			    rhs->val.term.term->val.i != 0 &&
-			    rhs->val.term.term->val.i != -1)
-				return expr->type == HIR_EXPR_DIV ? OP_IDIV : OP_IMOD;
-
-			return expr->type == HIR_EXPR_DIV ? OP_IDIV_CHECKED : OP_IMOD_CHECKED;
-		case HIR_EXPR_AND:
-			return OP_IAND;
-		case HIR_EXPR_OR:
-			return OP_IOR;
-		case HIR_EXPR_XOR:
-			return OP_IXOR;
-		case HIR_EXPR_LT:
-			return OP_ILT;
-		case HIR_EXPR_LTE:
-			return OP_ILTE;
-		case HIR_EXPR_GT:
-			return OP_IGT;
-		case HIR_EXPR_GTE:
-			return OP_IGTE;
-		default:
-			return -1;
-		}
-	}
-
-	if (a == TYPED_FLOAT && b == TYPED_FLOAT) {
-		/* Selects the proven-float binary opcode. */
-		switch (expr->type) {
-		case HIR_EXPR_PLUS:
-			return OP_FADD;
-		case HIR_EXPR_MINUS:
-			return OP_FSUB;
-		case HIR_EXPR_MUL:
-			return OP_FMUL;
-		case HIR_EXPR_DIV:
-			return OP_FDIV;
-		case HIR_EXPR_LT:
-			return OP_FLT;
-		case HIR_EXPR_LTE:
-			return OP_FLTE;
-		case HIR_EXPR_GT:
-			return OP_FGT;
-		case HIR_EXPR_GTE:
-			return OP_FGTE;
-		default:
-			return -1;
-		}
-	}
-
-	/* Falls back to generic dispatch when operands are not matching int/float. */
-	return -1;
-}
-
 /* Lowers a binary expression into typed or generic LIR bytecode. */
 static bool
 lir_visit_binary_expr(
@@ -4152,6 +3659,7 @@ lir_visit_binary_expr(
 
 	typed_op = false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/*
 	 * Typed shifts (design 07): different operand shape -- the
 	 * shift count is a compile-time immediate in operand 3, so the
@@ -4206,6 +3714,7 @@ lir_visit_binary_expr(
 			}
 		}
 	}
+#endif
 
 	/* Evaluates operand 1 into a scratch slot. */
 	ok = lir_increment_tmpvar(&opr1_tmpvar);
@@ -4225,6 +3734,7 @@ lir_visit_binary_expr(
 	if (!ok)
 		return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/*
 	 * Typed arithmetic (design 07): same operand shape as the
 	 * generic ops, so only the opcode differs.
@@ -4243,6 +3753,7 @@ lir_visit_binary_expr(
 
 		goto put;
 	}
+#endif
 
 	/* Counts binary sites that fell back to generic dispatch. */
 	switch (expr->type) {
@@ -4322,6 +3833,7 @@ lir_visit_binary_expr(
 	case HIR_EXPR_SUBSCR:
 		opcode = OP_LOADARRAY;
 		break;
+#if defined(NOCT_USE_OPTIMIZER)
 	case HIR_EXPR_PLOAD8U:
 		opcode = OP_PLOAD8U;
 		break;
@@ -4343,6 +3855,7 @@ lir_visit_binary_expr(
 	case HIR_EXPR_PLOADF32:
 		opcode = OP_PLOADF32;
 		break;
+#endif
 	default:
 		opcode = -1;
 		assert(NEVER_COME_HERE);
@@ -4350,6 +3863,8 @@ lir_visit_binary_expr(
 	}
 
 put:
+
+#if defined(NOCT_USE_OPTIMIZER)
 	/* Materializes operand tags before generic binary instructions. */
 	if (!typed_op) {
 		proven1 = lir_expr_proven_type(expr->val.binary.expr[0], block);
@@ -4362,6 +3877,7 @@ put:
 		if (!ok)
 			return false;
 	}
+#endif
 
 	/* Emits the selected binary opcode and its three slot operands. */
 	ok = lir_put_opcode((uint8_t)opcode);
@@ -4518,6 +4034,7 @@ lir_visit_call_expr(
 			return false;
 	}
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/* Materializes proven primitive tags for all call arguments. */
 	for (i = 0; i < (int)arg_count; i++) {
 		proven_type = lir_expr_proven_type(expr->val.call.arg[i], block);
@@ -4525,6 +4042,7 @@ lir_visit_call_expr(
 		if (!ok)
 			return false;
 	}
+#endif
 
 	/* Emits OP_CALL with destination, callee, count, and argument slots. */
 	ok = lir_put_opcode(OP_CALL);
@@ -4623,6 +4141,7 @@ lir_visit_thiscall_expr(
 			return false;
 	}
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/* Materializes proven primitive tags for all method arguments. */
 	for (i = 0; i < arg_count; i++) {
 		proven_type = lir_expr_proven_type(expr->val.thiscall.arg[i], block);
@@ -4630,6 +4149,7 @@ lir_visit_thiscall_expr(
 		if (!ok)
 			return false;
 	}
+#endif
 
 	/* Emits OP_THISCALL with destination, receiver, callee, and args. */
 	ok = lir_put_opcode(OP_THISCALL);
@@ -4738,6 +4258,7 @@ lir_visit_array_expr(
 		if (!ok)
 			return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 		ok = lir_put_materialize_type(index_tmpvar, NOCT_VALUE_INT);
 		if (!ok)
 			return false;
@@ -4746,6 +4267,7 @@ lir_visit_array_expr(
 		ok = lir_put_materialize_type(elem_tmpvar, proven_type);
 		if (!ok)
 			return false;
+#endif
 
 		ok = lir_put_opcode(OP_STOREARRAY);
 		if (!ok)
@@ -4862,10 +4384,12 @@ lir_visit_dict_expr(
 		if (!ok)
 			return false;
 
+#if defined(NOCT_USE_OPTIMIZER)
 		proven_type = lir_expr_proven_type(expr->val.dict.value[i], block);
 		ok = lir_put_materialize_type(value_tmpvar, proven_type);
 		if (!ok)
 			return false;
+#endif
 
 		ok = lir_put_opcode(OP_STOREARRAY);
 		if (!ok)
@@ -5372,47 +4896,6 @@ lir_root_func(
 	return block;
 }
 
-/* Emits a runtime return-type check on slot 0 when required. */
-static bool
-lir_emit_return_check(
-	struct hir_block *block)
-{
-	struct hir_block *func;
-	int code;
-	bool ok;
-
-	func = lir_root_func(block);
-	assert(func != NULL);
-
-	/* Skips return checks when optimization is below -O2 and not __fast. */
-	if (lir_optimize_level < 2 && !func->val.func.is_fast)
-		return true;
-	if (func->val.func.return_type < 0)
-		return true;
-
-	/* Encodes and emits OP_CHECKTYPE for return slot 0. */
-	code = lir_typecheck_code(func->val.func.return_type,
-				  func->val.func.return_packed_type,
-				  false,
-				  true,
-				  false);
-
-	ok = lir_put_opcode(OP_CHECKTYPE);
-	if (!ok)
-		return false;
-
-	ok = lir_put_tmpvar(0);
-	if (!ok)
-		return false;
-
-	ok = lir_put_imm8((uint8_t)code);
-	if (!ok)
-		return false;
-
-	/* Succeeded: emitted the return type check. */
-	return true;
-}
-
 /* Allocates the next scratch temporary slot from the frame stack. */
 static bool
 lir_increment_tmpvar(
@@ -5465,6 +4948,7 @@ lir_put_opcode(
 {
 	bool ok;
 
+#if defined(NOCT_USE_OPTIMIZER)
 	/* Tracks whether the function uses vector or FMA instructions. */
 	if ((opcode >= OP_VLOADI32X4 && opcode <= OP_VCVTF32I32X4) ||
 	    opcode == OP_VORI32X4I ||
@@ -5482,6 +4966,7 @@ lir_put_opcode(
 		has_vector_ops = true;
 	if (opcode == OP_VFMAF32X4)
 		has_fma_ops = true;
+#endif
 
 	/* Writes the opcode byte into the bytecode buffer. */
 	ok = lir_put_u8(opcode);
@@ -5839,6 +5324,597 @@ lir_free_func_body(
 	noct_free(func);
 }
 
+/*
+ * Type Optimizer
+ */
+#if defined(NOCT_USE_OPTIMIZER)
+
+/* Emits OP_MATERIALIZE_TYPE when a slot carries a proven primitive type. */
+static bool
+lir_put_materialize_type(
+	int tmpvar,
+	int type)
+{
+	bool ok;
+
+	if (lir_optimize_level < 1)
+		return true;
+
+	/* Only primitive numeric slots need tag materialization. */
+	if (type != NOCT_VALUE_INT &&
+	    type != NOCT_VALUE_LONG &&
+	    type != NOCT_VALUE_FLOAT &&
+	    type != NOCT_VALUE_DOUBLE)
+		return true;
+
+	/* Writes the materialize-type instruction and operands. */
+	ok = lir_put_opcode(OP_MATERIALIZE_TYPE);
+	if (!ok)
+		return false;
+
+	ok = lir_put_tmpvar((uint16_t)tmpvar);
+	if (!ok)
+		return false;
+
+	ok = lir_put_imm8((uint8_t)type);
+	if (!ok)
+		return false;
+
+	materialize_emit_count++;
+
+	/* Succeeded: emitted type materialization. */
+	return true;
+}
+
+/*
+ * Prepends OP_TMPVAR_TYPE metadata before the lowered bytecode body.
+ *
+ * OP_TMPVAR_TYPE is metadata and therefore may be prepended after the body
+ * has established the complete slot-type meet.  Relocation offsets and
+ * targets are adjusted by patch_block_address(prefix).
+ */
+static bool
+lir_prepend_tmpvar_types(
+	uint32_t *prefix)
+{
+	uint32_t i;
+	uint32_t count;
+	uint32_t p;
+	uint8_t type_byte;
+
+	/* Counts how many frame slots require a type-metadata prefix entry. */
+	count = 0;
+	for (i = 0; i < tmpvar_count; i++) {
+		if (tmpvar_type_state[i] == LIR_TMP_TYPE_FIXED ||
+		    i >= tmpvar_local_count)
+			count++;
+	}
+
+	*prefix = count * 4;
+	if (*prefix == 0)
+		return true;
+
+	if (bytecode_top > BYTECODE_BUF_SIZE - *prefix) {
+		lir_fatal(N_TR("Bytecode is too large."));
+		return false;
+	}
+
+	/* Shifts the lowered body forward to make room for the prefix. */
+	memmove(bytecode + *prefix, bytecode, bytecode_top);
+	bytecode_top += *prefix;
+
+	/* Writes one 4-byte OP_TMPVAR_TYPE record per selected slot. */
+	p = 0;
+	for (i = 0; i < tmpvar_count; i++) {
+		if (tmpvar_type_state[i] != LIR_TMP_TYPE_FIXED &&
+		    i < tmpvar_local_count)
+			continue;
+
+		if (tmpvar_type_state[i] == LIR_TMP_TYPE_FIXED)
+			type_byte = (uint8_t)tmpvar_fixed_type[i];
+		else
+			type_byte = TMPVAR_TYPE_DYNAMIC;
+
+		if (i >= tmpvar_local_count)
+			type_byte |= TMPVAR_TYPE_COMPILER_TEMP;
+
+		bytecode[p++] = OP_TMPVAR_TYPE;
+		bytecode[p++] = (uint8_t)(i >> 8);
+		bytecode[p++] = (uint8_t)i;
+		bytecode[p++] = type_byte;
+	}
+
+	assert(p == *prefix);
+
+	/* Succeeded: prepended slot-type metadata. */
+	return true;
+}
+
+/* Lowers an ABCE unary expression (PBASE or PLEN). */
+static bool
+lir_visit_abce_unary_expr(
+	int dst_tmpvar,
+	struct hir_expr *expr,
+	struct hir_block *block)
+{
+	int opr_tmpvar;
+	int opcode;
+	uint8_t base_id;
+	bool ok;
+
+	assert(expr != NULL);
+
+	/* Evaluates the packed-object operand into a scratch slot. */
+	ok = lir_increment_tmpvar(&opr_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = lir_visit_expr(opr_tmpvar, expr->val.unary.expr, block);
+	if (!ok)
+		return false;
+
+	/* Emits OP_PBASE or OP_PLEN and its operands. */
+	opcode = (expr->type == HIR_EXPR_PBASE) ? OP_PBASE : OP_PLEN;
+	ok = lir_put_opcode((uint8_t)opcode);
+	if (!ok)
+		return false;
+
+	ok = lir_put_tmpvar((uint16_t)dst_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = lir_put_tmpvar((uint16_t)opr_tmpvar);
+	if (!ok)
+		return false;
+
+	if (opcode == OP_PBASE) {
+		if (pbase_hint_next < 2) {
+			base_id = pbase_hint_next;
+			pbase_hint_next++;
+		} else {
+			base_id = 0xff;
+		}
+
+		ok = lir_put_imm8(base_id);
+		if (!ok)
+			return false;
+	}
+
+	lir_decrement_tmpvar(opr_tmpvar);
+
+	/* Succeeded: lowered the ABCE unary expression. */
+	return true;
+}
+
+/* Lowers an ABCE type-test expression (PCHECK or TYPEIS). */
+static bool
+lir_visit_abce_typetest_expr(
+	int dst_tmpvar,
+	struct hir_expr *expr,
+	struct hir_block *block)
+{
+	int opr_tmpvar;
+	int opcode;
+	int imm;
+	int proven_type;
+	bool ok;
+
+	assert(expr != NULL);
+	assert(expr->val.binary.expr[1]->type == HIR_EXPR_TERM);
+	assert(expr->val.binary.expr[1]->val.term.term->type == HIR_TERM_INT);
+
+	/* Evaluates the tested value expression into a scratch slot. */
+	ok = lir_increment_tmpvar(&opr_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = lir_visit_expr(opr_tmpvar, expr->val.binary.expr[0], block);
+	if (!ok)
+		return false;
+
+	proven_type = lir_expr_proven_type(expr->val.binary.expr[0], block);
+	ok = lir_put_materialize_type(opr_tmpvar, proven_type);
+	if (!ok)
+		return false;
+
+	/* Emits OP_PCHECK or OP_TYPEIS with the constant type immediate. */
+	imm = expr->val.binary.expr[1]->val.term.term->val.i;
+	opcode = (expr->type == HIR_EXPR_PCHECK) ? OP_PCHECK : OP_TYPEIS;
+	ok = lir_put_opcode((uint8_t)opcode);
+	if (!ok)
+		return false;
+
+	ok = lir_put_tmpvar((uint16_t)dst_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = lir_put_tmpvar((uint16_t)opr_tmpvar);
+	if (!ok)
+		return false;
+
+	ok = lir_put_imm8((uint8_t)imm);
+	if (!ok)
+		return false;
+
+	lir_decrement_tmpvar(opr_tmpvar);
+
+	/* Succeeded: lowered the ABCE type-test expression. */
+	return true;
+}
+
+/* Promotes two proven numeric types according to Noct arithmetic widening. */
+static int
+lir_promote_numeric_type(
+	int a,
+	int b)
+{
+	/* Rejects non-numeric or unknown operands. */
+	if ((a != TYPED_INT &&
+	     a != TYPED_LONG &&
+	     a != TYPED_FLOAT &&
+	     a != TYPED_DOUBLE) ||
+	    (b != TYPED_INT &&
+	     b != TYPED_LONG &&
+	     b != TYPED_FLOAT &&
+	     b != TYPED_DOUBLE))
+		return TYPED_UNKNOWN;
+
+	/* Widens to the widest numeric type present. */
+	if (a == TYPED_DOUBLE || b == TYPED_DOUBLE)
+		return TYPED_DOUBLE;
+	if (a == TYPED_FLOAT || b == TYPED_FLOAT)
+		return TYPED_FLOAT;
+	if (a == TYPED_LONG || b == TYPED_LONG)
+		return TYPED_LONG;
+	if (a == TYPED_INT && b == TYPED_INT)
+		return TYPED_INT;
+
+	/* Reports an unknown promoted type. */
+	return TYPED_UNKNOWN;
+}
+
+/* Returns the proven runtime tag for a symbol reference, or TYPED_UNKNOWN. */
+static int
+lir_symbol_proven_type(
+	const char *symbol,
+	struct hir_block *block)
+{
+	struct hir_block *func;
+	struct hir_block *b;
+	struct hir_local *local;
+	bool in_region;
+
+	/*
+	 * Stage A: an enclosing ABCE fast loop proves int for every
+	 * local/param read under it (globals cannot appear there, but
+	 * the local-list check below keeps this safe regardless).
+	 */
+	in_region = false;
+	b = block;
+	while (b != NULL && b->type != HIR_BLOCK_FUNC) {
+		if (b->type == HIR_BLOCK_FOR && b->val.for_.typed_int_region)
+			in_region = true;
+
+		b = b->parent;
+	}
+
+	if (b == NULL)
+		return TYPED_UNKNOWN;
+
+	func = b;
+
+	/* Globals prove nothing. */
+	local = func->val.func.local;
+	while (local != NULL) {
+		if (strcmp(local->symbol, symbol) == 0)
+			break;
+
+		local = local->next;
+	}
+
+	if (local == NULL)
+		return TYPED_UNKNOWN;
+	if (in_region)
+		return TYPED_INT;
+
+	/*
+	 * Stage B lattice proof (rule 5b), computed by
+	 * hir_opt_typed_func().  This subsumes the plain "annotated
+	 * parameter" rule 5a: the lattice seeds parameters from their
+	 * (CHECKTYPE-backed) annotations and then meets every body
+	 * assignment in, so a reassigned parameter correctly loses
+	 * its proof -- consulting the annotation directly here would
+	 * be unsound (found in review: "func f(a: int) { a = 1.5;
+	 * ... }" changes a's runtime tag after the entry check).
+	 * Without the optimizer, proven_type stays -1 and no typed op
+	 * is ever emitted.
+	 */
+	if (local->proven_type == NOCT_VALUE_INT)
+		return TYPED_INT;
+	if (local->proven_type == NOCT_VALUE_LONG)
+		return TYPED_LONG;
+	if (local->proven_type == NOCT_VALUE_FLOAT)
+		return TYPED_FLOAT;
+	if (local->proven_type == NOCT_VALUE_DOUBLE)
+		return TYPED_DOUBLE;
+
+	/* Reports that the symbol has no proven primitive tag. */
+	return TYPED_UNKNOWN;
+}
+
+/* Returns the proven runtime tag of an HIR expression, or TYPED_UNKNOWN. */
+static int
+lir_expr_proven_type(
+	struct hir_expr *expr,
+	struct hir_block *block)
+{
+	int a;
+	int b;
+	int intrinsic;
+
+	/* Classifies the expression's proven runtime tag by node kind. */
+	switch (expr->type) {
+	case HIR_EXPR_TERM:
+		switch (expr->val.term.term->type) {
+		case HIR_TERM_INT:
+			return TYPED_INT;
+		case HIR_TERM_LONG:
+			return NOCT_VALUE_LONG;
+		case HIR_TERM_FLOAT:
+			return TYPED_FLOAT;
+		case HIR_TERM_DOUBLE:
+			return NOCT_VALUE_DOUBLE;
+		case HIR_TERM_STRING:
+			return NOCT_VALUE_STRING;
+		case HIR_TERM_EMPTY_ARRAY:
+			return NOCT_VALUE_ARRAY;
+		case HIR_TERM_EMPTY_DICT:
+			return NOCT_VALUE_DICT;
+		case HIR_TERM_SYMBOL:
+			return lir_symbol_proven_type(expr->val.term.term->val.symbol, block);
+		default:
+			return TYPED_UNKNOWN;
+		}
+	case HIR_EXPR_PAR:
+		return lir_expr_proven_type(expr->val.unary.expr, block);
+	case HIR_EXPR_NEG:
+		return lir_expr_proven_type(expr->val.unary.expr, block);
+	case HIR_EXPR_NOT:
+		a = lir_expr_proven_type(expr->val.unary.expr, block);
+		if (a == TYPED_UNKNOWN)
+			return TYPED_UNKNOWN;
+
+		return TYPED_INT;
+	case HIR_EXPR_CAPTURE:
+		return lir_expr_proven_type(expr->val.capture.expr, block);
+	case HIR_EXPR_PLUS:
+	case HIR_EXPR_MINUS:
+	case HIR_EXPR_MUL:
+	case HIR_EXPR_DIV:
+		a = lir_expr_proven_type(expr->val.binary.expr[0], block);
+		b = lir_expr_proven_type(expr->val.binary.expr[1], block);
+		return lir_promote_numeric_type(a, b);
+	case HIR_EXPR_MOD:
+	case HIR_EXPR_AND:
+	case HIR_EXPR_OR:
+	case HIR_EXPR_XOR:
+	case HIR_EXPR_SHL:
+	case HIR_EXPR_SHR:
+		a = lir_expr_proven_type(expr->val.binary.expr[0], block);
+		b = lir_expr_proven_type(expr->val.binary.expr[1], block);
+		if ((a == TYPED_INT || a == TYPED_LONG) &&
+		    (b == TYPED_INT || b == TYPED_LONG)) {
+			if (a == TYPED_LONG || b == TYPED_LONG)
+				return TYPED_LONG;
+
+			return TYPED_INT;
+		}
+
+		return TYPED_UNKNOWN;
+	case HIR_EXPR_LT:
+	case HIR_EXPR_LTE:
+	case HIR_EXPR_GT:
+	case HIR_EXPR_GTE:
+	case HIR_EXPR_EQ:
+	case HIR_EXPR_NEQ:
+		/*
+		 * Comparisons yield an int 0/1 when they yield at all;
+		 * conservatively require proven operands (rule 3).
+		 */
+		a = lir_expr_proven_type(expr->val.binary.expr[0], block);
+		b = lir_expr_proven_type(expr->val.binary.expr[1], block);
+		if (a != TYPED_UNKNOWN && b != TYPED_UNKNOWN)
+			return TYPED_INT;
+
+		return TYPED_UNKNOWN;
+	case HIR_EXPR_PLOAD8U:
+	case HIR_EXPR_PLOAD8S:
+	case HIR_EXPR_PLOAD16U:
+	case HIR_EXPR_PLOAD16S:
+	case HIR_EXPR_PLOAD32:
+	case HIR_EXPR_PLEN:
+	case HIR_EXPR_PCHECK:
+	case HIR_EXPR_TYPEIS:
+		return TYPED_INT;
+	case HIR_EXPR_PLOADF32:
+		return TYPED_FLOAT;
+	case HIR_EXPR_PLOAD64:
+	case HIR_EXPR_PBASE:
+		return TYPED_LONG;
+	case HIR_EXPR_CALL:
+		intrinsic = hir_get_intrinsic_call(expr);
+		switch (intrinsic) {
+		case HIR_INTRINSIC_INT_FROM:
+			return TYPED_INT;
+		case HIR_INTRINSIC_FLOAT_FROM:
+			return TYPED_FLOAT;
+		default:
+			return TYPED_UNKNOWN;
+		}
+	case HIR_EXPR_ARRAY:
+		return NOCT_VALUE_ARRAY;
+	case HIR_EXPR_DICT:
+		return NOCT_VALUE_DICT;
+	default:
+		return TYPED_UNKNOWN;
+	}
+}
+
+/*
+ * Selects a typed opcode for a binary expression, or returns -1 for generic.
+ * Never called for SHL/SHR (handled inline in lir_visit_binary_expr).
+ */
+static int
+lir_typed_binary_opcode(
+	struct hir_expr *expr,
+	struct hir_block *block)
+{
+	int a;
+	int b;
+	struct hir_expr *rhs;
+
+	if (lir_optimize_level < 1 || typed_disabled)
+		return -1;
+
+	/* Filters to operators that have typed bytecode forms. */
+	switch (expr->type) {
+	case HIR_EXPR_PLUS:
+	case HIR_EXPR_MINUS:
+	case HIR_EXPR_MUL:
+	case HIR_EXPR_DIV:
+	case HIR_EXPR_MOD:
+	case HIR_EXPR_AND:
+	case HIR_EXPR_OR:
+	case HIR_EXPR_XOR:
+	case HIR_EXPR_LT:
+	case HIR_EXPR_LTE:
+	case HIR_EXPR_GT:
+	case HIR_EXPR_GTE:
+		break;
+	default:
+		return -1;
+	}
+
+	/* Queries proven operand types before selecting an opcode. */
+	a = lir_expr_proven_type(expr->val.binary.expr[0], block);
+	b = lir_expr_proven_type(expr->val.binary.expr[1], block);
+
+	if (a == TYPED_INT && b == TYPED_INT) {
+		/* Selects the proven-int binary opcode. */
+		switch (expr->type) {
+		case HIR_EXPR_PLUS:
+			return OP_IADD;
+		case HIR_EXPR_MINUS:
+			return OP_ISUB;
+		case HIR_EXPR_MUL:
+			return OP_IMUL;
+		case HIR_EXPR_DIV:
+		case HIR_EXPR_MOD:
+			/*
+			 * Keep statically error-free literal divisions on the
+			 * unchecked fast path.  All other proven-int divisions
+			 * use the checked typed op rather than generic dispatch.
+			 */
+			rhs = expr->val.binary.expr[1];
+			if (rhs->type == HIR_EXPR_TERM &&
+			    rhs->val.term.term->type == HIR_TERM_INT &&
+			    rhs->val.term.term->val.i != 0 &&
+			    rhs->val.term.term->val.i != -1)
+				return expr->type == HIR_EXPR_DIV ? OP_IDIV : OP_IMOD;
+
+			return expr->type == HIR_EXPR_DIV ? OP_IDIV_CHECKED : OP_IMOD_CHECKED;
+		case HIR_EXPR_AND:
+			return OP_IAND;
+		case HIR_EXPR_OR:
+			return OP_IOR;
+		case HIR_EXPR_XOR:
+			return OP_IXOR;
+		case HIR_EXPR_LT:
+			return OP_ILT;
+		case HIR_EXPR_LTE:
+			return OP_ILTE;
+		case HIR_EXPR_GT:
+			return OP_IGT;
+		case HIR_EXPR_GTE:
+			return OP_IGTE;
+		default:
+			return -1;
+		}
+	}
+
+	if (a == TYPED_FLOAT && b == TYPED_FLOAT) {
+		/* Selects the proven-float binary opcode. */
+		switch (expr->type) {
+		case HIR_EXPR_PLUS:
+			return OP_FADD;
+		case HIR_EXPR_MINUS:
+			return OP_FSUB;
+		case HIR_EXPR_MUL:
+			return OP_FMUL;
+		case HIR_EXPR_DIV:
+			return OP_FDIV;
+		case HIR_EXPR_LT:
+			return OP_FLT;
+		case HIR_EXPR_LTE:
+			return OP_FLTE;
+		case HIR_EXPR_GT:
+			return OP_FGT;
+		case HIR_EXPR_GTE:
+			return OP_FGTE;
+		default:
+			return -1;
+		}
+	}
+
+	/* Falls back to generic dispatch when operands are not matching int/float. */
+	return -1;
+}
+
+/* Emits a runtime return-type check on slot 0 when required. */
+static bool
+lir_emit_return_check(
+	struct hir_block *block)
+{
+	struct hir_block *func;
+	int code;
+	bool ok;
+
+	func = lir_root_func(block);
+	assert(func != NULL);
+
+	/* Skips return checks when optimization is below -O2 and not __fast. */
+	if (lir_optimize_level < 2 && !func->val.func.is_fast)
+		return true;
+	if (func->val.func.return_type < 0)
+		return true;
+
+	/* Encodes and emits OP_CHECKTYPE for return slot 0. */
+	code = lir_typecheck_code(func->val.func.return_type,
+				  func->val.func.return_packed_type,
+				  false,
+				  true,
+				  false);
+
+	ok = lir_put_opcode(OP_CHECKTYPE);
+	if (!ok)
+		return false;
+
+	ok = lir_put_tmpvar(0);
+	if (!ok)
+		return false;
+
+	ok = lir_put_imm8((uint8_t)code);
+	if (!ok)
+		return false;
+
+	/* Succeeded: emitted the return type check. */
+	return true;
+}
+#endif
+
+/*
+ * SIMD Optimizer
+ */
 #ifdef NOCT_USE_OPTIMIZER
 
 /* Looks up the proven type of a local symbol in the enclosing function. */

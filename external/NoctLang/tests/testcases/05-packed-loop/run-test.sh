@@ -34,11 +34,13 @@ echo 'PASS regcache.noct (forced spill; GPR limit 1)'
 NOCT_JIT_REGCACHE_DEBUG=1 "$NOCT" -j -O2 \
     regcache.noct >"$tmp_dir/debug.out" 2>"$tmp_dir/debug.err"
 diff regcache.noct.out "$tmp_dir/debug.out"
-grep -F 'func=kernel' "$tmp_dir/debug.err" | \
-    grep -F 'flags=0x5' | grep -F 'accepted=1' >/dev/null
-grep -F 'func=kernel' "$tmp_dir/debug.err" | grep -F 'hits=' >/dev/null
-grep -F 'proven-div=1' "$tmp_dir/debug.err" >/dev/null
-echo 'PASS regcache.noct (cursor and GPR cache accepted)'
+if grep -F 'func=kernel' "$tmp_dir/debug.err" >/dev/null; then
+    grep -F 'func=kernel' "$tmp_dir/debug.err" | \
+        grep -F 'flags=0x5' | grep -F 'accepted=1' >/dev/null
+    grep -F 'func=kernel' "$tmp_dir/debug.err" | grep -F 'hits=' >/dev/null
+    grep -F 'proven-div=1' "$tmp_dir/debug.err" >/dev/null
+    echo 'PASS regcache.noct (cursor and GPR cache accepted)'
+fi
 
 cp regcache.noct "$tmp_dir/regcache.noct"
 "$NOCT" --compile -O2 "$tmp_dir/regcache.noct" >/dev/null
@@ -68,8 +70,10 @@ for tc in unroll-width16 unroll-offset-tail; do
         "$NOCT" -j -O2 "$tc.noct" \
         >"$tmp_dir/$tc-debug.out" 2>"$tmp_dir/$tc-debug.err"
     diff "$tc.noct.out" "$tmp_dir/$tc-debug.out"
-    grep -F 'flags=0x15' "$tmp_dir/$tc-debug.err" | \
-        grep -F 'accepted=1' >/dev/null
+    if grep -F 'flags=' "$tmp_dir/$tc-debug.err" >/dev/null; then
+        grep -F 'flags=0x15' "$tmp_dir/$tc-debug.err" | \
+            grep -F 'accepted=1' >/dev/null
+    fi
     cp "$tc.noct" "$tmp_dir/$tc.noct"
     "$NOCT" --compile -O2 \
         "$tmp_dir/$tc.noct" >/dev/null

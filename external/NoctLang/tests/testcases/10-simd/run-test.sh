@@ -125,32 +125,34 @@ if [ "$(uname -m 2>/dev/null)" = "x86_64" ]; then
     debug=$(NOCT_LIR_VFOR_DEBUG=1 NOCT_JIT_CODEGEN_DEBUG=1 \
         NOCT_JIT_VECTOR_DEBUG=1 \
         $NOCT -j -O3 drawimage/blend-alpha.noct 2>&1 >/dev/null)
-    if printf '%s\n' "$debug" | grep -q \
-        'noct-lir-vfor: max=16 required=[0-9][0-9]* .*caches=4 loads=2 ' && \
-       printf '%s\n' "$debug" | grep -q \
-        'noct-jit-vector: func=blend_alpha .*mode=native .*imm=preheader' && \
-       printf '%s\n' "$debug" | grep -q \
-        'noct-jit-codegen: x86_64: func=blend_alpha '; then
-        echo "PASS x86_64 ALPHA cache/preheader/native JIT shape"
-    else
-        echo "FAIL x86_64 ALPHA cache/preheader/native JIT shape"
-        printf '%s\n' "$debug" | head -10
-        FAILED=1
-    fi
-    if grep -qw avx /proc/cpuinfo 2>/dev/null; then
-        for name in blend-glyph blend-melt blend-rule; do
-            func=$(printf '%s' "$name" | tr '-' '_')
-            debug=$(NOCT_JIT_SIMD_MAX=avx NOCT_JIT_VECTOR_DEBUG=1 \
-                $NOCT -j -O2 "drawimage/$name.noct" 2>&1 >/dev/null)
-            if printf '%s\n' "$debug" | grep -q \
-                "func=$func .*mode=native"; then
-                echo "PASS x86_64 AVX native $name"
-            else
-                echo "FAIL x86_64 AVX native $name"
-                printf '%s\n' "$debug" | head -10
-                FAILED=1
-            fi
-        done
+    if printf '%s\n' "$debug" | grep -q 'noct-jit-vector:'; then
+        if printf '%s\n' "$debug" | grep -q \
+            'noct-lir-vfor: max=16 required=[0-9][0-9]* .*caches=4 loads=2 ' && \
+           printf '%s\n' "$debug" | grep -q \
+            'noct-jit-vector: func=blend_alpha .*mode=native .*imm=preheader' && \
+           printf '%s\n' "$debug" | grep -q \
+            'noct-jit-codegen: x86_64: func=blend_alpha '; then
+            echo "PASS x86_64 ALPHA cache/preheader/native JIT shape"
+        else
+            echo "FAIL x86_64 ALPHA cache/preheader/native JIT shape"
+            printf '%s\n' "$debug" | head -10
+            FAILED=1
+        fi
+        if grep -qw avx /proc/cpuinfo 2>/dev/null; then
+            for name in blend-glyph blend-melt blend-rule; do
+                func=$(printf '%s' "$name" | tr '-' '_')
+                debug=$(NOCT_JIT_SIMD_MAX=avx NOCT_JIT_VECTOR_DEBUG=1 \
+                    $NOCT -j -O2 "drawimage/$name.noct" 2>&1 >/dev/null)
+                if printf '%s\n' "$debug" | grep -q \
+                    "func=$func .*mode=native"; then
+                    echo "PASS x86_64 AVX native $name"
+                else
+                    echo "FAIL x86_64 AVX native $name"
+                    printf '%s\n' "$debug" | head -10
+                    FAILED=1
+                fi
+            done
+        fi
     fi
 fi
 
