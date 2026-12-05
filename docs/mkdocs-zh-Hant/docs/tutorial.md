@@ -420,7 +420,7 @@ To continue a paragraph without a line break, use `action="inline"`:
 You can transition between styles mid-game. To switch to NVL for a flashback, for example:
 
 ```
-[config key="game.novel" value="true"]
+[config name="game.novel" value="true"]
 [text action="clear"]
 [text text="Three years earlier..."]
 [click]
@@ -429,7 +429,7 @@ You can transition between styles mid-game. To switch to NVL for a flashback, fo
 And switch back to ADV afterwards:
 
 ```
-[config key="game.novel" value="false"]
+[config name="game.novel" value="false"]
 ```
 
 ### NVL-related config.ini Settings
@@ -1084,7 +1084,7 @@ game.locale=ja
 You can also change this at runtime from a NovelML script using `[config]`:
 
 ```
-[config key="game.locale" value="ja"]
+[config name="game.locale" value="ja"]
 ```
 
 After this tag runs, all subsequent `[text]` and `[choose]` tags will use Japanese text.
