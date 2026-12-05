@@ -116,6 +116,12 @@ option(SUIKA_ENABLE_OBJECT "Build an object library" OFF)
 option(SUIKA_ENABLE_JIT "Enable JIT" OFF)
 
 #
+# [SUIKA_ENABLE_OPTIMIZER]
+#  - Enable optimizing compiler.
+#
+option(SUIKA_ENABLE_OPTIMIZER "Enable optimizer" OFF)
+
+#
 # [SUIKA_ENABLE_I18N]
 #  - Enable i18n translation.
 #  - Error messages will be customized by the system locale.
@@ -489,7 +495,9 @@ if(   NOT SUIKA_ENABLE_DIST
   endif()
 
   # Optimizer
-  set(PLAYFIELD_ENABLE_OPTIMIZER OFF)
+  if(SUIKA_ENABLE_OPTIMIZER)
+    set(PLAYFIELD_ENABLE_OPTIMIZER ON)
+  endif()
 
   # Use I18N
   if(SUIKA_ENABLE_I18N)

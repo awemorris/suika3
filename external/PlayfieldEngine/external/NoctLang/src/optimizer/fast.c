@@ -165,33 +165,29 @@ fast_signature_build(
 
 	if (param_count > NOCT_ARG_MAX) {
 		if (is_fast) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("Too many __fast parameters."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("Too many __fast parameters."));
 		} else {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("Too many function parameters."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("Too many function parameters."));
 		}
 		return false;
 	}
 
 	if (return_annotation != NULL &&
 	    strchr(return_annotation, '(') != NULL) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("A function return type cannot have a shape."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("A function return type cannot have a shape."));
 		return false;
 	}
 
 	if (param_count > 0 && param_annotation == NULL) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("Invalid function parameter metadata."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("Invalid function parameter metadata."));
 		return false;
 	}
 
@@ -200,10 +196,9 @@ fast_signature_build(
 		for (i = 0; i < param_count; i++) {
 			if (param_annotation[i] != NULL &&
 			    strchr(param_annotation[i], '(') != NULL) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("Shaped parameter types are valid only on __fast func."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("Shaped parameter types are valid only on __fast func."));
 				return false;
 			}
 		}
@@ -220,44 +215,39 @@ fast_signature_build(
 	     param_type == NULL ||
 	     param_packed_type == NULL ||
 	     param_restricted == NULL)) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("Invalid __fast signature metadata."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("Invalid __fast signature metadata."));
 		return false;
 	}
 
 	if (return_annotation == NULL) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("A __fast func must declare its return type."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("A __fast func must declare its return type."));
 		return false;
 	}
 
 	if (return_type == NOCT_FAST_RETURN_VOID) {
 		if (strcmp(return_annotation, "void") != 0) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("A __fast func return type must be void, int, long, float, or double."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("A __fast func return type must be void, int, long, float, or double."));
 			return false;
 		}
 	} else if (!fast_primitive_spelling(return_annotation, return_type)) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("A __fast func return type must be void, int, long, float, or double."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("A __fast func return type must be void, int, long, float, or double."));
 		return false;
 	}
 
 	/* Validate every parameter name before allocating the candidate. */
 	for (i = 0; i < param_count; i++) {
 		if (param_name[i] == NULL) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("Invalid __fast signature metadata."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("Invalid __fast signature metadata."));
 			return false;
 		}
 	}
@@ -267,31 +257,28 @@ fast_signature_build(
 	candidate.return_type = return_type;
 
 	if (param_count > 0) {
-		candidate.param = noct_calloc(
-			(size_t)param_count,
-			sizeof(*candidate.param));
+		candidate.param = noct_calloc((size_t)param_count,
+					      sizeof(*candidate.param));
 		if (candidate.param == NULL) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("Out of memory while building __fast signature."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("Out of memory while building __fast signature."));
 			return false;
 		}
 	}
 
 	/* Build every exact parameter contract. */
 	for (i = 0; i < param_count; i++) {
-		if (!fast_build_param(
-			&candidate.param[i],
-			param_count,
-			param_name,
-			param_type,
-			param_annotation[i],
-			param_type[i],
-			param_packed_type[i],
-			param_restricted[i],
-			error,
-			error_size)) {
+		if (!fast_build_param(&candidate.param[i],
+				      param_count,
+				      param_name,
+				      param_type,
+				      param_annotation[i],
+				      param_type[i],
+				      param_packed_type[i],
+				      param_restricted[i],
+				      error,
+				      error_size)) {
 			fast_signature_free(&candidate);
 			return false;
 		}
@@ -333,9 +320,8 @@ fast_signature_clone(
 	candidate.return_type = source->return_type;
 
 	if (source->param_count > 0) {
-		candidate.param = noct_calloc(
-			(size_t)source->param_count,
-			sizeof(*candidate.param));
+		candidate.param = noct_calloc((size_t)source->param_count,
+					      sizeof(*candidate.param));
 		if (candidate.param == NULL)
 			return false;
 	}
@@ -353,19 +339,17 @@ fast_signature_clone(
 		if (source_param->rank == 0)
 			continue;
 
-		destination_param->extent = noct_calloc(
-			(size_t)source_param->rank,
-			sizeof(*destination_param->extent));
+		destination_param->extent = noct_calloc((size_t)source_param->rank,
+							sizeof(*destination_param->extent));
 		if (destination_param->extent == NULL) {
 			fast_signature_free(&candidate);
 			return false;
 		}
 
-		memcpy(
-			destination_param->extent,
-			source_param->extent,
-			(size_t)source_param->rank *
-				sizeof(*destination_param->extent));
+		memcpy(destination_param->extent,
+		       source_param->extent,
+		       (size_t)source_param->rank *
+		       sizeof(*destination_param->extent));
 	}
 
 	candidate.valid = source->valid;
@@ -456,17 +440,16 @@ fast_mark_func(
 	const int *extent_kind,
 	const int64_t *extent_value)
 {
-	return fast_mark_runtime_func(
-		(struct rt_func *)func,
-		tmpvar_size,
-		return_type,
-		param_count,
-		value_type,
-		packed_type,
-		restricted,
-		rank,
-		extent_kind,
-		extent_value);
+	return fast_mark_runtime_func((struct rt_func *)func,
+				      tmpvar_size,
+				      return_type,
+				      param_count,
+				      value_type,
+				      packed_type,
+				      restricted,
+				      rank,
+				      extent_kind,
+				      extent_value);
 }
 
 /*
@@ -533,9 +516,8 @@ fast_mark_runtime_func(
 	candidate.return_type = return_type;
 
 	if (param_count > 0) {
-		candidate.param = noct_calloc(
-			(size_t)param_count,
-			sizeof(*candidate.param));
+		candidate.param = noct_calloc((size_t)param_count,
+					      sizeof(*candidate.param));
 		if (candidate.param == NULL)
 			return false;
 	}
@@ -553,9 +535,8 @@ fast_mark_runtime_func(
 		if (rank[i] == 0)
 			continue;
 
-		contract->extent = noct_calloc(
-			(size_t)rank[i],
-			sizeof(*contract->extent));
+		contract->extent = noct_calloc((size_t)rank[i],
+					       sizeof(*contract->extent));
 		if (contract->extent == NULL) {
 			fast_signature_free(&candidate);
 			return false;
@@ -650,10 +631,9 @@ fast_check_runtime_call(
 	    signature->version != NOCT_FAST_SIGNATURE_VERSION ||
 	    signature->param_count != arg_count ||
 	    (arg_count > 0 && signature->param == NULL)) {
-		rt_error(
-			env,
-			N_TR("Invalid __fast function signature for '%s'."),
-			func->name);
+		rt_error(env,
+			 N_TR("Invalid __fast function signature for '%s'."),
+			 func->name);
 		return false;
 	}
 
@@ -663,11 +643,10 @@ fast_check_runtime_call(
 		argument = &arguments[i];
 
 		if (argument->type != contract->value_type) {
-			rt_error(
-				env,
-				N_TR("__fast call '%s': argument %u has the wrong primitive type."),
-				func->name,
-				(unsigned int)i + 1);
+			rt_error(env,
+				 N_TR("__fast call '%s': argument %u has the wrong primitive type."),
+				 func->name,
+				 (unsigned int)i + 1);
 			return false;
 		}
 
@@ -676,11 +655,10 @@ fast_check_runtime_call(
 
 		packed = argument->val.packed;
 		if (packed == NULL || packed->type != contract->packed_type) {
-			rt_error(
-				env,
-				N_TR("__fast call '%s': argument %u has the wrong packed element type."),
-				func->name,
-				(unsigned int)i + 1);
+			rt_error(env,
+				 N_TR("__fast call '%s': argument %u has the wrong packed element type."),
+				 func->name,
+				 (unsigned int)i + 1);
 			return false;
 		}
 	}
@@ -694,10 +672,9 @@ fast_check_runtime_call(
 		if (contract->rank == 0 ||
 		    contract->rank > NOCT_FAST_RANK_MAX ||
 		    contract->extent == NULL) {
-			rt_error(
-				env,
-				N_TR("Invalid __fast function signature for '%s'."),
-				func->name);
+			rt_error(env,
+				 N_TR("Invalid __fast function signature for '%s'."),
+				 func->name);
 			return false;
 		}
 
@@ -708,30 +685,27 @@ fast_check_runtime_call(
 			extent = &contract->extent[axis];
 			if (extent->kind == FAST_EXTENT_CONST) {
 				if (extent->value.constant <= 0) {
-					rt_error(
-						env,
-						N_TR("__fast call '%s': shape extents must be positive."),
-						func->name);
+					rt_error(env,
+						 N_TR("__fast call '%s': shape extents must be positive."),
+						 func->name);
 					return false;
 				}
 
 				extent_value = (uint64_t)extent->value.constant;
 			} else if (extent->kind == FAST_EXTENT_PARAM) {
 				if (extent->value.param_index >= arg_count) {
-					rt_error(
-						env,
-						N_TR("Invalid __fast function signature for '%s'."),
-						func->name);
+					rt_error(env,
+						 N_TR("Invalid __fast function signature for '%s'."),
+						 func->name);
 					return false;
 				}
 
 				extent_argument = &arguments[extent->value.param_index];
 				if (extent_argument->type == NOCT_VALUE_INT) {
 					if (extent_argument->val.i <= 0) {
-						rt_error(
-							env,
-							N_TR("__fast call '%s': shape extents must be positive."),
-							func->name);
+						rt_error(env,
+							 N_TR("__fast call '%s': shape extents must be positive."),
+							 func->name);
 						return false;
 					}
 
@@ -740,35 +714,31 @@ fast_check_runtime_call(
 							extent_argument->val.i;
 				} else if (extent_argument->type == NOCT_VALUE_LONG) {
 					if (extent_argument->val.l <= 0) {
-						rt_error(
-							env,
-							N_TR("__fast call '%s': shape extents must be positive."),
-							func->name);
+						rt_error(env,
+							 N_TR("__fast call '%s': shape extents must be positive."),
+							 func->name);
 						return false;
 					}
 
 					extent_value = (uint64_t)extent_argument->val.l;
 				} else {
-					rt_error(
-						env,
-						N_TR("Invalid __fast function signature for '%s'."),
-						func->name);
+					rt_error(env,
+						 N_TR("Invalid __fast function signature for '%s'."),
+						 func->name);
 					return false;
 				}
 			} else {
-				rt_error(
-					env,
-					N_TR("Invalid __fast function signature for '%s'."),
-					func->name);
+				rt_error(env,
+					 N_TR("Invalid __fast function signature for '%s'."),
+					 func->name);
 				return false;
 			}
 
 			if (extent_value > (uint64_t)SIZE_MAX ||
 			    element_count > SIZE_MAX / (size_t)extent_value) {
-				rt_error(
-					env,
-					N_TR("__fast call '%s': shape element count overflow."),
-					func->name);
+				rt_error(env,
+					 N_TR("__fast call '%s': shape element count overflow."),
+					 func->name);
 				return false;
 			}
 
@@ -777,11 +747,10 @@ fast_check_runtime_call(
 
 		packed = arguments[i].val.packed;
 		if (packed->elem_size != element_count) {
-			rt_error(
-				env,
-				N_TR("__fast call '%s': argument %u does not match the exact shape."),
-				func->name,
-				(unsigned int)i + 1);
+			rt_error(env,
+				 N_TR("__fast call '%s': argument %u does not match the exact shape."),
+				 func->name,
+				 (unsigned int)i + 1);
 			return false;
 		}
 	}
@@ -994,10 +963,9 @@ fast_parse_shape(
 
 	cursor = strchr(annotation, '(');
 	if (cursor == NULL) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("A restricted packed __fast parameter requires an exact shape."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("A restricted packed __fast parameter requires an exact shape."));
 		return false;
 	}
 
@@ -1005,10 +973,9 @@ fast_parse_shape(
 	if (close == NULL ||
 	    close[1] != '\0' ||
 	    cursor + 1 == close) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("Invalid __fast parameter shape."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("Invalid __fast parameter shape."));
 		return false;
 	}
 
@@ -1018,10 +985,9 @@ fast_parse_shape(
 	/* Parse every comma-separated shape extent. */
 	while (cursor < close) {
 		if (parsed_rank >= NOCT_FAST_RANK_MAX) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("A __fast parameter shape has more than 8 dimensions."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("A __fast parameter shape has more than 8 dimensions."));
 			return false;
 		}
 
@@ -1033,37 +999,32 @@ fast_parse_shape(
 
 		length = (size_t)(cursor - item);
 		if (length == 0) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("Invalid empty __fast shape extent."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("Invalid empty __fast shape extent."));
 			return false;
 		}
 
 		if (item[0] >= '0' && item[0] <= '9') {
-			decimal_result = fast_parse_positive_decimal(
-				item,
-				length,
-				&constant);
+			decimal_result = fast_parse_positive_decimal(item,
+								     length,
+								     &constant);
 			if (decimal_result == FAST_DECIMAL_OVERFLOW) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("__fast shape extent is too large."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("__fast shape extent is too large."));
 				return false;
 			}
 			if (decimal_result == FAST_DECIMAL_ZERO) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("A __fast shape extent must be positive."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("A __fast shape extent must be positive."));
 				return false;
 			}
 			if (decimal_result != FAST_DECIMAL_OK) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("Invalid __fast shape extent."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("Invalid __fast shape extent."));
 				return false;
 			}
 
@@ -1071,31 +1032,27 @@ fast_parse_shape(
 			parsed[parsed_rank].value.constant = constant;
 		} else {
 			if (!fast_identifier(item, length)) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("Invalid __fast shape extent."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("Invalid __fast shape extent."));
 				return false;
 			}
 
-			param_index = fast_find_param(
-				param_count,
-				param_name,
-				item,
-				length);
+			param_index = fast_find_param(param_count,
+						      param_name,
+						      item,
+						      length);
 			if (param_index < 0) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("A dynamic __fast shape extent must name an int or long parameter."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("A dynamic __fast shape extent must name an int or long parameter."));
 				return false;
 			}
 			if (param_type[param_index] != NOCT_VALUE_INT &&
 			    param_type[param_index] != NOCT_VALUE_LONG) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("A dynamic __fast shape extent must name an int or long parameter."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("A dynamic __fast shape extent must name an int or long parameter."));
 				return false;
 			}
 
@@ -1109,19 +1066,17 @@ fast_parse_shape(
 		if (cursor < close) {
 			cursor++;
 			if (cursor == close) {
-				fast_set_error(
-					error,
-					error_size,
-					N_TR("Invalid empty __fast shape extent."));
+				fast_set_error(error,
+					       error_size,
+					       N_TR("Invalid empty __fast shape extent."));
 				return false;
 			}
 		}
 	}
 
-	memcpy(
-		extent,
-		parsed,
-		(size_t)parsed_rank * sizeof(*extent));
+	memcpy(extent,
+	       parsed,
+	       (size_t)parsed_rank * sizeof(*extent));
 	*rank = parsed_rank;
 
 	return true;
@@ -1147,47 +1102,41 @@ fast_build_param(
 	bool has_shape;
 
 	if (annotation == NULL) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("Every __fast func parameter requires a type annotation."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("Every __fast func parameter requires a type annotation."));
 		return false;
 	}
 
-	if (!fast_annotation_base(
-		annotation,
-		base,
-		sizeof(base),
-		&has_shape)) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("Invalid __fast parameter type."));
+	if (!fast_annotation_base(annotation,
+				  base,
+				  sizeof(base),
+				  &has_shape)) {
+		fast_set_error(error,
+			       error_size,
+			       N_TR("Invalid __fast parameter type."));
 		return false;
 	}
 
 	if (fast_primitive_type(value_type)) {
 		if (packed_type >= 0 || restricted) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("A __fast func parameter must be primitive or shaped rpacked."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("A __fast func parameter must be primitive or shaped rpacked."));
 			return false;
 		}
 
 		if (!fast_primitive_spelling(base, value_type)) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("A primitive __fast parameter must use int, long, float, or double exactly."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("A primitive __fast parameter must use int, long, float, or double exactly."));
 			return false;
 		}
 
 		if (has_shape) {
-			fast_set_error(
-				error,
-				error_size,
-				N_TR("A primitive __fast parameter cannot have a shape."));
+			fast_set_error(error,
+				       error_size,
+				       N_TR("A primitive __fast parameter cannot have a shape."));
 			return false;
 		}
 
@@ -1204,58 +1153,51 @@ fast_build_param(
 	    packed_type < NOCT_PACKED_INT8 ||
 	    packed_type > NOCT_PACKED_FLOAT64 ||
 	    !restricted) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("A __fast func parameter must be primitive or shaped rpacked."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("A __fast func parameter must be primitive or shaped rpacked."));
 		return false;
 	}
 
 	if (!fast_packed_spelling(base, packed_type)) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("A __fast func parameter must be primitive or shaped rpacked."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("A __fast func parameter must be primitive or shaped rpacked."));
 		return false;
 	}
 
 	if (!has_shape) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("A restricted packed __fast parameter requires an exact shape."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("A restricted packed __fast parameter requires an exact shape."));
 		return false;
 	}
 
 	memset(extent, 0, sizeof(extent));
 	rank = 0;
-	if (!fast_parse_shape(
-		extent,
-		&rank,
-		param_count,
-		param_name,
-		param_type,
-		annotation,
-		error,
-		error_size)) {
+	if (!fast_parse_shape(extent,
+			      &rank,
+			      param_count,
+			      param_name,
+			      param_type,
+			      annotation,
+			      error,
+			      error_size)) {
 		return false;
 	}
 
-	contract->extent = noct_calloc(
-		(size_t)rank,
-		sizeof(*contract->extent));
+	contract->extent = noct_calloc((size_t)rank,
+				       sizeof(*contract->extent));
 	if (contract->extent == NULL) {
-		fast_set_error(
-			error,
-			error_size,
-			N_TR("Out of memory while building __fast signature."));
+		fast_set_error(error,
+			       error_size,
+			       N_TR("Out of memory while building __fast signature."));
 		return false;
 	}
 
-	memcpy(
-		contract->extent,
-		extent,
-		(size_t)rank * sizeof(*contract->extent));
+	memcpy(contract->extent,
+	       extent,
+	       (size_t)rank * sizeof(*contract->extent));
 
 	contract->value_type = value_type;
 	contract->packed_type = packed_type;

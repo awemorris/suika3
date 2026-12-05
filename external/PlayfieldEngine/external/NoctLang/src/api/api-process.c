@@ -125,86 +125,79 @@ noct_register_api_process(
 		return false;
 
 	/* Registers Process.spawn(). */
-	if (!register_process_function(
-		env,
-		&dict,
-		"Process.spawn",
-		"spawn",
-		1,
-		process_spawn_param,
-		cfunc_Process_spawn)) {
+	if (!register_process_function(env,
+				       &dict,
+				       "Process.spawn",
+				       "spawn",
+				       1,
+				       process_spawn_param,
+				       cfunc_Process_spawn)) {
 		return false;
 	}
 
 	/* Registers Process.read(). */
-	if (!register_process_function(
-		env,
-		&dict,
-		"Process.read",
-		"read",
-		2,
-		process_read_param,
-		cfunc_Process_read)) {
+	if (!register_process_function(env,
+				       &dict,
+				       "Process.read",
+				       "read",
+				       2,
+				       process_read_param,
+				       cfunc_Process_read)) {
 		return false;
 	}
 
 	/* Registers Process.write(). */
-	if (!register_process_function(
-		env,
-		&dict,
-		"Process.write",
-		"write",
-		2,
-		process_write_param,
-		cfunc_Process_write)) {
+	if (!register_process_function(env,
+				       &dict,
+				       "Process.write",
+				       "write",
+				       2,
+				       process_write_param,
+				       cfunc_Process_write)) {
 		return false;
 	}
 
 	/* Registers Process.isAlive(). */
-	if (!register_process_function(
-		env,
-		&dict,
-		"Process.isAlive",
-		"isAlive",
-		1,
-		process_handle_param,
-		cfunc_Process_isAlive)) {
+	if (!register_process_function(env,
+				       &dict,
+				       "Process.isAlive",
+				       "isAlive",
+				       1,
+				       process_handle_param,
+				       cfunc_Process_isAlive)) {
 		return false;
 	}
 
 	/* Registers Process.kill(). */
-	if (!register_process_function(
-		env,
-		&dict,
-		"Process.kill",
-		"kill",
-		2,
-		process_kill_param,
-		cfunc_Process_kill)) {
+	if (!register_process_function(env,
+				       &dict,
+				       "Process.kill",
+				       "kill",
+				       2,
+				       process_kill_param,
+				       cfunc_Process_kill)) {
 		return false;
 	}
 
 	/* Registers Process.wait(). */
-	if (!register_process_function(
-		env,
-		&dict,
-		"Process.wait",
-		"wait",
-		1,
-		process_handle_param,
-		cfunc_Process_wait)) {
+	if (!register_process_function(env,
+				       &dict,
+				       "Process.wait",
+				       "wait",
+				       1,
+				       process_handle_param,
+				       cfunc_Process_wait)) {
 		return false;
 	}
 
 	/* Registers Process.close(). */
-	if (!register_process_function(
-		env,
-		&dict,
-		"Process.close",
-		"close",
-		1,
-		process_handle_param,
-		cfunc_Process_close)) {
+	if (!register_process_function(env,
+				       &dict,
+				       "Process.close",
+				       "close",
+				       1,
+				       process_handle_param,
+				       cfunc_Process_close)) {
 		return false;
 	}
 
@@ -226,13 +219,7 @@ register_process_function(
 	NoctValue function;
 
 	/* Registers the native global function. */
-	if (!noct_register_cfunc(
-		env,
-		global_name,
-		param_count,
-		param,
-		cfunc,
-		NULL)) {
+	if (!noct_register_cfunc(env, global_name, param_count, param, cfunc, NULL)) {
 		return false;
 	}
 
@@ -241,11 +228,7 @@ register_process_function(
 		return false;
 
 	/* Publishes the function in the Process dictionary. */
-	if (!noct_set_dict_elem_cstr(
-		env,
-		dict,
-		field_name,
-		&function)) {
+	if (!noct_set_dict_elem_cstr(env, dict, field_name, &function)) {
 		return false;
 	}
 
@@ -354,19 +337,9 @@ cfunc_Process_spawn(
 	argc = (int)argument_count;
 	for (i = 0; i < argc; i++) {
 		/* Reads the next string argument. */
-		if (!noct_get_array_elem_check_string(
-			env,
-			&array,
-			(size_t)i,
-			&element,
-			&argument)) {
+		if (!noct_get_array_elem_check_string(env, &array, (size_t)i, &element, &argument)) {
 			proc_free_argv(argv);
-			(void)noct_unpin_local(
-				env,
-				3,
-				&array,
-				&element,
-				&result);
+			(void)noct_unpin_local(env, 3, &array, &element, &result);
 			return false;
 		}
 
@@ -374,12 +347,7 @@ cfunc_Process_spawn(
 		argv[i] = strdup(argument);
 		if (argv[i] == NULL) {
 			proc_free_argv(argv);
-			(void)noct_unpin_local(
-				env,
-				3,
-				&array,
-				&element,
-				&result);
+			(void)noct_unpin_local(env, 3, &array, &element, &result);
 			return false;
 		}
 	}
@@ -459,34 +427,19 @@ cfunc_Process_read(
 	bool success;
 
 	/* Pins the arguments and return value during the read. */
-	if (!noct_pin_local(
-		env,
-		3,
-		&handle_value,
-		&timeout_value,
-		&result)) {
+	if (!noct_pin_local(env, 3, &handle_value, &timeout_value, &result)) {
 		return false;
 	}
 
 	/* Reads the process handle. */
 	if (!noct_get_arg_check_int(env, 0, &handle_value, &handle)) {
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&timeout_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &timeout_value, &result);
 		return false;
 	}
 
 	/* Reads the timeout in milliseconds. */
 	if (!noct_get_arg_check_int(env, 1, &timeout_value, &timeout_ms)) {
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&timeout_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &timeout_value, &result);
 		return false;
 	}
 
@@ -496,12 +449,7 @@ cfunc_Process_read(
 	/* Returns an empty string for an invalid handle. */
 	if (process == NULL) {
 		success = noct_set_return_make_string(env, &result, "");
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&timeout_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &timeout_value, &result);
 		return success;
 	}
 
@@ -524,12 +472,7 @@ cfunc_Process_read(
 	if (read_size <= 0) {
 		proc_poll_exit(process);
 		success = noct_set_return_make_string(env, &result, "");
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&timeout_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &timeout_value, &result);
 		return success;
 	}
 
@@ -540,12 +483,7 @@ cfunc_Process_read(
 	success = noct_set_return_make_string(env, &result, buffer);
 
 	/* Releases the rooted arguments and return value. */
-	(void)noct_unpin_local(
-		env,
-		3,
-		&handle_value,
-		&timeout_value,
-		&result);
+	(void)noct_unpin_local(env, 3, &handle_value, &timeout_value, &result);
 
 	/* Reports whether the terminal string was returned. */
 	return success;
@@ -565,34 +503,19 @@ cfunc_Process_write(
 	bool success;
 
 	/* Pins the arguments and return value during the write. */
-	if (!noct_pin_local(
-		env,
-		3,
-		&handle_value,
-		&string_value,
-		&result)) {
+	if (!noct_pin_local(env, 3, &handle_value, &string_value, &result)) {
 		return false;
 	}
 
 	/* Reads the process handle. */
 	if (!noct_get_arg_check_int(env, 0, &handle_value, &handle)) {
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&string_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &string_value, &result);
 		return false;
 	}
 
 	/* Reads the string to write. */
 	if (!noct_get_arg_check_string(env, 1, &string_value, &string)) {
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&string_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &string_value, &result);
 		return false;
 	}
 
@@ -602,24 +525,14 @@ cfunc_Process_write(
 	/* Reports an invalid process handle. */
 	if (process == NULL) {
 		success = noct_set_return_make_int(env, &result, 0);
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&string_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &string_value, &result);
 		return success;
 	}
 
 	/* Writes the complete string through the pseudo terminal. */
 	if (write(process->fd, string, strlen(string)) < 0) {
 		success = noct_set_return_make_int(env, &result, 0);
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&string_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &string_value, &result);
 		return success;
 	}
 
@@ -627,12 +540,7 @@ cfunc_Process_write(
 	success = noct_set_return_make_int(env, &result, 1);
 
 	/* Releases the rooted arguments and return value. */
-	(void)noct_unpin_local(
-		env,
-		3,
-		&handle_value,
-		&string_value,
-		&result);
+	(void)noct_unpin_local(env, 3, &handle_value, &string_value, &result);
 
 	/* Reports whether the write result was returned. */
 	return success;
@@ -673,10 +581,7 @@ cfunc_Process_isAlive(
 	proc_poll_exit(process);
 
 	/* Returns the current liveness flag. */
-	success = noct_set_return_make_int(
-		env,
-		&result,
-		process->exited ? 0 : 1);
+	success = noct_set_return_make_int(env, &result, process->exited ? 0 : 1);
 
 	/* Releases the rooted argument and return value. */
 	(void)noct_unpin_local(env, 2, &handle_value, &result);
@@ -699,34 +604,19 @@ cfunc_Process_kill(
 	bool success;
 
 	/* Pins the arguments and return value during signal delivery. */
-	if (!noct_pin_local(
-		env,
-		3,
-		&handle_value,
-		&signal_value,
-		&result)) {
+	if (!noct_pin_local(env, 3, &handle_value, &signal_value, &result)) {
 		return false;
 	}
 
 	/* Reads the process handle. */
 	if (!noct_get_arg_check_int(env, 0, &handle_value, &handle)) {
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&signal_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &signal_value, &result);
 		return false;
 	}
 
 	/* Reads the signal number. */
 	if (!noct_get_arg_check_int(env, 1, &signal_value, &signal_number)) {
-		(void)noct_unpin_local(
-			env,
-			3,
-			&handle_value,
-			&signal_value,
-			&result);
+		(void)noct_unpin_local(env, 3, &handle_value, &signal_value, &result);
 		return false;
 	}
 
@@ -741,12 +631,7 @@ cfunc_Process_kill(
 	success = noct_set_return_make_int(env, &result, 0);
 
 	/* Releases the rooted arguments and return value. */
-	(void)noct_unpin_local(
-		env,
-		3,
-		&handle_value,
-		&signal_value,
-		&result);
+	(void)noct_unpin_local(env, 3, &handle_value, &signal_value, &result);
 
 	/* Reports whether the status was returned. */
 	return success;

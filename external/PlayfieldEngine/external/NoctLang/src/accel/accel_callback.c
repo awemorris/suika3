@@ -44,9 +44,7 @@ accel_optimize_callback(
 
 	/* Claims the registry and backend across the complete optimizer callback. */
 	if (!accel_context_begin_operation(context)) {
-		return accel_callback_error(
-			func_block,
-			N_TR("Detached accelerator context."));
+		return accel_callback_error(func_block, N_TR("Detached accelerator context."));
 	}
 
 	success = accel_callback_optimize_claimed(func_data, userdata);
@@ -90,23 +88,22 @@ accel_callback_optimize_claimed(
 		accel_function_plan_destroy(plan);
 		return true;
 	}
+
 	if (status == ACCEL_COMPILE_ERROR) {
 		accel_function_plan_destroy(plan);
 		return false;
 	}
+
 	if (status != ACCEL_COMPILE_APPLIED || plan == NULL) {
 		accel_function_plan_destroy(plan);
-		return accel_callback_error(
-			func_block,
-			N_TR("Invalid accelerator compiler result."));
+		return accel_callback_error(func_block,
+					    N_TR("Invalid accelerator compiler result."));
 	}
 
 	region_count = accel_function_plan_get_region_count(plan);
 	if (region_count == 0) {
 		accel_function_plan_destroy(plan);
-		return accel_callback_error(
-			func_block,
-			N_TR("Empty accelerator function plan."));
+		return accel_callback_error(func_block, N_TR("Empty accelerator function plan."));
 	}
 
 	prepared = noct_calloc(region_count, sizeof(*prepared));
@@ -120,47 +117,36 @@ accel_callback_optimize_claimed(
 	for (i = 0; i < region_count; i++) {
 		program = accel_function_plan_get_region(plan, i);
 		if (program == NULL) {
-			accel_callback_destroy_prepared(
-				context,
-				prepared,
-				prepared_count);
+			accel_callback_destroy_prepared(context, prepared, prepared_count);
 			noct_free(prepared);
 			accel_function_plan_destroy(plan);
-			return accel_callback_error(
-				func_block,
-				N_TR("Invalid accelerator region plan."));
+			return accel_callback_error(func_block,
+						    N_TR("Invalid accelerator region plan."));
 		}
 
-		status = context->ops.prepare_program(
-			context->backend_state,
-			program,
-			&prepared[i]);
+		status = context->ops.prepare_program(context->backend_state,
+						      program,
+						      &prepared[i]);
 		if (status == ACCEL_COMPILE_APPLIED) {
 			if (prepared[i].payload == NULL) {
-				accel_callback_destroy_prepared(
-					context,
-					prepared,
-					prepared_count + 1);
+				accel_callback_destroy_prepared(context,
+								prepared,
+								prepared_count + 1);
 				noct_free(prepared);
 				accel_function_plan_destroy(plan);
-				return accel_callback_error(
-					func_block,
-					N_TR("Accelerator backend returned no program."));
+				return accel_callback_error(func_block,
+							    N_TR("Accelerator backend returned no program."));
 			}
+
 			prepared_count++;
 			continue;
 		}
 
 		if (prepared[i].payload != NULL) {
-			context->ops.destroy_prepared_program(
-				context->backend_state,
-				&prepared[i]);
+			context->ops.destroy_prepared_program(context->backend_state, &prepared[i]);
 		}
 
-		accel_callback_destroy_prepared(
-			context,
-			prepared,
-			prepared_count);
+		accel_callback_destroy_prepared(context, prepared, prepared_count);
 		noct_free(prepared);
 		accel_function_plan_destroy(plan);
 
@@ -169,41 +155,26 @@ accel_callback_optimize_claimed(
 		if (status == ACCEL_COMPILE_ERROR) {
 			if (hir_get_error_message()[0] != '\0')
 				return false;
-			return accel_callback_error(
-				func_block,
-				N_TR("Accelerator backend failed to prepare a program."));
+			return accel_callback_error(func_block,
+						    N_TR("Accelerator backend failed to prepare a program."));
 		}
 
-		return accel_callback_error(
-			func_block,
-			N_TR("Invalid accelerator backend status."));
+		return accel_callback_error(func_block,
+					    N_TR("Invalid accelerator backend status."));
 	}
 
-	if (!accel_context_reserve_programs(
-		context,
-		region_count,
-		&reservation)) {
-		accel_callback_destroy_prepared(
-			context,
-			prepared,
-			prepared_count);
+	if (!accel_context_reserve_programs(context, region_count, &reservation)) {
+		accel_callback_destroy_prepared(context, prepared, prepared_count);
 		noct_free(prepared);
 		accel_function_plan_destroy(plan);
-		return accel_callback_error(
-			func_block,
-			N_TR("Failed to reserve accelerator programs."));
+		return accel_callback_error(func_block,
+					    N_TR("Failed to reserve accelerator programs."));
 	}
 
-	status = accel_lir_budget_check(
-		func_block,
-		plan,
-		&serialized_tmpvar_size);
+	status = accel_lir_budget_check(func_block, plan, &serialized_tmpvar_size);
 	if (status != ACCEL_COMPILE_APPLIED) {
 		accel_context_cancel_reservation(context, reservation);
-		accel_callback_destroy_prepared(
-			context,
-			prepared,
-			prepared_count);
+		accel_callback_destroy_prepared(context, prepared, prepared_count);
 		noct_free(prepared);
 		accel_function_plan_destroy(plan);
 
@@ -212,17 +183,10 @@ accel_callback_optimize_claimed(
 		return false;
 	}
 
-	status = accel_rewrite_stage(
-		func_block,
-		plan,
-		reservation,
-		&rewrite);
+	status = accel_rewrite_stage(func_block, plan, reservation, &rewrite);
 	if (status != ACCEL_COMPILE_APPLIED) {
 		accel_context_cancel_reservation(context, reservation);
-		accel_callback_destroy_prepared(
-			context,
-			prepared,
-			prepared_count);
+		accel_callback_destroy_prepared(context, prepared, prepared_count);
 		noct_free(prepared);
 		accel_function_plan_destroy(plan);
 
@@ -234,25 +198,18 @@ accel_callback_optimize_claimed(
 	if (!accel_context_lock_commit(context, reservation, &guard)) {
 		accel_rewrite_destroy(rewrite);
 		accel_context_cancel_reservation(context, reservation);
-		accel_callback_destroy_prepared(
-			context,
-			prepared,
-			prepared_count);
+		accel_callback_destroy_prepared(context, prepared, prepared_count);
 		noct_free(prepared);
 		accel_function_plan_destroy(plan);
-		return accel_callback_error(
-			func_block,
-			N_TR("Failed to lock accelerator rewrite commit."));
+		return accel_callback_error(func_block,
+					    N_TR("Failed to lock accelerator rewrite commit."));
 	}
 
 	if (!accel_rewrite_add_locals(rewrite)) {
 		accel_context_unlock_commit(&guard);
 		accel_context_cancel_reservation(context, reservation);
 		accel_rewrite_destroy(rewrite);
-		accel_callback_destroy_prepared(
-			context,
-			prepared,
-			prepared_count);
+		accel_callback_destroy_prepared(context, prepared, prepared_count);
 		noct_free(prepared);
 		accel_function_plan_destroy(plan);
 		return false;
@@ -285,9 +242,7 @@ accel_callback_destroy_prepared(
 
 	/* Release each successfully prepared region exactly once. */
 	for (i = 0; i < count; i++) {
-		context->ops.destroy_prepared_program(
-			context->backend_state,
-			&prepared[i]);
+		context->ops.destroy_prepared_program(context->backend_state, &prepared[i]);
 	}
 }
 

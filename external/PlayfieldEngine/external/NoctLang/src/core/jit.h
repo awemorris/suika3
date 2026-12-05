@@ -6,7 +6,7 @@
  */
 
 /*
- * JIT (mips32): Just-In-Time native code generation
+ * JIT (common): Just-In-Time native code generation
  */
 
 #ifndef NOCT_JIT_H
@@ -35,6 +35,7 @@
 #define ex_shr_helper noct_ex_shr_helper
 #define ex_neg_helper noct_ex_neg_helper
 #define ex_not_helper noct_ex_not_helper
+#define ex_cond_helper noct_ex_cond_helper
 #define ex_lt_helper noct_ex_lt_helper
 #define ex_lte_helper noct_ex_lte_helper
 #define ex_eq_helper noct_ex_eq_helper
@@ -381,61 +382,81 @@ rt_jit_get_code_size(
  * The hint remains optional: a rejected region is emitted by the ordinary
  * memory-canonical visitors.
  */
+/* Read a big-endian 16-bit integer from bytecode. */
 uint16_t
 rt_jit_ploop_read_u16(const uint8_t *p);
 
+/* Read a big-endian 32-bit integer from bytecode. */
 uint32_t
 rt_jit_ploop_read_u32(const uint8_t *p);
 
+/* Record a Packed-loop rejection reason and return false. */
 bool
 rt_jit_ploop_reject(struct rt_jit_context *ctx, const char *reason);
 
+/* Register a Packed-loop base temporary and its element scale. */
 bool
 rt_jit_ploop_add_base(struct rt_jit_context *ctx, uint16_t base, int scale);
 
+/* Return whether a temporary aliases the Packed-loop induction variable. */
 bool
 rt_jit_ploop_is_index_alias(struct rt_jit_context *ctx, int tmp);
 
+/* Look up the induction-variable displacement for a temporary alias. */
 bool
 rt_jit_ploop_index_alias_disp(struct rt_jit_context *ctx, int tmp, int32_t *disp);
 
+/* Remove a temporary from the Packed-loop index alias set. */
 void
 rt_jit_ploop_remove_index_alias(struct rt_jit_context *ctx, int tmp);
 
+/* Add a temporary as an index alias with a constant displacement. */
 bool
-rt_jit_ploop_add_index_alias_disp(struct rt_jit_context *ctx, int tmp,
-			       int32_t disp);
+rt_jit_ploop_add_index_alias_disp(struct rt_jit_context *ctx,
+				  int tmp,
+				  int32_t disp);
 
+/* Add a temporary as an index alias with zero displacement. */
 bool
 rt_jit_ploop_add_index_alias(struct rt_jit_context *ctx, int tmp);
 
+/* Resolve a temporary to its root Packed-loop base temporary. */
 int
 rt_jit_ploop_resolve_base(struct rt_jit_context *ctx, int tmp);
 
+/* Remove a temporary from the Packed-loop base alias set. */
 void
 rt_jit_ploop_remove_base_alias(struct rt_jit_context *ctx, int tmp);
 
+/* Record a base alias mapping from dst to src. */
 bool
 rt_jit_ploop_set_base_alias(struct rt_jit_context *ctx, int dst, int src);
 
+/* Record a read of a temporary within a Packed-loop region. */
 void
 rt_jit_ploop_note_use(struct rt_jit_context *ctx, int tmp);
 
+/* Record a definition of a temporary within a Packed-loop region. */
 void
 rt_jit_ploop_note_def(struct rt_jit_context *ctx, int tmp);
 
+/* Return whether any scalar temporary is loop-carried in the region. */
 bool
 rt_jit_ploop_has_loop_carried_scalar(struct rt_jit_context *ctx);
 
+/* Count a read of a temporary for register-cache liveness. */
 void
 rt_jit_ploop_count_use(struct rt_jit_context *ctx, int tmp, bool address_only);
 
+/* Scan a Packed-loop region for register-cache eligibility. */
 bool
 rt_jit_scan_packed_loop(struct rt_jit_context *ctx, bool reject_loop_carried);
 
+/* Return the constant displacement of the current Packed access. */
 bool
 rt_jit_ploop_current_access_disp(struct rt_jit_context *ctx, int32_t *disp);
 
+/* Return whether a bounds check at the current LIR-PC is elided. */
 bool
 rt_jit_ploop_current_elided(struct rt_jit_context *ctx, uint32_t size);
 
@@ -459,22 +480,28 @@ rt_jit_ploop_next_use_lpc(struct rt_jit_context *ctx, int tmp, uint32_t from);
 bool
 rt_jit_context_init_tables(struct rt_jit_context *ctx);
 
-/* Allocate scalar register-cache analysis storage only for a function that
- * actually contains an eligible PLOOP region. */
+/*
+ * Allocate scalar register-cache analysis storage only for a function that
+ * actually contains an eligible PLOOP region.
+ */
 bool
 rt_jit_context_init_regcache(struct rt_jit_context *ctx);
 
+/* Dispose per-compilation JIT tables. */
 void
 rt_jit_context_dispose_tables(struct rt_jit_context *ctx);
 
+/* Configure runtime SIMD capabilities for the JIT context. */
 void
-rt_jit_configure_simd(struct rt_jit_context *ctx, uint32_t detected,
-		   const char *backend);
+rt_jit_configure_simd(struct rt_jit_context *ctx,
+		      uint32_t detected,
+		      const char *backend);
 
+/* Dump generated machine code for standard backends. */
 void
-rt_jit_dump_standard_code(struct rt_jit_context *ctx, void *generated_end,
-		       const char *backend);
-
+rt_jit_dump_standard_code(struct rt_jit_context *ctx,
+			  void *generated_end,
+			  const char *backend);
 
 /* Build a function with the standard JIT backend workflow. */
 bool
@@ -486,7 +513,6 @@ rt_jit_build_standard(
 	bool (*visit_bytecode)(struct rt_jit_context *ctx),
 	bool (*patch_branch)(struct rt_jit_context *ctx, int patch_index));
 
-
 /*
  * Get an opcode.
  */
@@ -496,16 +522,18 @@ rt_jit_get_opcode(
 	struct rt_jit_context *ctx,
 	uint8_t *opcode)
 {
+	/* Reject truncated bytecode before reading the opcode. */
 	if (ctx->lpc + 1 > ctx->func->bytecode_size) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		*opcode = 0;
 		return false;
 	}
 
+	/* Read the opcode byte and advance the LIR program counter. */
 	*opcode = ctx->func->bytecode[ctx->lpc];
-
 	ctx->lpc++;
 
+	/* Succeeded: the opcode is stored in *opcode. */
 	return true;
 }
 
@@ -518,19 +546,21 @@ rt_jit_get_opr_imm32(
 	struct rt_jit_context *ctx,
 	uint32_t *d)
 {
+	/* Reject truncated bytecode before reading the 32-bit operand. */
 	if (ctx->lpc + 4 > ctx->func->bytecode_size) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		*d = 0;
 		return false;
 	}
 
+	/* Decode the big-endian 32-bit immediate and advance the PC. */
 	*d = ((uint32_t)ctx->func->bytecode[ctx->lpc] << 24) |
 	     (uint32_t)(ctx->func->bytecode[ctx->lpc + 1] << 16) |
 	     (uint32_t)(ctx->func->bytecode[ctx->lpc + 2] << 8) |
 	     (uint32_t)ctx->func->bytecode[ctx->lpc + 3];
-
 	ctx->lpc += 4;
 
+	/* Succeeded: the 32-bit immediate is stored in *d. */
 	return true;
 }
 
@@ -543,12 +573,14 @@ rt_jit_get_opr_imm64(
 	struct rt_jit_context *ctx,
 	uint64_t *d)
 {
+	/* Reject truncated bytecode before reading the 64-bit operand. */
 	if (ctx->lpc + 8 > ctx->func->bytecode_size) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		*d = 0;
 		return false;
 	}
 
+	/* Decode the big-endian 64-bit immediate and advance the PC. */
 	*d = ((uint64_t)ctx->func->bytecode[ctx->lpc + 0] << 56) |
 	     ((uint64_t)ctx->func->bytecode[ctx->lpc + 1] << 48) |
 	     ((uint64_t)ctx->func->bytecode[ctx->lpc + 2] << 40) |
@@ -556,10 +588,10 @@ rt_jit_get_opr_imm64(
 	     ((uint64_t)ctx->func->bytecode[ctx->lpc + 4] << 24) |
 	     ((uint64_t)ctx->func->bytecode[ctx->lpc + 5] << 16) |
 	     ((uint64_t)ctx->func->bytecode[ctx->lpc + 6] << 8) |
-             ((uint64_t)ctx->func->bytecode[ctx->lpc + 7]);
-
+	     ((uint64_t)ctx->func->bytecode[ctx->lpc + 7]);
 	ctx->lpc += 8;
 
+	/* Succeeded: the 64-bit immediate is stored in *d. */
 	return true;
 }
 
@@ -572,12 +604,14 @@ rt_jit_get_opr_tmpvar(
 	struct rt_jit_context *ctx,
 	int *d)
 {
+	/* Reject truncated bytecode before reading the tmpvar index. */
 	if (ctx->lpc + 2 > ctx->func->bytecode_size) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		*d = 0;
 		return false;
 	}
 
+	/* Decode the big-endian 16-bit index and validate its range. */
 	*d = (ctx->func->bytecode[ctx->lpc] << 8) |
 	      ctx->func->bytecode[ctx->lpc + 1];
 	if ((uint32_t)*d >= ctx->func->tmpvar_size) {
@@ -585,8 +619,10 @@ rt_jit_get_opr_tmpvar(
 		return false;
 	}
 
+	/* Advance past the 16-bit tmpvar operand. */
 	ctx->lpc += 2;
 
+	/* Succeeded: the validated tmpvar index is stored in *d. */
 	return true;
 }
 
@@ -599,16 +635,18 @@ rt_jit_get_imm8(
 	struct rt_jit_context *ctx,
 	int *imm8)
 {
+	/* Reject truncated bytecode before reading the 8-bit operand. */
 	if (ctx->lpc + 1 > ctx->func->bytecode_size) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		*imm8 = 0;
 		return false;
 	}
 
+	/* Read the 8-bit immediate and advance the LIR program counter. */
 	*imm8 = ctx->func->bytecode[ctx->lpc];
-
 	ctx->lpc++;
 
+	/* Succeeded: the 8-bit immediate is stored in *imm8. */
 	return true;
 }
 
@@ -620,11 +658,14 @@ rt_jit_visit_ploop_hint_op(struct rt_jit_context *ctx);
 bool
 rt_jit_visit_tmpvar_type_op(struct rt_jit_context *ctx);
 
-/* Non-optimizing backends keep frame tags canonical and only need to consume
- * the explicit materialization boundary. */
+/*
+ * Non-optimizing backends keep frame tags canonical and only need to consume
+ * the explicit materialization boundary.
+ */
 bool
 rt_jit_visit_materialize_type_metadata_op(struct rt_jit_context *ctx);
 
+/* Return whether a temporary has a fixed primitive type. */
 bool
 rt_jit_tmp_has_fixed_primitive_type(struct rt_jit_context *ctx, int tmp, int type);
 
@@ -639,32 +680,35 @@ rt_jit_get_opr_string(
 	uint32_t *len,
 	uint32_t *hash)
 {
+	/* Reject truncated bytecode before reading the string header. */
 	if (ctx->lpc + 8 > ctx->func->bytecode_size) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		*s = 0;
 		return false;
 	}
 
+	/* Decode the string length and precomputed hash. */
 	*len = ((uint32_t)ctx->func->bytecode[ctx->lpc] << 24) |
 		(uint32_t)(ctx->func->bytecode[ctx->lpc + 1] << 16) |
 		(uint32_t)(ctx->func->bytecode[ctx->lpc + 2] << 8) |
 		(uint32_t)ctx->func->bytecode[ctx->lpc + 3];
-
 	*hash = ((uint32_t)ctx->func->bytecode[ctx->lpc + 4] << 24) |
 		(uint32_t)(ctx->func->bytecode[ctx->lpc + 5] << 16) |
 		(uint32_t)(ctx->func->bytecode[ctx->lpc + 6] << 8) |
 		(uint32_t)ctx->func->bytecode[ctx->lpc + 7];
 
+	/* Reject truncated bytecode before pointing into the string body. */
 	if (ctx->lpc + 8 + *len > ctx->func->bytecode_size) {
 		rt_error(ctx->env, BROKEN_BYTECODE);
 		*s = NULL;
 		return false;
 	}
 
+	/* Point into the inline string bytes and advance past the operand. */
 	*s = (const char *)&ctx->func->bytecode[ctx->lpc + 8];
-
 	ctx->lpc += 8 + *len;
 
+	/* Succeeded: *s, *len, and *hash describe the string operand. */
 	return true;
 }
 

@@ -36,43 +36,38 @@ struct accel_runtime_buffer {
 
 struct accel_executor_ops {
 	const char *backend_display_name;
-	const struct accel_program *(*get_program)(
-		const struct accel_prepared_program *prepared);
-	bool (*validate_dispatch_limit)(
-		void *backend_state,
-		const struct accel_prepared_program *prepared,
-		uint32_t kernel_index,
-		uint32_t start,
-		uint32_t trip,
-		char *error,
-		size_t error_size);
-	bool (*create_execution)(
-		void *backend_state,
-		const struct accel_prepared_program *prepared,
-		uint32_t scalar_word_count,
-		const uint32_t scalar_word[],
-		uint32_t result_word_count,
-		const uint32_t result_word[],
-		uint32_t buffer_count,
-		const struct accel_runtime_buffer buffer[],
-		void **execution,
-		char *error,
-		size_t error_size);
-	bool (*dispatch_execution)(
-		void *execution,
-		uint32_t kernel_index,
-		uint32_t start,
-		uint32_t trip,
-		char *error,
-		size_t error_size);
-	bool (*finish_execution)(
-		void *execution,
-		uint32_t result_word_count,
-		uint32_t result_word[],
-		uint32_t buffer_count,
-		struct accel_runtime_buffer buffer[],
-		char *error,
-		size_t error_size);
+	const struct accel_program *(*get_program)(const struct accel_prepared_program *prepared);
+	bool (*validate_dispatch_limit)(void *backend_state,
+					const struct accel_prepared_program *prepared,
+					uint32_t kernel_index,
+					uint32_t start,
+					uint32_t trip,
+					char *error,
+					size_t error_size);
+	bool (*create_execution)(void *backend_state,
+				 const struct accel_prepared_program *prepared,
+				 uint32_t scalar_word_count,
+				 const uint32_t scalar_word[],
+				 uint32_t result_word_count,
+				 const uint32_t result_word[],
+				 uint32_t buffer_count,
+				 const struct accel_runtime_buffer buffer[],
+				 void **execution,
+				 char *error,
+				 size_t error_size);
+	bool (*dispatch_execution)(void *execution,
+				   uint32_t kernel_index,
+				   uint32_t start,
+				   uint32_t trip,
+				   char *error,
+				   size_t error_size);
+	bool (*finish_execution)(void *execution,
+				 uint32_t result_word_count,
+				 uint32_t result_word[],
+				 uint32_t buffer_count,
+				 struct accel_runtime_buffer buffer[],
+				 char *error,
+				 size_t error_size);
 	void (*destroy_execution)(void *execution);
 };
 

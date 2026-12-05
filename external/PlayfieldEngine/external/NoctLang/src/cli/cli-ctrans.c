@@ -12,7 +12,7 @@
 #include "cli-main.h"
 #include "../backend/backend.h"
 
-/* Bytecode File Header */
+/* Bytecode file magic header. */
 #define BYTECODE_HEADER		"Noct Bytecode"
 
 /* i18n.c */
@@ -20,16 +20,14 @@
 void noct_init_locale(void);
 #endif
 
-/* Forward declaration. */
 static bool do_transpile_c(const char *out_file, int in_file_count, const char *in_file[]);
 static bool add_file_hook_c(const char *fname);
 
 /*
- * C Translation
- */
-
-/*
- * The top level function for the C translation mode.
+ * Translates Noct source files into ANSI C.
+ *
+ * Parses optional optimization and SIMD diagnostic flags before reading
+ * the output file path and one or more input paths.
  */
 int
 command_transpile_c(
@@ -38,14 +36,15 @@ command_transpile_c(
 {
 	int first;
 	int optimize_level;
+	int match;
 	bool lineinfo;
+	bool ok;
 	enum cli_optimize_level_result optimize_result;
 
-	/* Optional compiler diagnostics/settings before the output file. */
+	/* Parses optional compiler flags before the output file. */
 	first = 2;
 	while (first < argc) {
-		optimize_result = parse_optimize_level_option(
-			argv[first], &optimize_level, &lineinfo);
+		optimize_result = parse_optimize_level_option(argv[first], &optimize_level, &lineinfo);
 		if (optimize_result == CLI_OPTIMIZE_LEVEL_VALID) {
 			noct_cback_set_optimize_level(optimize_level);
 			noct_cback_set_lineinfo(lineinfo);
@@ -56,7 +55,9 @@ command_transpile_c(
 			printf(N_TR("Invalid optimize-level option %s.\n"), argv[first]);
 			return 1;
 		}
-		if (strcmp(argv[first], "--simd-info") == 0) {
+
+		match = strcmp(argv[first], "--simd-info");
+		if (match == 0) {
 			noct_cback_set_simd_info(true);
 			first++;
 			continue;
@@ -64,18 +65,22 @@ command_transpile_c(
 		break;
 	}
 
+	/* Requires an output file and at least one input path. */
 	if (argc < first + 2) {
 		show_usage();
 		return 1;
 	}
 
-	if (!do_transpile_c(argv[first], argc - first - 1, (const char **)&argv[first + 1]))
+	/* Runs the C translation pipeline over all inputs. */
+	ok = do_transpile_c(argv[first], argc - first - 1, (const char **)&argv[first + 1]);
+	if (!ok)
 		return 1;
 
+	/* Succeeded: all inputs were translated to C. */
 	return 0;
 }
 
-/* Do C translation. */
+/* Translate all input files into a single C output file. */
 static bool
 do_transpile_c(
 	const char *out_file,
@@ -83,43 +88,53 @@ do_transpile_c(
 	const char *in_file[])
 {
 	int i;
+	bool ok;
 
-	/* Initialize the backend. */
-	if (!noct_cback_start(out_file))
+	/* Initializes the C backend for output. */
+	ok = noct_cback_start(out_file);
+	if (!ok)
 		return false;
 
-	/* For each input file or directory. */
+	/* Translates each input file or directory recursively. */
 	for (i = 0; i < in_file_count; i++) {
-		/* Recursively add files. */
-		if (!add_file(in_file[i], add_file_hook_c))
+		ok = add_file(in_file[i], add_file_hook_c);
+		if (!ok)
 			return false;
 	}
 
-	/* Put a epilogue code. */
-	if (!noct_cback_finalize())
+	/* Emits the C epilogue and closes the output. */
+	ok = noct_cback_finalize();
+	if (!ok)
 		return false;
 
+	/* Succeeded: the C output is complete. */
 	return true;
 }
 
-/* "On file add" callback for the recursive file search. */
+/* Load and translate one discovered source file to C. */
 static bool
 add_file_hook_c(
 	const char *fname)
 {
 	char *data;
 	size_t len;
+	bool ok;
 
-	/* Load a file. */
-	if (!load_file_content(fname, &data, &len))
+	/* Loads the source file contents into memory. */
+	ok = load_file_content(fname, &data, &len);
+	if (!ok)
 		return false;
 
-	/* Translate. */
-	if (!noct_cback_translate(fname, data)) {
+	/* Translates the loaded source file into C. */
+	ok = noct_cback_translate(fname, data);
+	if (!ok) {
 		free(data);
 		return false;
 	}
 
+	/* Releases the temporary source buffer. */
 	free(data);
+
+	/* Succeeded: the file was translated to C. */
 	return true;
 }

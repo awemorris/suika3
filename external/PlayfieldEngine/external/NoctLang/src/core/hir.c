@@ -11,14 +11,15 @@
 
 #include <noct/noct.h>
 #include "hir.h"
+#include "ast.h"
+#include "arena.h"
+
 #if defined(NOCT_USE_OPTIMIZER)
 #include "hir_fast_checked.h"
 #include "hir_opt.h"
 #include "hir_fast_func.h"
 #include "hir_opt_parallel.h"
 #endif
-#include "ast.h"
-#include "arena.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,20 +52,21 @@
 #define HIR_FAST_RANK_MAX	8
 
 /* List-add function. */
-#define HIR_ADD_TO_LAST(type, list, p)			\
-	do {						\
-		if (list == NULL) {			\
-			list = p;			\
-		} else {				\
-			type *elem = list;		\
-						\
+#define HIR_ADD_TO_LAST(type, list, p)				\
+	do {							\
+		if (list == NULL) {				\
+			list = p;				\
+		} else {					\
+			type *elem = list;			\
+								\
 			/* Find the current list tail. */	\
-			while (elem->next)		\
-				elem = elem->next;	\
-			elem->next = p;			\
-		}					\
+			while (elem->next)			\
+				elem = elem->next;		\
+			elem->next = p;				\
+		}						\
 	} while (0);
 
+/* Outcome of parsing a positive decimal extent in a __fast shape. */
 enum hir_decimal_result {
 	HIR_DECIMAL_OK,
 	HIR_DECIMAL_INVALID,
@@ -72,6 +74,7 @@ enum hir_decimal_result {
 	HIR_DECIMAL_OVERFLOW
 };
 
+/* Module-wide lowering mode for checked vs. optimizer-owned fast paths. */
 enum hir_prepare_mode {
 	HIR_PREPARE_NONE,
 	HIR_PREPARE_CHECKED,
@@ -91,11 +94,18 @@ struct hir_scope_decl {
 	struct hir_scope_decl *next;
 };
 
+/*
+ * One lexical block on the active scope stack.
+ *
+ * Scopes are chained outward via parent and discarded when leaving the block,
+ * while interned declarations remain in the enclosing function's flat local list.
+ */
 struct hir_scope {
 	struct hir_scope_decl *decls;
 	struct hir_scope *parent;
 };
 
+/* Plain math/conversion intrinsic names lowered to $FastMath in __fast code. */
 static const char *const hir_fast_intrinsic_names[] = {
 	"min", "max", "abs", "sqrt", "sin", "cos", "tan",
 	"asin", "acos", "atan", "atan2", "exp", "ln", "log2",
@@ -253,6 +263,7 @@ hir_build(
 {
 	struct ast_func_list *func_list;
 	struct ast_func *func;
+	struct ast_func afunc;
 	int i;
 
 	assert(hir_file_name == NULL);
@@ -296,9 +307,6 @@ hir_build(
 
 	/* Construct every deferred anonymous function. */
 	for (i = 0; i < hir_anon_func_count; i++) {
-		/* Visit an AST func. */
-		struct ast_func afunc;
-
 		afunc.name = hir_anon_func_name[i];
 		afunc.param_list = hir_anon_func_param_list[i];
 		afunc.return_type_name = NULL;
@@ -308,6 +316,8 @@ hir_build(
 		afunc.is_accel = false;
 		afunc.stmt_list = hir_anon_func_stmt_list[i];
 		afunc.next = NULL;
+
+		/* Visit the deferred anonymous function. */
 		if (!hir_visit_func(&afunc))
 			return false;
 
@@ -315,6 +325,8 @@ hir_build(
 		hir_anon_func_param_list[i] = NULL;
 		hir_anon_func_stmt_list[i] = NULL;
 	}
+
+	/* Succeeded. */
 	return true;
 }
 
@@ -434,11 +446,10 @@ hir_error(
 	const char *message)
 {
 	hir_error_line = line;
-	snprintf(
-		hir_error_message,
-		sizeof(hir_error_message),
-		"%s",
-		message != NULL ? message : "HIR compilation failed.");
+	snprintf(hir_error_message,
+		 sizeof(hir_error_message),
+		 "%s",
+		 message != NULL ? message : "HIR compilation failed.");
 }
 
 /*
@@ -457,6 +468,7 @@ hir_resolve_type_annotation(
 	char msg[256];
 	const char *resolved_name;
 
+	/* Clear the outputs when no type annotation is present. */
 	if (type_name == NULL) {
 		*tag = -1;
 		*packed_type = -1;
@@ -465,12 +477,11 @@ hir_resolve_type_annotation(
 	}
 
 	resolved_name = type_name;
+
+	/* Extract the base type name when a shape suffix is present. */
 	if (strchr(type_name, '(') != NULL) {
 		if (!allow_shape ||
-		    !hir_annotation_base(
-			type_name,
-			base,
-			sizeof(base))) {
+		    !hir_annotation_base(type_name, base, sizeof(base))) {
 			hir_fatal(line, N_TR("Invalid shaped type annotation."));
 			return false;
 		}
@@ -478,20 +489,17 @@ hir_resolve_type_annotation(
 		resolved_name = base;
 	}
 
-	if (!hir_resolve_type_name(
-		resolved_name,
-		tag,
-		packed_type,
-		restricted)) {
-		snprintf(
-			msg,
-			sizeof(msg),
-			N_TR("Unknown type name '%s'."),
-			type_name);
+	/* Resolve the base type name to its HIR tag and packed kind. */
+	if (!hir_resolve_type_name(resolved_name, tag, packed_type, restricted)) {
+		snprintf(msg,
+			 sizeof(msg),
+			 N_TR("Unknown type name '%s'."),
+			 type_name);
 		hir_fatal(line, msg);
 		return false;
 	}
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -568,11 +576,10 @@ void
 hir_out_of_memory(
 	void)
 {
-	snprintf(
-		hir_error_message,
-		sizeof(hir_error_message),
-		"%s: Out of memory error.",
-		hir_file_name != NULL ? hir_file_name : "");
+	snprintf(hir_error_message,
+		 sizeof(hir_error_message),
+		 "%s: Out of memory error.",
+		 hir_file_name != NULL ? hir_file_name : "");
 }
 
 /*
@@ -646,13 +653,11 @@ hir_optimize_func(
 #if !defined(NOCT_USE_OPTIMIZER)
 	return true;
 #else
-	if (getenv("NOCT_PARALLEL_DEBUG") != NULL) {
-		if (!hir_parallel_diagnose_func(
-			func_block,
-			stderr,
-			"parallel-analysis"))
-			return false;
-	}
+
+#ifdef DEBUG_DUMP
+	if (!hir_parallel_diagnose_func(func_block, "parallel-analysis"))
+		return false;
+#endif
 
 	if (optimize_level >= 1) {
 		/* Function inlining. */
@@ -666,9 +671,7 @@ hir_optimize_func(
 		/* Offer marked functions to the optional accelerator optimizer. */
 		if (func_block->val.func.is_accel &&
 		    accel_optimize_func != NULL) {
-			if (!accel_optimize_func(
-				func_block,
-				accel_optimize_userdata))
+			if (!accel_optimize_func(func_block, accel_optimize_userdata))
 				return false;
 
 			/* A consumed hint denotes a committed accelerator rewrite. */
@@ -741,16 +744,16 @@ hir_prepare_module(
 	requested_mode = HIR_PREPARE_CHECKED;
 #endif
 
+	/* Reject mixing optimization levels within one HIR module. */
 	if (hir_prepare_mode == requested_mode)
 		return true;
 	if (hir_prepare_mode != HIR_PREPARE_NONE) {
-		hir_error(
-			0,
-			N_TR("Inconsistent optimization levels for one HIR module."));
+		hir_error(0, N_TR("Inconsistent optimization levels for one HIR module."));
 		return false;
 	}
 
 #if defined(NOCT_USE_OPTIMIZER)
+	/* Run optimizer-owned validation when optimization is enabled. */
 	if (requested_mode == HIR_PREPARE_OPTIMIZER) {
 		if (!hir_fast_checked_module(hir_func_tbl, hir_func_count))
 			return false;
@@ -760,6 +763,7 @@ hir_prepare_module(
 	}
 #endif
 
+	/* Lower checked fast syntax and prepend entry shape checks. */
 	if (!hir_lower_checked_fast_syntax())
 		return false;
 	if (!hir_add_checked_fast_prologues())
@@ -767,6 +771,7 @@ hir_prepare_module(
 
 	hir_prepare_mode = requested_mode;
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -811,18 +816,11 @@ hir_lower_checked_fast_chain(
 
 			/* Lower every statement expression in source order. */
 			while (stmt != NULL) {
-				if (!hir_lower_checked_fast_expr(
-					func,
-					&stmt->lhs,
-					stmt->line)) {
+				if (!hir_lower_checked_fast_expr(func, &stmt->lhs, stmt->line))
 					return false;
-				}
-				if (!hir_lower_checked_fast_expr(
-					func,
-					&stmt->rhs,
-					stmt->line)) {
+				if (!hir_lower_checked_fast_expr(func, &stmt->rhs, stmt->line))
 					return false;
-				}
+
 				stmt = stmt->next;
 			}
 			break;
@@ -831,57 +829,29 @@ hir_lower_checked_fast_chain(
 
 			/* Lower every arm of the conditional chain. */
 			while (branch != NULL) {
-				if (!hir_lower_checked_fast_expr(
-					func,
-					&branch->val.if_.cond,
-					branch->line)) {
+				if (!hir_lower_checked_fast_expr(func, &branch->val.if_.cond, branch->line))
 					return false;
-				}
-				if (!hir_lower_checked_fast_chain(
-					func,
-					branch->val.if_.inner)) {
+				if (!hir_lower_checked_fast_chain(func, branch->val.if_.inner))
 					return false;
-				}
+
 				branch = branch->val.if_.chain_next;
 			}
 			break;
 		case HIR_BLOCK_FOR:
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&block->val.for_.start,
-				block->line)) {
+			if (!hir_lower_checked_fast_expr(func, &block->val.for_.start, block->line))
 				return false;
-			}
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&block->val.for_.stop,
-				block->line)) {
+			if (!hir_lower_checked_fast_expr(func, &block->val.for_.stop, block->line))
 				return false;
-			}
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&block->val.for_.collection,
-				block->line)) {
+			if (!hir_lower_checked_fast_expr(func, &block->val.for_.collection, block->line))
 				return false;
-			}
-			if (!hir_lower_checked_fast_chain(
-				func,
-				block->val.for_.inner)) {
+			if (!hir_lower_checked_fast_chain(func, block->val.for_.inner))
 				return false;
-			}
 			break;
 		case HIR_BLOCK_WHILE:
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&block->val.while_.cond,
-				block->line)) {
+			if (!hir_lower_checked_fast_expr(func, &block->val.while_.cond, block->line))
 				return false;
-			}
-			if (!hir_lower_checked_fast_chain(
-				func,
-				block->val.while_.inner)) {
+			if (!hir_lower_checked_fast_chain(func, block->val.while_.inner))
 				return false;
-			}
 			break;
 		case HIR_BLOCK_END:
 			return true;
@@ -924,191 +894,128 @@ hir_lower_checked_fast_expr(
 	case HIR_EXPR_PAR:
 	case HIR_EXPR_PBASE:
 	case HIR_EXPR_PLEN:
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.unary.expr,
-			line);
+		if (!hir_lower_checked_fast_expr(func, &expr->val.unary.expr, line))
+			return false;
+
+		return true;
 	case HIR_EXPR_CAPTURE:
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.capture.expr,
-			line);
+		if (!hir_lower_checked_fast_expr(func, &expr->val.capture.expr, line))
+			return false;
+
+		return true;
 	case HIR_EXPR_DOT:
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.dot.obj,
-			line);
+		if (!hir_lower_checked_fast_expr(func, &expr->val.dot.obj, line))
+			return false;
+
+		return true;
 	case HIR_EXPR_SUBSCR:
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.binary.expr[0],
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.binary.expr[0], line))
 			return false;
-		}
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.binary.expr[1],
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.binary.expr[1], line))
 			return false;
-		}
 		if (expr->val.binary.expr[1] != NULL &&
 		    expr->val.binary.expr[1]->type == HIR_EXPR_ARRAY &&
 		    expr->val.binary.expr[1]->val.array.is_multi_index) {
-			return hir_lower_checked_fast_multi(func, expr, line);
+			if (!hir_lower_checked_fast_multi(func, expr, line))
+				return false;
 		}
 
 		return true;
 	case HIR_EXPR_CALL:
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.call.func,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.call.func, line))
 			return false;
-		}
 
 		/* Lower every eagerly evaluated call argument. */
 		for (i = 0; i < expr->val.call.arg_count; i++) {
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&expr->val.call.arg[i],
-				line)) {
+			if (!hir_lower_checked_fast_expr(func, &expr->val.call.arg[i], line))
 				return false;
-			}
 		}
 
 		if (expr->val.call.func == NULL ||
 		    expr->val.call.func->type != HIR_EXPR_TERM)
 			return true;
+
 		term = expr->val.call.func->val.term.term;
 		if (term == NULL || term->type != HIR_TERM_SYMBOL)
 			return true;
+
 		name = term->val.symbol;
 		if (!hir_is_fast_intrinsic_name(name) ||
-		    hir_has_function_name(name)) {
+		    hir_has_function_name(name))
 			return true;
-		}
 
-		return hir_rewrite_fast_intrinsic(expr, name);
-	case HIR_EXPR_THISCALL:
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.thiscall.obj,
-			line)) {
+		if (!hir_rewrite_fast_intrinsic(expr, name))
 			return false;
-		}
+
+		return true;
+	case HIR_EXPR_THISCALL:
+		if (!hir_lower_checked_fast_expr(func, &expr->val.thiscall.obj, line))
+			return false;
 
 		/* Lower every eagerly evaluated method argument. */
 		for (i = 0; i < expr->val.thiscall.arg_count; i++) {
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&expr->val.thiscall.arg[i],
-				line)) {
+			if (!hir_lower_checked_fast_expr(func, &expr->val.thiscall.arg[i], line))
 				return false;
-			}
 		}
 
 		return true;
 	case HIR_EXPR_ARRAY:
 		/* Lower every eagerly evaluated array element. */
 		for (i = 0; i < expr->val.array.elem_count; i++) {
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&expr->val.array.elem[i],
-				line)) {
+			if (!hir_lower_checked_fast_expr(func, &expr->val.array.elem[i], line))
 				return false;
-			}
 		}
 
 		return true;
 	case HIR_EXPR_DICT:
 		/* Lower every eagerly evaluated dictionary value. */
 		for (i = 0; i < expr->val.dict.kv_count; i++) {
-			if (!hir_lower_checked_fast_expr(
-				func,
-				&expr->val.dict.value[i],
-				line)) {
+			if (!hir_lower_checked_fast_expr(func, &expr->val.dict.value[i], line))
 				return false;
-			}
 		}
 
 		return true;
 	case HIR_EXPR_NEW:
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.new_.init,
-			line);
+		if (!hir_lower_checked_fast_expr(func, &expr->val.new_.init, line))
+			return false;
+
+		return true;
 	case HIR_EXPR_SELECT:
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.select.cond,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.select.cond, line))
 			return false;
-		}
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.select.if_true,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.select.if_true, line))
 			return false;
-		}
+		if (!hir_lower_checked_fast_expr(func, &expr->val.select.if_false, line))
+			return false;
 
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.select.if_false,
-			line);
+		return true;
 	case HIR_EXPR_PMASKSTORE32:
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.mask_store.base,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.mask_store.base, line))
 			return false;
-		}
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.mask_store.offset,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.mask_store.offset, line))
 			return false;
-		}
+		if (!hir_lower_checked_fast_expr(func, &expr->val.mask_store.mask, line))
+			return false;
 
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.mask_store.mask,
-			line);
+		return true;
 	case HIR_EXPR_PGATHER32:
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.gather.base,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.gather.base, line))
 			return false;
-		}
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.gather.length,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.gather.length, line))
 			return false;
-		}
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.gather.index,
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.gather.index, line))
 			return false;
-		}
+		if (!hir_lower_checked_fast_expr(func, &expr->val.gather.packed, line))
+			return false;
 
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.gather.packed,
-			line);
+		return true;
 	default:
-		if (!hir_lower_checked_fast_expr(
-			func,
-			&expr->val.binary.expr[0],
-			line)) {
+		if (!hir_lower_checked_fast_expr(func, &expr->val.binary.expr[0], line))
 			return false;
-		}
+		if (!hir_lower_checked_fast_expr(func, &expr->val.binary.expr[1], line))
+			return false;
 
-		return hir_lower_checked_fast_expr(
-			func,
-			&expr->val.binary.expr[1],
-			line);
+		return true;
 	}
 }
 
@@ -1133,31 +1040,27 @@ hir_lower_checked_fast_multi(
 	assert(subscript->type == HIR_EXPR_SUBSCR);
 
 	array = subscript->val.binary.expr[1];
-	param_index = hir_find_shaped_param(
-		func,
-		subscript->val.binary.expr[0]);
+
+	/* Resolve the directly named shaped parameter on the subscript base. */
+	param_index = hir_find_shaped_param(func, subscript->val.binary.expr[0]);
 	if (param_index < 0) {
-		hir_error(
-			line,
-			N_TR("A multi-dimensional subscript requires a directly named shaped parameter."));
+		hir_error(line, N_TR("A multi-dimensional subscript requires a directly named shaped parameter."));
 		return false;
 	}
 
+	/* Parse the parameter's exact shape extents and validate the index count. */
 	memset(extent, 0, sizeof(extent));
-	if (!hir_parse_shape_extent_exprs(
-		func,
-		func->val.func.param_type_name[param_index],
-		extent,
-		&rank)) {
+	if (!hir_parse_shape_extent_exprs(func,
+					  func->val.func.param_type_name[param_index],
+					  extent,
+					  &rank))
 		return false;
-	}
 	if (array->val.array.elem_count != rank) {
-		hir_error(
-			line,
-			N_TR("The number of indices does not match the __fast parameter rank."));
+		hir_error(line, N_TR("The number of indices does not match the __fast parameter rank."));
 		return false;
 	}
 
+	/* Build the $Fast.index<rank> callee expression. */
 	dot = hir_malloc(sizeof(*dot));
 	if (dot == NULL) {
 		hir_out_of_memory();
@@ -1169,6 +1072,7 @@ hir_lower_checked_fast_multi(
 	dot->val.dot.obj = hir_make_symbol_expr("$Fast");
 	if (dot->val.dot.obj == NULL)
 		return false;
+
 	snprintf(helper, sizeof(helper), "index%u", rank);
 	dot->val.dot.symbol = hir_strdup(helper);
 	if (dot->val.dot.symbol == NULL) {
@@ -1176,6 +1080,7 @@ hir_lower_checked_fast_multi(
 		return false;
 	}
 
+	/* Build the checked index helper call. */
 	call = hir_malloc(sizeof(*call));
 	if (call == NULL) {
 		hir_out_of_memory();
@@ -1195,6 +1100,7 @@ hir_lower_checked_fast_multi(
 
 	subscript->val.binary.expr[1] = call;
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -1321,6 +1227,8 @@ hir_add_checked_fast_prologue(
 	struct hir_block *prologue;
 	struct hir_stmt *first;
 	struct hir_stmt *last;
+	struct hir_stmt *stmt;
+	const char *annotation;
 	uint32_t i;
 
 	assert(func != NULL);
@@ -1334,16 +1242,11 @@ hir_add_checked_fast_prologue(
 
 	/* Build one ordinary checked call for every shaped parameter. */
 	for (i = 0; i < func->val.func.param_count; i++) {
-		struct hir_stmt *stmt;
-		const char *annotation;
-
 		annotation = func->val.func.param_type_name[i];
 		if (annotation == NULL || strchr(annotation, '(') == NULL)
 			continue;
 		if (func->val.func.param_type[i] != NOCT_VALUE_PACKED) {
-			hir_error(
-				func->line,
-				N_TR("A shaped __fast parameter must be a Packed type."));
+			hir_error(func->line, N_TR("A shaped __fast parameter must be a Packed type."));
 			return false;
 		}
 		if (!hir_build_shape_check_stmt(func, i, &stmt))
@@ -1359,6 +1262,7 @@ hir_add_checked_fast_prologue(
 	if (first == NULL)
 		return true;
 
+	/* Prepend a prologue block holding the generated shape checks. */
 	prologue = hir_malloc(sizeof(*prologue));
 	if (prologue == NULL) {
 		hir_out_of_memory();
@@ -1376,8 +1280,10 @@ hir_add_checked_fast_prologue(
 	prologue->val.basic.stmt_list = first;
 	func->val.func.inner = prologue;
 
+	/* Succeeded. */
 	return true;
 }
+
 /* Build one call to the immutable internal exact-shape helper. */
 static bool
 hir_build_shape_check_stmt(
@@ -1399,14 +1305,13 @@ hir_build_shape_check_stmt(
 	assert(stmt_ret != NULL);
 
 	memset(extent, 0, sizeof(extent));
-	if (!hir_parse_shape_extent_exprs(
-		func,
-		func->val.func.param_type_name[param_index],
-		extent,
-		&rank)) {
+	if (!hir_parse_shape_extent_exprs(func,
+					  func->val.func.param_type_name[param_index],
+					  extent,
+					  &rank))
 		return false;
-	}
 
+	/* Build the $Fast.shape<rank> callee expression. */
 	dot = hir_malloc(sizeof(*dot));
 	if (dot == NULL) {
 		hir_out_of_memory();
@@ -1425,6 +1330,7 @@ hir_build_shape_check_stmt(
 		return false;
 	}
 
+	/* Build the exact-shape check call expression. */
 	call = hir_malloc(sizeof(*call));
 	if (call == NULL) {
 		hir_out_of_memory();
@@ -1435,8 +1341,7 @@ hir_build_shape_check_stmt(
 	call->type = HIR_EXPR_CALL;
 	call->val.call.func = dot;
 	call->val.call.arg_count = rank + 1;
-	call->val.call.arg[0] = hir_make_symbol_expr(
-		func->val.func.param_name[param_index]);
+	call->val.call.arg[0] = hir_make_symbol_expr(func->val.func.param_name[param_index]);
 	if (call->val.call.arg[0] == NULL)
 		return false;
 
@@ -1500,9 +1405,7 @@ hir_parse_shape_extent_exprs(
 	/* Parse every comma-separated extent in source order. */
 	while (cursor < close) {
 		if (rank >= HIR_FAST_RANK_MAX) {
-			hir_error(
-				func->line,
-				N_TR("A __fast parameter shape has more than 8 dimensions."));
+			hir_error(func->line, N_TR("A __fast parameter shape has more than 8 dimensions."));
 			return false;
 		}
 
@@ -1514,42 +1417,29 @@ hir_parse_shape_extent_exprs(
 
 		length = (size_t)(cursor - item);
 		if (length == 0) {
-			hir_error(
-				func->line,
-				N_TR("Invalid empty __fast shape extent."));
+			hir_error(func->line, N_TR("Invalid empty __fast shape extent."));
 			return false;
 		}
 
 		if (item[0] >= '0' && item[0] <= '9') {
-			decimal_result = hir_parse_positive_decimal(
-				item,
-				length,
-				&constant);
+			decimal_result = hir_parse_positive_decimal(item, length, &constant);
 			if (decimal_result == HIR_DECIMAL_OVERFLOW) {
-				hir_error(
-					func->line,
-					N_TR("__fast shape extent is too large."));
+				hir_error(func->line, N_TR("__fast shape extent is too large."));
 				return false;
 			}
 			if (decimal_result == HIR_DECIMAL_ZERO) {
-				hir_error(
-					func->line,
-					N_TR("A __fast shape extent must be positive."));
+				hir_error(func->line, N_TR("A __fast shape extent must be positive."));
 				return false;
 			}
 			if (decimal_result != HIR_DECIMAL_OK) {
-				hir_error(
-					func->line,
-					N_TR("Invalid __fast shape extent."));
+				hir_error(func->line, N_TR("Invalid __fast shape extent."));
 				return false;
 			}
 
 			extent[rank] = hir_make_integer_expr(constant);
 		} else {
 			if (!hir_is_identifier(item, length)) {
-				hir_error(
-					func->line,
-					N_TR("Invalid __fast shape extent."));
+				hir_error(func->line, N_TR("Invalid __fast shape extent."));
 				return false;
 			}
 
@@ -1557,14 +1447,11 @@ hir_parse_shape_extent_exprs(
 			if (param_index < 0 ||
 			    (func->val.func.param_type[param_index] != NOCT_VALUE_INT &&
 			     func->val.func.param_type[param_index] != NOCT_VALUE_LONG)) {
-				hir_error(
-					func->line,
-					N_TR("A dynamic __fast shape extent must name an int or long parameter."));
+				hir_error(func->line, N_TR("A dynamic __fast shape extent must name an int or long parameter."));
 				return false;
 			}
 
-			extent[rank] = hir_make_symbol_expr(
-				func->val.func.param_name[param_index]);
+			extent[rank] = hir_make_symbol_expr(func->val.func.param_name[param_index]);
 		}
 
 		if (extent[rank] == NULL)
@@ -1574,9 +1461,7 @@ hir_parse_shape_extent_exprs(
 		if (cursor < close) {
 			cursor++;
 			if (cursor == close) {
-				hir_error(
-					func->line,
-					N_TR("Invalid empty __fast shape extent."));
+				hir_error(func->line, N_TR("Invalid empty __fast shape extent."));
 				return false;
 			}
 		}
@@ -1790,12 +1675,11 @@ hir_scope_push(
 			    lhs->type == AST_EXPR_TERM &&
 			    lhs->val.term.term != NULL &&
 			    lhs->val.term.term->type == AST_TERM_SYMBOL) {
-				if (!hir_scope_add_decl(
-					stmt->line,
-					lhs->val.term.term->val.symbol,
-					false,
-					stmt->val.assign.is_let,
-					NULL)) {
+				if (!hir_scope_add_decl(stmt->line,
+							lhs->val.term.term->val.symbol,
+							false,
+							stmt->val.assign.is_let,
+							NULL)) {
 					hir_scope_top = scope->parent;
 					return false;
 				}
@@ -1852,22 +1736,19 @@ hir_scope_declare(
 
 	decl = hir_scope_find_here(hir_scope_top, src_name);
 	if (decl == NULL) {
-		if (!hir_scope_add_decl(
-			line,
-			src_name,
-			false,
-			is_let,
-			&decl)) {
+		if (!hir_scope_add_decl(line,
+					src_name,
+					false,
+					is_let,
+					&decl))
 			return false;
-		}
 	}
 
 	if (decl->declared) {
-		snprintf(
-			msg,
-			sizeof(msg),
-			N_TR("Variable '%s' is already declared in this scope."),
-			src_name);
+		snprintf(msg,
+			 sizeof(msg),
+			 N_TR("Variable '%s' is already declared in this scope."),
+			 src_name);
 		hir_error(line, msg);
 		return false;
 	}
@@ -1915,11 +1796,10 @@ hir_scope_resolve(
 		return true;
 
 	if (!decl->declared) {
-		snprintf(
-			msg,
-			sizeof(msg),
-			N_TR("Variable '%s' is used before its declaration."),
-			src_name);
+		snprintf(msg,
+			 sizeof(msg),
+			 N_TR("Variable '%s' is used before its declaration."),
+			 src_name);
 		hir_error(line, msg);
 		return false;
 	}
@@ -1952,11 +1832,10 @@ hir_scope_check_assign(
 			if (decl->int_name != NULL &&
 			    strcmp(decl->int_name, int_name) == 0) {
 				if (decl->is_let) {
-					snprintf(
-						msg,
-						sizeof(msg),
-						N_TR("Cannot assign to 'let' variable '%s'."),
-						decl->src_name);
+					snprintf(msg,
+						 sizeof(msg),
+						 N_TR("Cannot assign to 'let' variable '%s'."),
+						 decl->src_name);
 					hir_error(line, msg);
 					return false;
 				}
@@ -2030,11 +1909,10 @@ hir_scope_add_decl(
 	assert(src_name != NULL);
 
 	if (hir_scope_find_here(hir_scope_top, src_name) != NULL) {
-		snprintf(
-			msg,
-			sizeof(msg),
-			N_TR("Variable '%s' is already declared in this scope."),
-			src_name);
+		snprintf(msg,
+			 sizeof(msg),
+			 N_TR("Variable '%s' is already declared in this scope."),
+			 src_name);
 		hir_error(line, msg);
 		return false;
 	}
@@ -2103,6 +1981,9 @@ hir_fast_stmt_list_returns(
 	const struct ast_stmt_list *list)
 {
 	const struct ast_stmt *stmt;
+	const struct ast_stmt *branch;
+	bool all_return;
+	bool has_else;
 
 	stmt = list != NULL ? list->list : NULL;
 
@@ -2112,24 +1993,23 @@ hir_fast_stmt_list_returns(
 			return true;
 
 		if (stmt->type == AST_STMT_IF) {
-			const struct ast_stmt *branch = stmt->next;
-			bool all_return = hir_fast_stmt_list_returns(
-				stmt->val.if_.stmt_list);
-			bool has_else = false;
+			branch = stmt->next;
+			all_return = hir_fast_stmt_list_returns(stmt->val.if_.stmt_list);
+			has_else = false;
 
 			/* Check every directly following elif and else branch. */
 			while (branch != NULL &&
 			       (branch->type == AST_STMT_ELIF ||
 				branch->type == AST_STMT_ELSE)) {
 				if (branch->type == AST_STMT_ELIF) {
-					all_return = all_return &&
-						hir_fast_stmt_list_returns(
-							branch->val.elif.stmt_list);
+					if (all_return &&
+					    !hir_fast_stmt_list_returns(branch->val.elif.stmt_list))
+						all_return = false;
 				} else {
 					has_else = true;
-					all_return = all_return &&
-						hir_fast_stmt_list_returns(
-							branch->val.else_.stmt_list);
+					if (all_return &&
+					    !hir_fast_stmt_list_returns(branch->val.else_.stmt_list))
+						all_return = false;
 				}
 
 				branch = branch->next;
@@ -2145,6 +2025,7 @@ hir_fast_stmt_list_returns(
 	return false;
 }
 
+/* Construct an HIR function block from an AST function. */
 static bool
 hir_visit_func(
 	struct ast_func *afunc)
@@ -2153,6 +2034,9 @@ hir_visit_func(
 	struct hir_block *end_block;
 	struct hir_block *cur_block;
 	struct hir_block *prev_block;
+	struct hir_local *plocal;
+	bool return_restricted;
+	bool param_ok;
 
 	/* Check maximum functions. */
 	if (hir_func_count >= HIR_FUNC_MAX) {
@@ -2175,6 +2059,7 @@ hir_visit_func(
 		hir_out_of_memory();
 		return false;
 	}
+
 	/* Construct the function through one cleanup-controlled attempt. */
 	do {
 		/* Set a func name. */
@@ -2208,21 +2093,17 @@ hir_visit_func(
 		 * Resolve the optional return type. Restrict is an input alias
 		 * contract and is meaningless on a returned value.
 		 */
-		{
-			bool return_restricted;
-
-			if (!hir_resolve_type_annotation(
-				0,
-				afunc->return_type_name,
-				false,
-				&func_block->val.func.return_type,
-				&func_block->val.func.return_packed_type,
-				&return_restricted))
-				break;
-			if (return_restricted) {
-				hir_fatal(0, N_TR("A restricted packed type is only valid for a parameter."));
-				break;
-			}
+		if (!hir_resolve_type_annotation(0,
+						 afunc->return_type_name,
+						 false,
+						 &func_block->val.func.return_type,
+						 &func_block->val.func.return_packed_type,
+						 &return_restricted)) {
+			break;
+		}
+		if (return_restricted) {
+			hir_fatal(0, N_TR("A restricted packed type is only valid for a parameter."));
+			break;
 		}
 
 		/* Alloc an end block. */
@@ -2239,33 +2120,28 @@ hir_visit_func(
 		/* Set end_block to the succ of func_block. */
 		func_block->succ = end_block;
 
-		/* Visit the stmt_list. */
 		/* Begin the function scope (params + top-level vars). */
 		hir_scope_begin_func();
 		if (!hir_scope_push(afunc->stmt_list))
 			break;
-		{
-			struct hir_local *plocal;
-			bool param_ok;
 
-			/*
-			 * Register the parameters added by hir_visit_param_list().
-			 * At this point, the local list contains only parameters.
-			 */
-			param_ok = true;
-			plocal = func_block->val.func.local;
+		/*
+		 * Register the parameters added by hir_visit_param_list().
+		 * At this point, the local list contains only parameters.
+		 */
+		param_ok = true;
+		plocal = func_block->val.func.local;
 
-			/* Register every function parameter in the scope. */
-			while (plocal != NULL) {
-				if (!hir_scope_add_param(0, plocal->symbol)) {
-					param_ok = false;
-					break;
-				}
-				plocal = plocal->next;
-			}
-			if (!param_ok)
+		/* Register every function parameter in the scope. */
+		while (plocal != NULL) {
+			if (!hir_scope_add_param(0, plocal->symbol)) {
+				param_ok = false;
 				break;
+			}
+			plocal = plocal->next;
 		}
+		if (!param_ok)
+			break;
 
 		if (afunc->stmt_list != NULL) {
 			/* Pre-allocate a first inner basic block. */
@@ -2283,12 +2159,12 @@ hir_visit_func(
 			/* Visit the stmt_list. */
 			cur_block = func_block->val.func.inner;
 			prev_block = NULL;
-			if (!hir_visit_stmt_list(
-				&cur_block,
-				&prev_block,
-				func_block,
-				afunc->stmt_list))
+			if (!hir_visit_stmt_list(&cur_block,
+						 &prev_block,
+						 func_block,
+						 afunc->stmt_list)) {
 				break;
+			}
 
 			/* If the first inner block was garbage-collected. */
 			if (cur_block == NULL)
@@ -2558,7 +2434,12 @@ hir_visit_stmt(
 		break;
 	}
 
-	return result;
+	/* Propagates a statement conversion failure. */
+	if (!result)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }
 
 /* Visit an AST expr stmt. */
@@ -2625,6 +2506,18 @@ hir_visit_assign_stmt(
 	struct ast_stmt *cur_astmt)
 {
 	struct hir_stmt *hstmt;
+	struct ast_expr *alhs;
+	struct hir_term *lhs_term;
+	struct hir_expr *lhs_expr;
+	struct hir_scope_decl *scope_decl;
+	const char *src_name;
+	const char *int_name;
+	int anno_tag;
+	int anno_packed_type;
+	bool anno_restricted;
+	int constructor_packed_type;
+	int declared_scalar_kind;
+	int storage_class;
 	bool is_lhs_ok;
 
 	UNUSED_PARAMETER(prev_block);
@@ -2653,19 +2546,6 @@ hir_visit_assign_stmt(
 	 * use resolution and the initializer remains inside the TDZ.
 	 */
 	if (cur_astmt->val.assign.is_var || cur_astmt->val.assign.is_let) {
-		struct ast_expr *alhs;
-		struct hir_term *lhs_term;
-		struct hir_expr *lhs_expr;
-		struct hir_scope_decl *scope_decl;
-		const char *src_name;
-		const char *int_name;
-		int anno_tag;
-		int anno_packed_type;
-		bool anno_restricted;
-		int constructor_packed_type;
-		int declared_scalar_kind;
-		int storage_class;
-
 		alhs = cur_astmt->val.assign.lhs;
 		if (alhs == NULL ||
 		    alhs->type != AST_EXPR_TERM ||
@@ -2677,23 +2557,21 @@ hir_visit_assign_stmt(
 		src_name = alhs->val.term.term->val.symbol;
 
 		/* Validate the optional type annotation (hint only). */
-		if (!hir_resolve_type_annotation(
-			cur_astmt->line,
-			cur_astmt->val.assign.type_name,
-			false,
-			&anno_tag,
-			&anno_packed_type,
-			&anno_restricted)) {
+		if (!hir_resolve_type_annotation(cur_astmt->line,
+						 cur_astmt->val.assign.type_name,
+						 false,
+						 &anno_tag,
+						 &anno_packed_type,
+						 &anno_restricted)) {
 			hir_free_stmt(hstmt);
 			return false;
 		}
 
-		if (!hir_scope_declare(
-			cur_astmt->line,
-			src_name,
-			cur_astmt->val.assign.is_let,
-			&int_name,
-			&scope_decl)) {
+		if (!hir_scope_declare(cur_astmt->line,
+				       src_name,
+				       cur_astmt->val.assign.is_let,
+				       &int_name,
+				       &scope_decl)) {
 			hir_free_stmt(hstmt);
 			return false;
 		}
@@ -2705,15 +2583,9 @@ hir_visit_assign_stmt(
 		}
 		hir_scope_mark_declared(scope_decl);
 
-		/* Build the LHS term with the internal name. */
+		/* Allocate the LHS term for the internal name. */
 		lhs_term = hir_malloc(sizeof(struct hir_term));
-		lhs_expr = hir_malloc(sizeof(struct hir_expr));
 		if (lhs_term == NULL) {
-			hir_out_of_memory();
-			return false;
-		}
-
-		if (lhs_expr == NULL) {
 			hir_out_of_memory();
 			return false;
 		}
@@ -2722,6 +2594,13 @@ hir_visit_assign_stmt(
 		lhs_term->type = HIR_TERM_SYMBOL;
 		lhs_term->val.symbol = hir_strdup(int_name);
 		if (lhs_term->val.symbol == NULL) {
+			hir_out_of_memory();
+			return false;
+		}
+
+		/* Allocate the LHS expression wrapping the symbol term. */
+		lhs_expr = hir_malloc(sizeof(struct hir_expr));
+		if (lhs_expr == NULL) {
 			hir_out_of_memory();
 			return false;
 		}
@@ -2744,21 +2623,21 @@ hir_visit_assign_stmt(
 			HIR_LOCAL_STORAGE_SCALAR;
 		declared_scalar_kind =
 			hir_declared_scalar_kind(cur_astmt->val.assign.type_name);
-		if (!hir_set_local_declaration(
-			*cur_block,
-			lhs_term->val.symbol,
-			cur_astmt->val.assign.is_let ?
-				HIR_LOCAL_DECL_LET :
-				HIR_LOCAL_DECL_VAR,
-			anno_tag,
-			cur_astmt->val.assign.type_name,
-			declared_scalar_kind,
-			anno_packed_type,
-			storage_class,
-			cur_astmt->line,
-			hstmt,
-			hstmt->rhs))
+		if (!hir_set_local_declaration(*cur_block,
+					       lhs_term->val.symbol,
+					       cur_astmt->val.assign.is_let ?
+						       HIR_LOCAL_DECL_LET :
+						       HIR_LOCAL_DECL_VAR,
+					       anno_tag,
+					       cur_astmt->val.assign.type_name,
+					       declared_scalar_kind,
+					       anno_packed_type,
+					       storage_class,
+					       cur_astmt->line,
+					       hstmt,
+					       hstmt->rhs)) {
 			return false;
+		}
 
 		/* Add hstmt to the end of the block. */
 		HIR_ADD_TO_LAST(struct hir_stmt, (*cur_block)->val.basic.stmt_list, hstmt);
@@ -2791,9 +2670,8 @@ hir_visit_assign_stmt(
 	/* Reject assignment to a let binding. */
 	if (hstmt->lhs->type == HIR_EXPR_TERM &&
 	    hstmt->lhs->val.term.term->type == HIR_TERM_SYMBOL) {
-		if (!hir_scope_check_assign(
-			cur_astmt->line,
-			hstmt->lhs->val.term.term->val.symbol)) {
+		if (!hir_scope_check_assign(cur_astmt->line,
+					    hstmt->lhs->val.term.term->val.symbol)) {
 			hir_free_stmt(hstmt);
 			return false;
 		}
@@ -2816,6 +2694,7 @@ hir_visit_assign_stmt(
 	return true;
 }
 
+/* Find a local entry by internal symbol within the enclosing function. */
 static struct hir_local *
 hir_find_local(
 	struct hir_block *block,
@@ -2842,6 +2721,7 @@ hir_find_local(
 	return NULL;
 }
 
+/* Record declaration metadata for an existing local entry. */
 static bool
 hir_set_local_declaration(
 	struct hir_block *block,
@@ -2929,6 +2809,7 @@ hir_packed_constructor_type(
 	return -1;
 }
 
+/* Map a scalar type annotation spelling to its HIR scalar kind. */
 static int
 hir_declared_scalar_kind(
 	const char *type_name)
@@ -3028,11 +2909,10 @@ hir_visit_if_stmt(
 	if (cur_astmt->val.if_.stmt_list != NULL) {
 		inner_cur_block = if_block->val.if_.inner;
 		inner_prev_block = NULL;
-		if (!hir_visit_stmt_list(
-			&inner_cur_block,
-			&inner_prev_block,
-			if_block,
-			cur_astmt->val.if_.stmt_list)) {
+		if (!hir_visit_stmt_list(&inner_cur_block,
+					 &inner_prev_block,
+					 if_block,
+					 cur_astmt->val.if_.stmt_list)) {
 			hir_free_block(if_block);
 			return false;
 		}
@@ -3135,11 +3015,10 @@ hir_visit_elif_stmt(
 	if (cur_astmt->val.elif.stmt_list != NULL) {
 		inner_cur_block = elif_block->val.if_.inner;
 		inner_prev_block = NULL;
-		if (!hir_visit_stmt_list(
-			&inner_cur_block,
-			&inner_prev_block,
-			elif_block,
-			cur_astmt->val.elif.stmt_list)) {
+		if (!hir_visit_stmt_list(&inner_cur_block,
+					 &inner_prev_block,
+					 elif_block,
+					 cur_astmt->val.elif.stmt_list)) {
 			hir_free_block(elif_block);
 			return false;
 		}
@@ -3230,11 +3109,10 @@ hir_visit_else_stmt(
 	if (cur_astmt->val.else_.stmt_list != NULL) {
 		inner_cur_block = else_block->val.if_.inner;
 		inner_prev_block = NULL;
-		if (!hir_visit_stmt_list(
-			&inner_cur_block,
-			&inner_prev_block,
-			else_block,
-			cur_astmt->val.else_.stmt_list)) {
+		if (!hir_visit_stmt_list(&inner_cur_block,
+					 &inner_prev_block,
+					 else_block,
+					 cur_astmt->val.else_.stmt_list)) {
 			hir_free_block(else_block);
 			return false;
 		}
@@ -3329,11 +3207,10 @@ hir_visit_while_stmt(
 	if (cur_astmt->val.while_.stmt_list != NULL) {
 		inner_cur_block = while_block->val.while_.inner;
 		inner_prev_block = NULL;
-		if (!hir_visit_stmt_list(
-			&inner_cur_block,
-			&inner_prev_block,
-			while_block,
-			cur_astmt->val.while_.stmt_list)) {
+		if (!hir_visit_stmt_list(&inner_cur_block,
+					 &inner_prev_block,
+					 while_block,
+					 cur_astmt->val.while_.stmt_list)) {
 			hir_free_block(while_block);
 			return false;
 		}
@@ -3361,6 +3238,11 @@ hir_visit_for_stmt(
 	struct hir_block *exit_block;
 	struct hir_block *inner_cur_block;
 	struct hir_block *inner_prev_block;
+	struct hir_scope_decl *scope_decl;
+	const char *names[3];
+	char **fields[3];
+	const char *iname;
+	int k;
 
 	assert(cur_block != NULL);
 	assert(*cur_block != NULL);
@@ -3453,69 +3335,57 @@ hir_visit_for_stmt(
 		hir_free_block(for_block);
 		return false;
 	}
-	{
-		static const char *empty = "";
-		const char *names[3];
-		char **fields[3];
-		int k;
 
-		names[0] = cur_astmt->val.for_.counter_symbol;
-		names[1] = cur_astmt->val.for_.key_symbol;
-		names[2] = cur_astmt->val.for_.value_symbol;
-		fields[0] = &for_block->val.for_.counter_symbol;
-		fields[1] = &for_block->val.for_.key_symbol;
-		fields[2] = &for_block->val.for_.value_symbol;
-		(void)empty;
+	names[0] = cur_astmt->val.for_.counter_symbol;
+	names[1] = cur_astmt->val.for_.key_symbol;
+	names[2] = cur_astmt->val.for_.value_symbol;
+	fields[0] = &for_block->val.for_.counter_symbol;
+	fields[1] = &for_block->val.for_.key_symbol;
+	fields[2] = &for_block->val.for_.value_symbol;
 
-		/* Register every loop variable in the body scope. */
-		for (k = 0; k < 3; k++) {
-			struct hir_scope_decl *scope_decl;
-			const char *iname;
+	/* Register every loop variable in the body scope. */
+	for (k = 0; k < 3; k++) {
+		if (names[k] == NULL)
+			continue;
 
-			if (names[k] == NULL)
-				continue;
-
-			if (!hir_scope_declare(
-				cur_astmt->line,
-				names[k],
-				false,
-				&iname,
-				&scope_decl)) {
-				hir_free_block(for_block);
-				return false;
-			}
-			hir_scope_mark_declared(scope_decl);
-			*fields[k] = hir_strdup(iname);
-			if (*fields[k] == NULL) {
-				hir_out_of_memory();
-				return false;
-			}
-			if (!hir_add_local(*cur_block, *fields[k]))
-				return false;
-			if (!hir_set_local_declaration(
-				*cur_block,
-				*fields[k],
-				HIR_LOCAL_DECL_LOOP_COUNTER,
-				-1,
-				NULL,
-				HIR_DECL_SCALAR_UNKNOWN,
-				-1,
-				HIR_LOCAL_STORAGE_SCALAR,
-				cur_astmt->line,
-				NULL,
-				NULL))
-				return false;
+		if (!hir_scope_declare(cur_astmt->line,
+				       names[k],
+				       false,
+				       &iname,
+				       &scope_decl)) {
+			hir_free_block(for_block);
+			return false;
+		}
+		hir_scope_mark_declared(scope_decl);
+		*fields[k] = hir_strdup(iname);
+		if (*fields[k] == NULL) {
+			hir_out_of_memory();
+			return false;
+		}
+		if (!hir_add_local(*cur_block, *fields[k]))
+			return false;
+		if (!hir_set_local_declaration(*cur_block,
+					       *fields[k],
+					       HIR_LOCAL_DECL_LOOP_COUNTER,
+					       -1,
+					       NULL,
+					       HIR_DECL_SCALAR_UNKNOWN,
+					       -1,
+					       HIR_LOCAL_STORAGE_SCALAR,
+					       cur_astmt->line,
+					       NULL,
+					       NULL)) {
+			return false;
 		}
 	}
 
 	/* Visit an inner stmt_list */
 	inner_cur_block = for_block->val.for_.inner;
 	inner_prev_block = NULL;
-	if (!hir_visit_stmt_list(
-		&inner_cur_block,
-		&inner_prev_block,
-		for_block,
-		cur_astmt->val.for_.stmt_list)) {
+	if (!hir_visit_stmt_list(&inner_cur_block,
+				 &inner_prev_block,
+				 for_block,
+				 cur_astmt->val.for_.stmt_list)) {
 		hir_free_block(for_block);
 		return false;
 	}
@@ -3607,6 +3477,10 @@ hir_visit_expr(
 	struct hir_expr **hexpr,
 	struct ast_expr *aexpr)
 {
+	struct ast_expr *func;
+	struct ast_expr *obj;
+	const char *symbol;
+	bool is_thiscall;
 	bool result;
 
 	assert(hexpr != NULL);
@@ -3688,12 +3562,6 @@ hir_visit_expr(
 		result = hir_visit_dot_expr(hexpr, aexpr);
 		break;
 	case AST_EXPR_CALL:
-	{
-		struct ast_expr *func;
-		struct ast_expr *obj;
-		const char *symbol;
-		bool is_thiscall;
-
 		func = aexpr->val.call.func;
 		is_thiscall = false;
 		if (func != NULL &&
@@ -3719,7 +3587,6 @@ hir_visit_expr(
 		else
 			result = hir_visit_call_expr(hexpr, aexpr);
 		break;
-	}
 	case AST_EXPR_ARRAY:
 		result = hir_visit_array_expr(hexpr, aexpr);
 		break;
@@ -3738,7 +3605,12 @@ hir_visit_expr(
 		break;
 	}
 
-	return result;
+	/* Propagates an expression conversion failure. */
+	if (!result)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }
 
 /* Visit an AST term expr. */
@@ -4177,11 +4049,16 @@ hir_visit_dict_expr(
 	}
 
 	/* A class literal is frozen at creation. */
-	if (aexpr->val.dict.is_class)
-		return hir_wrap_freeze(hexpr, e);
+	if (aexpr->val.dict.is_class) {
+		if (!hir_wrap_freeze(hexpr, e))
+			return false;
+
+		return true;
+	}
 
 	*hexpr = e;
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -4268,11 +4145,16 @@ hir_visit_new_expr(
 	}
 
 	/* An extend result is a frozen class template. */
-	if (aexpr->val.new_.is_extend)
-		return hir_wrap_freeze(hexpr, e);
+	if (aexpr->val.new_.is_extend) {
+		if (!hir_wrap_freeze(hexpr, e))
+			return false;
+
+		return true;
+	}
 
 	*hexpr = e;
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -4283,6 +4165,7 @@ hir_visit_term(
 	struct ast_term *aterm)
 {
 	struct hir_term *t;
+	const char *resolved;
 
 	/* Allocate an hterm. */
 	t = hir_malloc(sizeof(struct hir_term));
@@ -4296,14 +4179,8 @@ hir_visit_term(
 	/* Copy the value. */
 	switch (aterm->type) {
 	case AST_TERM_SYMBOL:
-	{
-		const char *resolved;
-
 		/* Scope resolution (alpha-renaming + static TDZ). */
-		if (!hir_scope_resolve(
-			hir_error_line,
-			aterm->val.symbol,
-			&resolved))
+		if (!hir_scope_resolve(hir_error_line, aterm->val.symbol, &resolved))
 			return false;
 
 		t->type = HIR_TERM_SYMBOL;
@@ -4316,7 +4193,6 @@ hir_visit_term(
 			return false;
 		}
 		break;
-	}
 	case AST_TERM_INT:
 		t->type = HIR_TERM_INT;
 		t->val.i = aterm->val.i;
@@ -4330,11 +4206,9 @@ hir_visit_term(
 		t->val.f = aterm->val.f;
 		break;
 	case AST_TERM_DOUBLE:
-	{
 		t->type = HIR_TERM_DOUBLE;
 		t->val.lf = aterm->val.lf;
 		break;
-	}
 	case AST_TERM_STRING:
 		t->type = HIR_TERM_STRING;
 		t->val.s = hir_strdup(aterm->val.s);
@@ -4486,19 +4360,18 @@ hir_visit_param_list(
 	struct ast_func *afunc)
 {
 	struct ast_param *param;
+	const char *annotation;
+	int declared_scalar_kind;
+	int storage_class;
 	uint32_t param_count;
+	uint32_t k;
 
-	/* -1 = unannotated (0 would read as NOCT_VALUE_INT). */
-	{
-		uint32_t k;
-
-		/* Reset every parameter annotation slot. */
-		for (k = 0; k < HIR_PARAM_SIZE; k++) {
-			hfunc->val.func.param_type[k] = -1;
-			hfunc->val.func.param_packed_type[k] = -1;
-			hfunc->val.func.param_restricted[k] = false;
-			hfunc->val.func.param_type_name[k] = NULL;
-		}
+	/* Reset every parameter annotation slot (-1 = unannotated, since 0 is NOCT_VALUE_INT). */
+	for (k = 0; k < HIR_PARAM_SIZE; k++) {
+		hfunc->val.func.param_type[k] = -1;
+		hfunc->val.func.param_packed_type[k] = -1;
+		hfunc->val.func.param_restricted[k] = false;
+		hfunc->val.func.param_type_name[k] = NULL;
 	}
 
 	/* If there is no param_list. */
@@ -4516,10 +4389,6 @@ hir_visit_param_list(
 
 	/* Copy every function parameter. */
 	while (param != NULL) {
-		const char *annotation;
-		int declared_scalar_kind;
-		int storage_class;
-
 		if (param_count >= HIR_PARAM_SIZE) {
 			hir_fatal(hir_error_line, N_TR("Too many parameters."));
 			return false;
@@ -4536,9 +4405,7 @@ hir_visit_param_list(
 		if (!hfunc->val.func.is_fast &&
 		    annotation != NULL &&
 		    strchr(annotation, '(') != NULL) {
-			hir_fatal(
-				0,
-				N_TR("Shaped parameter types are valid only on __fast func."));
+			hir_fatal(0, N_TR("Shaped parameter types are valid only on __fast func."));
 			return false;
 		}
 		if (annotation != NULL) {
@@ -4551,14 +4418,14 @@ hir_visit_param_list(
 		}
 
 		/* Resolve the optional type annotation. */
-		if (!hir_resolve_type_annotation(
-			0,
-			annotation,
-			true,
-			&hfunc->val.func.param_type[param_count],
-			&hfunc->val.func.param_packed_type[param_count],
-			&hfunc->val.func.param_restricted[param_count]))
+		if (!hir_resolve_type_annotation(0,
+						 annotation,
+						 true,
+						 &hfunc->val.func.param_type[param_count],
+						 &hfunc->val.func.param_packed_type[param_count],
+						 &hfunc->val.func.param_restricted[param_count])) {
 			return false;
+		}
 
 		/* Add to a local variable list. */
 		if (!hir_add_local(hfunc, param->name))
@@ -4570,25 +4437,26 @@ hir_visit_param_list(
 		else
 			storage_class = HIR_LOCAL_STORAGE_SCALAR;
 
-		if (!hir_set_local_declaration(
-			hfunc,
-			param->name,
-			HIR_LOCAL_DECL_PARAMETER,
-			hfunc->val.func.param_type[param_count],
-			annotation,
-			declared_scalar_kind,
-			hfunc->val.func.param_packed_type[param_count],
-			storage_class,
-			-1,
-			NULL,
-			NULL))
+		if (!hir_set_local_declaration(hfunc,
+					       param->name,
+					       HIR_LOCAL_DECL_PARAMETER,
+					       hfunc->val.func.param_type[param_count],
+					       annotation,
+					       declared_scalar_kind,
+					       hfunc->val.func.param_packed_type[param_count],
+					       storage_class,
+					       -1,
+					       NULL,
+					       NULL)) {
 			return false;
+		}
 		param_count++;
 
 		param = param->next;
 	}
 	hfunc->val.func.param_count = param_count;
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -4602,19 +4470,22 @@ hir_wrap_freeze(
 	struct hir_expr *fn;
 	struct hir_term *fn_term;
 
+	/* Allocate the outer call expression. */
 	call = hir_malloc(sizeof(struct hir_expr));
-	fn = hir_malloc(sizeof(struct hir_expr));
-	fn_term = hir_malloc(sizeof(struct hir_term));
 	if (call == NULL) {
 		hir_out_of_memory();
 		return false;
 	}
 
+	/* Allocate the callee expression. */
+	fn = hir_malloc(sizeof(struct hir_expr));
 	if (fn == NULL) {
 		hir_out_of_memory();
 		return false;
 	}
 
+	/* Allocate and populate the Dict.freeze symbol term. */
+	fn_term = hir_malloc(sizeof(struct hir_term));
 	if (fn_term == NULL) {
 		hir_out_of_memory();
 		return false;
@@ -4640,6 +4511,7 @@ hir_wrap_freeze(
 
 	*hexpr = call;
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -4928,7 +4800,6 @@ hir_free_expr(
 		}
 		break;
 	case HIR_EXPR_ARRAY:
-
 		/* Free every array element. */
 		for (i = 0; i < e->val.array.elem_count; i++) {
 			if (e->val.array.elem[i] != NULL) {
@@ -4942,7 +4813,6 @@ hir_free_expr(
 		}
 		break;
 	case HIR_EXPR_DICT:
-
 		/* Free every dictionary entry. */
 		for (i = 0; i < e->val.dict.kv_count; i++) {
 			if (e->val.dict.key[i] != NULL) {
@@ -5013,7 +4883,6 @@ static void
 hir_free_term(
 	struct hir_term *t)
 {
-
 	/* Free the resources owned by this term type. */
 	switch (t->type) {
 	case HIR_TERM_INT:
@@ -5068,11 +4937,10 @@ hir_fatal(
 	 * elback, cback) formats the file name and line by itself, so
 	 * embedding them here used to print them twice.
 	 */
-	snprintf(
-		hir_error_message,
-		sizeof(hir_error_message),
-		"%s",
-		msg);
+	snprintf(hir_error_message,
+		 sizeof(hir_error_message),
+		 "%s",
+		 msg);
 }
 
 /* free() alternative. */
@@ -5088,16 +4956,17 @@ hir_free(
 	 */
 }
 
+/* Dump an HIR block chain at the requested indentation level. */
 static void
 hir_dump_block_at_level(
 	struct hir_block *block,
 	int level)
 {
+	struct hir_stmt *s;
 	int i;
 
 	/* Dump every block in the successor chain. */
 	while (block != NULL) {
-
 		/* Indent the current block. */
 		for (i = 0; i < level * 4; i++)
 			printf(" ");
@@ -5106,11 +4975,9 @@ hir_dump_block_at_level(
 		/* Dump the fields selected by the block type. */
 		switch (block->type) {
 		case HIR_BLOCK_FUNC:
-		{
 			printf(" FUNC parent=%d, succ=%d\n", block->parent->id, block->succ->id);
 
 			if (block->val.func.inner != NULL) {
-
 				/* Indent the inner-block marker. */
 				for (i = 0; i < (level + 1) * 4; i++)
 					printf(" ");
@@ -5118,11 +4985,7 @@ hir_dump_block_at_level(
 				hir_dump_block_at_level(block->val.func.inner, level + 1);
 			}
 			break;
-		}
 		case HIR_BLOCK_BASIC:
-		{
-			struct hir_stmt *s;
-
 			if (block->succ != NULL)
 				printf(" BASIC parent=%d, succ=%d\n", block->parent->id, block->succ->id);
 			else
@@ -5135,16 +4998,13 @@ hir_dump_block_at_level(
 				s = s->next;
 			}
 			break;
-		}
 		case HIR_BLOCK_FOR:
-		{
 			if (block->succ != NULL)
 				printf(" FOR parent=%d, succ=%d\n", block->parent->id, block->succ->id);
 			else
 				printf(" FOR succ=NULL\n");
 
 			if (block->val.for_.inner != NULL) {
-
 				/* Indent the loop-body marker. */
 				for (i = 0; i < (level + 1) * 4; i++)
 					printf(" ");
@@ -5152,16 +5012,12 @@ hir_dump_block_at_level(
 				hir_dump_block_at_level(block->val.for_.inner, level + 1);
 			}
 			break;
-		}
 		case HIR_BLOCK_END:
-		{
 			printf(" END\n");
 			break;
-		}
 		case HIR_BLOCK_IF:
 			printf(" IF parent=%d, succ=%d, prev=%d, next=%d\n", block->parent->id, block->succ->id, block->val.if_.chain_prev->id, block->val.if_.chain_next->id);
 			if (block->val.if_.inner != NULL) {
-
 				/* Indent the conditional-body marker. */
 				for (i = 0; i < (level + 1) * 4; i++)
 					printf(" ");
@@ -5169,7 +5025,6 @@ hir_dump_block_at_level(
 				hir_dump_block_at_level(block->val.if_.inner, level + 1);
 			}
 			if (block->val.if_.chain_next != NULL) {
-
 				/* Indent the conditional-chain marker. */
 				for (i = 0; i < (level + 1) * 4; i++)
 					printf(" ");
@@ -5187,7 +5042,6 @@ hir_dump_block_at_level(
 
 		if (block->succ != NULL) {
 			if (block->stop) {
-
 				/* Indent the stop marker. */
 				for (i = 0; i < level * 4; i++)
 					printf(" ");

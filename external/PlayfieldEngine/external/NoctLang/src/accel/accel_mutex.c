@@ -178,11 +178,7 @@ accel_condition_wait(
 
 #if defined(NOCT_TARGET_WINDOWS)
 	/* Waits indefinitely while atomically releasing the exclusive SRW lock. */
-	if (!SleepConditionVariableSRW(
-		&condition->native,
-		&mutex->native,
-		INFINITE,
-		0)) {
+	if (!SleepConditionVariableSRW(&condition->native, &mutex->native, INFINITE, 0)) {
 		abort();
 	}
 #else

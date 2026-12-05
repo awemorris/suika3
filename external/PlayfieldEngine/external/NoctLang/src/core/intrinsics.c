@@ -21,6 +21,8 @@
 
 #define NEVER_COME_HERE		0
 
+
+/* Forward declarations required by the intrinsic dispatch table. */
 static bool rt_intrin_Int_from(NoctEnv *env);
 static bool rt_intrin_Long_from(NoctEnv *env);
 static bool rt_intrin_Float_from(NoctEnv *env);
@@ -41,19 +43,6 @@ static bool rt_intrin_Fast_shape6(NoctEnv *env);
 static bool rt_intrin_Fast_shape7(NoctEnv *env);
 static bool rt_intrin_Fast_shape8(NoctEnv *env);
 static bool rt_intrin_Fast_math(NoctEnv *env);
-static bool rt_intrin_Fast_index(NoctEnv *env, int rank);
-static bool rt_intrin_Fast_shape(NoctEnv *env, int rank);
-static bool rt_fast_get_integer_arg(NoctEnv *env, uint32_t arg_index, bool extent, int64_t *number);
-static bool rt_fast_numeric_double(NoctEnv *env, const NoctValue *value, double *number);
-static bool rt_fast_convert_int(NoctEnv *env, const NoctValue *value, NoctValue *ret);
-static bool rt_fast_convert_long(NoctEnv *env, const NoctValue *value, NoctValue *ret);
-static bool rt_fast_convert_float(NoctEnv *env, const NoctValue *value, NoctValue *ret);
-static bool rt_fast_convert_double(NoctEnv *env, const NoctValue *value, NoctValue *ret);
-static bool rt_fast_abs(NoctEnv *env, const NoctValue *value, NoctValue *ret);
-static double rt_fast_minmax_double(double a, double b, bool maximum);
-static bool rt_fast_minmax(NoctEnv *env, const NoctValue *a, const NoctValue *b, bool maximum, NoctValue *ret);
-static bool rt_fast_atan2(NoctEnv *env, const NoctValue *y, const NoctValue *x, NoctValue *ret);
-static bool rt_fast_transcendental(NoctEnv *env, const char *name, const NoctValue *value, NoctValue *ret);
 static bool rt_intrin_String_from(NoctEnv *env);
 static bool rt_intrin_String_charCount(NoctEnv *env);
 static bool rt_intrin_String_charAt(NoctEnv *env);
@@ -94,7 +83,6 @@ static bool rt_intrin_Packed_toString(NoctEnv *env);
 static bool rt_intrin_Packed_fromString(NoctEnv *env);
 static bool rt_intrin_String_byteLength(NoctEnv *env);
 static bool rt_intrin_String_chr(NoctEnv *env);
-static size_t packed_elem_bytes(int type);
 static bool rt_intrin_Math_abs(NoctEnv *env);
 static bool rt_intrin_Math_sqrt(NoctEnv *env);
 static bool rt_intrin_Math_sin(NoctEnv *env);
@@ -108,6 +96,12 @@ static bool rt_intrin_GC_youngGC(NoctEnv *env);
 static bool rt_intrin_GC_oldGC(NoctEnv *env);
 static bool rt_intrin_GC_compactGC(NoctEnv *env);
 
+/*
+ * One entry in the built-in intrinsic registration table.
+ *
+ * Associates a package and field name with its C implementation and
+ * parameter signature.
+ */
 struct intrin_item {
 	const char *package_name;
 	const char *field_name;
@@ -115,7 +109,15 @@ struct intrin_item {
 	bool (*cfunc)(struct rt_env *rt);
 	uint32_t param_count;
 	const char *param[NOCT_ARG_MAX];
-} intrin_items[] = {
+};
+
+/*
+ * Built-in intrinsic registration table.
+ *
+ * Populated statically and registered into global package dictionaries once
+ * during VM initialization.
+ */
+static struct intrin_item intrin_items[] = {
 	{"Int",		"from",		"Int.from",		rt_intrin_Int_from,		1, {"val"}},
 	{"Long",	"from",		"Long.from",		rt_intrin_Long_from,		1, {"val"}},
 	{"Float",	"from",		"Float.from",		rt_intrin_Float_from,		1, {"val"}},
@@ -209,6 +211,22 @@ struct intrin_item {
 	{"GC",		"compactGC",	"GC.compactGC",		rt_intrin_GC_compactGC,		0, {NULL}},
 };
 
+/* Forward declarations. */
+static bool rt_intrin_Fast_index(NoctEnv *env, int rank);
+static bool rt_intrin_Fast_shape(NoctEnv *env, int rank);
+static bool rt_fast_get_integer_arg(NoctEnv *env, uint32_t arg_index, bool extent, int64_t *number);
+static bool rt_fast_numeric_double(NoctEnv *env, const NoctValue *value, double *number);
+static bool rt_fast_convert_int(NoctEnv *env, const NoctValue *value, NoctValue *ret);
+static bool rt_fast_convert_long(NoctEnv *env, const NoctValue *value, NoctValue *ret);
+static bool rt_fast_convert_float(NoctEnv *env, const NoctValue *value, NoctValue *ret);
+static bool rt_fast_convert_double(NoctEnv *env, const NoctValue *value, NoctValue *ret);
+static bool rt_fast_abs(NoctEnv *env, const NoctValue *value, NoctValue *ret);
+static double rt_fast_minmax_double(double a, double b, bool maximum);
+static bool rt_fast_minmax(NoctEnv *env, const NoctValue *a, const NoctValue *b, bool maximum, NoctValue *ret);
+static bool rt_fast_atan2(NoctEnv *env, const NoctValue *y, const NoctValue *x, NoctValue *ret);
+static bool rt_fast_transcendental(NoctEnv *env, const char *name, const NoctValue *value, NoctValue *ret);
+static bool rt_intrin_String_case_common(NoctEnv *env, bool upper);
+static size_t packed_elem_bytes(int type);
 static size_t get_string_length(const char *text);
 static int utf8_to_utf32(const char *mbs, uint32_t *wc);
 
@@ -359,14 +377,14 @@ rt_intrin_Fast_index(
 {
 	NoctValue ret;
 	uint64_t offset;
+	int64_t index;
+	int64_t extent;
 	int axis;
 
 	offset = 0;
 
 	/* Fold each axis into the row-major offset. */
 	for (axis = 0; axis < rank; axis++) {
-		int64_t index;
-		int64_t extent;
 
 		if (!rt_fast_get_integer_arg(env, (uint32_t)(axis * 2), false, &index))
 			return false;
@@ -472,6 +490,7 @@ rt_intrin_Fast_shape(
 	NoctValue packed_value;
 	NoctValue ret;
 	size_t element_count;
+	int64_t extent;
 	int axis;
 
 	if (!noct_get_arg(env, 0, &packed_value))
@@ -486,13 +505,11 @@ rt_intrin_Fast_shape(
 
 	/* Multiply every positive extent into the exact element count. */
 	for (axis = 0; axis < rank; axis++) {
-		int64_t extent;
 
-		if (!rt_fast_get_integer_arg(
-			env,
-			(uint32_t)axis + 1,
-			true,
-			&extent)) {
+		if (!rt_fast_get_integer_arg(env,
+					     (uint32_t)axis + 1,
+					     true,
+					     &extent)) {
 			return false;
 		}
 		if (extent <= 0) {
@@ -1031,6 +1048,10 @@ rt_intrin_Int_from(
 {
 	struct rt_value val, ret;
 	int type;
+	int64_t val_l;
+	float val_f;
+	double val_lf;
+	const char *val_s;
 
 	/* Pin the local variables to prevent them collected by GC. */
 	noct_pin_local(env, 2, &val, &ret);
@@ -1051,45 +1072,33 @@ rt_intrin_Int_from(
 			return false;
 		break;
 	case NOCT_VALUE_LONG:
-	{
 		/* If it is a long, trancate it. */
-		int64_t val_l;
 		if (!noct_get_long(env, &val, &val_l))
 			return false;
 		if (!noct_set_return_make_int(env, &ret, (int32_t)(uint32_t)val_l))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_FLOAT:
-	{
 		/* If it is a float, floor it. */
-		float val_f;
 		if (!noct_get_float(env, &val, &val_f))
 			return false;
 		if (!noct_set_return_make_int(env, &ret, (int32_t)val_f))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_DOUBLE:
-	{
 		/* If it is a double, floor it. */
-		double val_lf;
 		if (!noct_get_double(env, &val, &val_lf))
 			return false;
 		if (!noct_set_return_make_int(env, &ret, (int32_t)val_lf))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_STRING:
-	{
 		/* If it is a string, call atoi(). */
-		const char *val_s;
 		if (!noct_get_string(env, &val, &val_s))
 			return false;
 		if (!noct_set_return_make_int(env, &ret, atoi(val_s)))
 			return false;
 		break;
-	}
 	default:
 		noct_error(env, N_TR("Value is not a number or a string."));
 		return false;
@@ -1110,6 +1119,10 @@ rt_intrin_Long_from(
 {
 	struct rt_value val, ret;
 	int type;
+	int val_i;
+	float val_f;
+	double val_lf;
+	const char *val_s;
 
 	/* Pin the local variables to prevent them collected by GC. */
 	noct_pin_local(env, 2, &val, &ret);
@@ -1125,50 +1138,38 @@ rt_intrin_Long_from(
 	/* Branch by the type. */
 	switch (type) {
 	case NOCT_VALUE_INT:
-	{
 		/* If it is an int, widen it. */
-		int val_i;
 		if (!noct_get_int(env, &val, &val_i))
 			return false;
 		if (!noct_set_return_make_long(env, &ret, val_i))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_LONG:
 		/* If it is a long, just return it. */
 		if (!noct_set_return(env, &val))
 			return false;
 		break;
 	case NOCT_VALUE_FLOAT:
-	{
 		/* If it is a float, floor it. */
-		float val_f;
 		if (!noct_get_float(env, &val, &val_f))
 			return false;
 		if (!noct_set_return_make_long(env, &ret, (int64_t)val_f))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_DOUBLE:
-	{
 		/* If it is a double, floor it. */
-		double val_lf;
 		if (!noct_get_double(env, &val, &val_lf))
 			return false;
 		if (!noct_set_return_make_long(env, &ret, (int64_t)val_lf))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_STRING:
-	{
 		/* If it is a string, call atoi(). */
-		const char *val_s;
 		if (!noct_get_string(env, &val, &val_s))
 			return false;
 		if (!noct_set_return_make_long(env, &ret, atoll(val_s)))
 			return false;
 		break;
-	}
 	default:
 		noct_error(env, N_TR("Value is not a number or a string."));
 		return false;
@@ -1189,6 +1190,10 @@ rt_intrin_Float_from(
 {
 	struct rt_value val, ret;
 	int type;
+	int val_i;
+	int64_t val_l;
+	double val_lf;
+	const char *val_s;
 
 	/* Pin the local variables to prevent them collected by GC. */
 	noct_pin_local(env, 2, &val, &ret);
@@ -1204,50 +1209,38 @@ rt_intrin_Float_from(
 	/* Branch by the type. */
 	switch (type) {
 	case NOCT_VALUE_INT:
-	{
 		/* If it is an int, convert to float. */
-		int val_i;
 		if (!noct_get_int(env, &val, &val_i))
 			return false;
 		if (!noct_set_return_make_float(env, &ret, (float)val_i))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_LONG:
-	{
 		/* If it is a long, convert to float. */
-		int64_t val_l;
 		if (!noct_get_long(env, &val, &val_l))
 			return false;
 		if (!noct_set_return_make_float(env, &ret, (float)val_l))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_FLOAT:
 		/* If it is a float, just set it as a return value. */
 		if (!noct_set_return(env, &val))
 			return false;
 		break;
 	case NOCT_VALUE_DOUBLE:
-	{
 		/* If it is a double, floor it. */
-		double val_lf;
 		if (!noct_get_double(env, &val, &val_lf))
 			return false;
 		if (!noct_set_return_make_float(env, &ret, (float)val_lf))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_STRING:
-	{
 		/* If it is a string, call atoi(). */
-		const char *val_s;
 		if (!noct_get_string(env, &val, &val_s))
 			return false;
 		if (!noct_set_return_make_float(env, &ret, (float)atof(val_s)))
 			return false;
 		break;
-	}
 	default:
 		noct_error(env, N_TR("Value is not a number or a string."));
 		return false;
@@ -1268,6 +1261,10 @@ rt_intrin_Double_from(
 {
 	struct rt_value val, ret;
 	int type;
+	int val_i;
+	int64_t val_l;
+	float val_f;
+	const char *val_s;
 
 	/* Pin the local variables to prevent them collected by GC. */
 	noct_pin_local(env, 2, &val, &ret);
@@ -1283,50 +1280,38 @@ rt_intrin_Double_from(
 	/* Branch by the type. */
 	switch (type) {
 	case NOCT_VALUE_INT:
-	{
 		/* If it is an int, convert to double. */
-		int val_i;
 		if (!noct_get_int(env, &val, &val_i))
 			return false;
 		if (!noct_set_return_make_double(env, &ret, (double)val_i))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_LONG:
-	{
 		/* If it is a long, convert to float. */
-		int64_t val_l;
 		if (!noct_get_long(env, &val, &val_l))
 			return false;
 		if (!noct_set_return_make_double(env, &ret, (double)val_l))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_FLOAT:
-	{
 		/* If it is a float, convert to double. */
-		float val_f;
 		if (!noct_get_float(env, &val, &val_f))
 			return false;
 		if (!noct_set_return_make_double(env, &ret, (double)val_f))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_DOUBLE:
 		/* If it is a double, just set it as a return value. */
 		if (!noct_set_return(env, &val))
 			return false;
 		break;
 	case NOCT_VALUE_STRING:
-	{
 		/* If it is a string, call atoi(). */
-		const char *val_s;
 		if (!noct_get_string(env, &val, &val_s))
 			return false;
 		if (!noct_set_return_make_double(env, &ret, atof(val_s)))
 			return false;
 		break;
-	}
 	default:
 		noct_error(env, N_TR("Value is not a number or a string."));
 		return false;
@@ -1347,6 +1332,10 @@ rt_intrin_String_from(
 {
 	struct rt_value val, ret;
 	int type;
+	int val_i;
+	int64_t val_l;
+	float val_f;
+	double val_lf;
 	char buf[128];
 
 	/* Pin the local variables to prevent them collected by GC. */
@@ -1363,55 +1352,41 @@ rt_intrin_String_from(
 	/* Branch by the type. */
 	switch (type) {
 	case NOCT_VALUE_INT:
-	{
 		/* If it is an int, convert to double. */
-		int val_i;
 		if (!noct_get_int(env, &val, &val_i))
 			return false;
 		snprintf(buf, sizeof(buf), "%d", val_i);
 		if (!noct_set_return_make_string(env, &ret, buf))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_LONG:
-	{
 		/* If it is a long, convert to float. */
-		int64_t val_l;
 		if (!noct_get_long(env, &val, &val_l))
 			return false;
 		snprintf(buf, sizeof(buf), "%" PRId64, val_l);
 		if (!noct_set_return_make_string(env, &ret, buf))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_FLOAT:
-	{
 		/* If it is a float, convert to double. */
-		float val_f;
 		if (!noct_get_float(env, &val, &val_f))
 			return false;
 		snprintf(buf, sizeof(buf), "%.7g", val_f);
 		if (!noct_set_return_make_string(env, &ret, buf))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_DOUBLE:
-	{
 		/* If it is a double, just set it as a return value. */
-		double val_lf;
 		if (!noct_get_double(env, &val, &val_lf))
 			return false;
 		snprintf(buf, sizeof(buf), "%.15g", val_lf);
 		if (!noct_set_return_make_string(env, &ret, buf))
 			return false;
 		break;
-	}
 	case NOCT_VALUE_STRING:
-	{
 		if (!noct_set_return(env, &val))
 			return false;
 		break;
-	}
 	default:
 		noct_error(env, N_TR("Value is not a number or a string."));
 		return false;
@@ -1427,8 +1402,8 @@ rt_intrin_String_from(
  * String.charCount(s)
  */
 static bool
-rt_intrin_String_charCount
-(NoctEnv *env)
+rt_intrin_String_charCount(
+	NoctEnv *env)
 {
 	NoctValue str, ret;
 	const char *str_s;
@@ -1468,6 +1443,7 @@ rt_intrin_String_charAt(
 	const char *s;
 	char d[8];
 	size_t i, ofs;
+	uint32_t codepoint;
 	int mblen;
 
 	noct_pin_local(env, 3, &str, &index, &ret);
@@ -1481,17 +1457,17 @@ rt_intrin_String_charAt(
 		return false;
 
 	/*
-         * Iterate through the UTF-8 string to locate and extract the
-         * character at 'index_i'. Handles multi-byte characters
-         * correctly using utf8_to_utf32().
-         *
-         * The scan starts from the string's cached (character, offset)
-         * pair when that lands at or before the character wanted. A
-         * caller walking a string in order -- which is what every parser
-         * does -- then advances one character per call instead of
-         * counting from the front each time, and the walk costs O(n)
-         * rather than O(n^2).
-         */
+	 * Iterate through the UTF-8 string to locate and extract the
+	 * character at 'index_i'. Handles multi-byte characters
+	 * correctly using utf8_to_utf32().
+	 *
+	 * The scan starts from the string's cached (character, offset)
+	 * pair when that lands at or before the character wanted. A
+	 * caller walking a string in order -- which is what every parser
+	 * does -- then advances one character per call instead of
+	 * counting from the front each time, and the walk costs O(n)
+	 * rather than O(n^2).
+	 */
 	rts = str.val.str;
 	s = str_s;
 	i = 0;
@@ -1503,7 +1479,6 @@ rt_intrin_String_charAt(
 	}
 	d[0] = '\0';
 	while (*s != '\0' && i <= index_i) {
-		uint32_t codepoint;
 
 		mblen = utf8_to_utf32(s, &codepoint);
 		if (mblen <= 0 || mblen > 4) {
@@ -1550,6 +1525,7 @@ rt_intrin_String_charCodeAt(
 	size_t index_i;
 	const char *s;
 	size_t i, ofs;
+	uint32_t codepoint;
 	int mblen;
 
 	memset(&str, 0, sizeof(str));
@@ -1573,7 +1549,6 @@ rt_intrin_String_charCodeAt(
 		s = str_s + ofs;
 	}
 	while (*s != '\0') {
-		uint32_t codepoint;
 		mblen = utf8_to_utf32(s, &codepoint);
 		if (mblen <= 0)
 			break;
@@ -1612,6 +1587,7 @@ rt_intrin_String_case_common(
 	const char *str_s;
 	char *buf;
 	size_t len, i;
+	char c;
 
 	memset(&str, 0, sizeof(str));
 	memset(&ret, 0, sizeof(ret));
@@ -1627,7 +1603,7 @@ rt_intrin_String_case_common(
 		return false;
 	}
 	for (i = 0; i < len; i++) {
-		char c = str_s[i];
+		c = str_s[i];
 		if (upper && c >= 'a' && c <= 'z')
 			c = (char)(c - 0x20);
 		else if (!upper && c >= 'A' && c <= 'Z')
@@ -1647,6 +1623,7 @@ rt_intrin_String_case_common(
 	return true;
 }
 
+/* Convert an ASCII string to uppercase. */
 static bool
 rt_intrin_String_toUpperCase(
 	NoctEnv *env)
@@ -1654,6 +1631,7 @@ rt_intrin_String_toUpperCase(
 	return rt_intrin_String_case_common(env, true);
 }
 
+/* Convert an ASCII string to lowercase. */
 static bool
 rt_intrin_String_toLowerCase(
 	NoctEnv *env)
@@ -1673,6 +1651,8 @@ rt_intrin_String_substring(
 	size_t start_i, len_i, i, ofs, copy_start, copy_mblen;
 	const char *s;
 	char *tmp;
+	uint32_t codepoint;
+	int mblen;
 
 	noct_pin_local(env, 4, &str, &start, &len, &ret);
 
@@ -1699,7 +1679,6 @@ rt_intrin_String_substring(
 	copy_start = (size_t)-1;
 	copy_mblen = 0;
 	while (*s != '\0') {
-		uint32_t codepoint;
 		int mblen;
 
 		mblen = utf8_to_utf32(s, &codepoint);
@@ -1755,6 +1734,8 @@ rt_intrin_String_indexOf(
 	const char *substr_s;
 	const char *s;
 	size_t len_str, len_substr, char_index;
+	uint32_t codepoint;
+	int mblen;
 	int result;
 
 	memset(&str, 0, sizeof(str));
@@ -1784,8 +1765,6 @@ rt_intrin_String_indexOf(
 		s = str_s;
 		char_index = 0;
 		while (true) {
-			uint32_t codepoint;
-			int mblen;
 
 			if (strncmp(s, substr_s, len_substr) == 0) {
 				result = (int)char_index;
@@ -1820,11 +1799,12 @@ get_string_length(
 {
 	const char *s;
 	size_t i;
+	uint32_t codepoint;
+	int mblen;
 
 	s = text;
 	i = 0;
 	while (*s != '\0') {
-		uint32_t codepoint;
 		int mblen;
 
 		mblen = utf8_to_utf32(s, &codepoint);
@@ -1841,7 +1821,10 @@ get_string_length(
 }
 
 /* Get a top character of a utf-8 string as a utf-32. */
-static int utf8_to_utf32(const char *mbs, uint32_t *wc)
+static int
+utf8_to_utf32(
+	const char *mbs,
+	uint32_t *wc)
 {
 	size_t octets, i;
 	uint32_t ret;
@@ -1871,7 +1854,7 @@ static int utf8_to_utf32(const char *mbs, uint32_t *wc)
 
 	/* Check for 2-4 bytes. */
 	for (i = 1; i < octets; i++) {
-		if((mbs[i] & 0xc0) != 0x80)
+		if ((mbs[i] & 0xc0) != 0x80)
 			return -1;	/* Non-understandable */
 	}
 
@@ -1905,7 +1888,7 @@ static int utf8_to_utf32(const char *mbs, uint32_t *wc)
 	}
 
 	/* Store the result. */
-	if(wc != NULL)
+	if (wc != NULL)
 		*wc = ret;
 
 	/* Return the octet count. */
@@ -2309,6 +2292,7 @@ rt_intrin_Dict_remove(
 {
 	NoctValue dict, key;
 	const char *key_s;
+	bool has;
 
 	noct_pin_local(env, 2, &dict, &key);
 
@@ -2321,14 +2305,11 @@ rt_intrin_Dict_remove(
 		return false;
 
 	/* Removing an absent key is a no-op, not an error. */
-	{
-		bool has;
-		if (!noct_check_dict_key_cstr(env, &dict, key_s, &has))
+	if (!noct_check_dict_key_cstr(env, &dict, key_s, &has))
+		return false;
+	if (has) {
+		if (!noct_remove_dict_elem(env, &dict, &key))
 			return false;
-		if (has) {
-			if (!noct_remove_dict_elem(env, &dict, &key))
-				return false;
-		}
 	}
 
 	noct_unpin_local(env, 2, &dict, &key);
@@ -2698,12 +2679,7 @@ rt_intrin_Packed_float64(
 	return true;
 }
 
-/*
- * Packed.size(packed)
- */
-/*
- * Get the byte size of one packed element.
- */
+/* Get the byte size of one packed element. */
 static size_t
 packed_elem_bytes(
 	int type)
@@ -3127,6 +3103,7 @@ rt_intrin_String_chr(
 	return true;
 }
 
+/* Return the element count of a Packed value. */
 static bool
 rt_intrin_Packed_size(
 	struct rt_env *env)
@@ -3249,7 +3226,7 @@ rt_intrin_Math_abs(
 		} else if (ival < 0) {
 			ival = -ival;
 		}
-		if (!noct_set_return_make_int(env, &ret, ival)) 
+		if (!noct_set_return_make_int(env, &ret, ival))
 			return false;
 		break;
 	case NOCT_VALUE_FLOAT:
@@ -3411,9 +3388,6 @@ rt_intrin_Math_random(
 }
 
 /*
- * Global.hasVariable(name)
- */
-/*
  * Type.of()
  *
  * Returns the type of a value as a string: "int", "long", "float",
@@ -3440,15 +3414,33 @@ rt_intrin_Type_of(
 		return false;
 
 	switch (type) {
-	case NOCT_VALUE_INT:	name = "int";		break;
-	case NOCT_VALUE_LONG:	name = "long";		break;
-	case NOCT_VALUE_FLOAT:	name = "float";		break;
-	case NOCT_VALUE_DOUBLE:	name = "double";	break;
-	case NOCT_VALUE_STRING:	name = "string";	break;
-	case NOCT_VALUE_ARRAY:	name = "array";		break;
-	case NOCT_VALUE_DICT:	name = "dict";		break;
-	case NOCT_VALUE_PACKED:	name = "packed";	break;
-	case NOCT_VALUE_FUNC:	name = "func";		break;
+	case NOCT_VALUE_INT:
+		name = "int";
+		break;
+	case NOCT_VALUE_LONG:
+		name = "long";
+		break;
+	case NOCT_VALUE_FLOAT:
+		name = "float";
+		break;
+	case NOCT_VALUE_DOUBLE:
+		name = "double";
+		break;
+	case NOCT_VALUE_STRING:
+		name = "string";
+		break;
+	case NOCT_VALUE_ARRAY:
+		name = "array";
+		break;
+	case NOCT_VALUE_DICT:
+		name = "dict";
+		break;
+	case NOCT_VALUE_PACKED:
+		name = "packed";
+		break;
+	case NOCT_VALUE_FUNC:
+		name = "func";
+		break;
 	default:
 		name = "unknown";
 		break;
@@ -3501,6 +3493,7 @@ rt_intrin_Global_get(
 	return true;
 }
 
+/* Check whether a global variable is defined. */
 static bool
 rt_intrin_Global_hasVariable(
 	NoctEnv *env)

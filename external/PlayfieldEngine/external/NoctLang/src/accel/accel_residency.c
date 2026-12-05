@@ -47,9 +47,8 @@ accel_residency_classify_device_local(
 	int residency;
 
 	/* Establish the safe representation before considering promotion. */
-	residency = accel_residency_classify_buffer(
-		object,
-		facts != NULL ? facts->reassigned : false);
+	residency = accel_residency_classify_buffer(object,
+						    facts != NULL ? facts->reassigned : false);
 
 	/* Preserve the ordinary result when no device proof is available. */
 	if (residency != ACCEL_RESIDENCY_LOCAL_HOST)

@@ -3,7 +3,7 @@
 set -eu
 
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-test_file="$repo_dir/tests/testcases/syntax/48-numeric-cond.noct"
+test_file="$repo_dir/tests/testcases/00-syntax/48-numeric-cond.noct"
 expected_file="$test_file.out"
 tmp_dir=$(mktemp -d)
 trap 'rm -rf -- "$tmp_dir"' EXIT HUP INT TERM

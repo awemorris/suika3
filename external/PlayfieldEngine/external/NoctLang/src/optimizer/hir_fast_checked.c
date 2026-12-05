@@ -136,10 +136,9 @@ hir_fast_checked_collect_prototypes(
 			signature_ptr = &signature;
 		}
 
-		if (!hir_fast_checked_add_prototype(
-			func->name,
-			func->is_fast,
-			signature_ptr)) {
+		if (!hir_fast_checked_add_prototype(func->name,
+						    func->is_fast,
+						    signature_ptr)) {
 			fast_signature_free(&signature);
 			return false;
 		}
@@ -218,17 +217,15 @@ hir_fast_checked_add_prototype(
 	if (prototype != NULL) {
 		compatible = prototype->is_fast == is_fast;
 		if (compatible && is_fast) {
-			compatible = fast_checked_signature_equal(
-				&prototype->signature,
-				signature);
+			compatible = fast_checked_signature_equal(&prototype->signature,
+								  signature);
 		}
 
 		if (!compatible) {
-			snprintf(
-				message,
-				sizeof(message),
-				N_TR("Incompatible duplicate __fast prototype '%s'."),
-				name);
+			snprintf(message,
+				 sizeof(message),
+				 N_TR("Incompatible duplicate __fast prototype '%s'."),
+				 name);
 			hir_error(0, message);
 			return false;
 		}
@@ -243,15 +240,13 @@ hir_fast_checked_add_prototype(
 			fast_checked_prototype_capacity * 2;
 		if (capacity < fast_checked_prototype_capacity ||
 		    capacity > UINT32_MAX / sizeof(*table)) {
-			hir_error(
-				0,
-				N_TR("Too many function prototypes in the require graph."));
+			hir_error(0,
+				  N_TR("Too many function prototypes in the require graph."));
 			return false;
 		}
 
-		table = noct_realloc(
-			fast_checked_prototype_table,
-			(size_t)capacity * sizeof(*table));
+		table = noct_realloc(fast_checked_prototype_table,
+				     (size_t)capacity * sizeof(*table));
 		if (table == NULL) {
 			hir_out_of_memory();
 			return false;
@@ -417,13 +412,12 @@ fast_checked_build_ast_signature(
 
 		param_name[param_count] = param->name;
 		param_annotation[param_count] = param->type_name;
-		if (!hir_resolve_type_annotation(
-			0,
-			param->type_name,
-			true,
-			&param_type[param_count],
-			&param_packed_type[param_count],
-			&param_restricted[param_count])) {
+		if (!hir_resolve_type_annotation(0,
+						 param->type_name,
+						 true,
+						 &param_type[param_count],
+						 &param_packed_type[param_count],
+						 &param_restricted[param_count])) {
 			return false;
 		}
 
@@ -431,29 +425,27 @@ fast_checked_build_ast_signature(
 		param = param->next;
 	}
 
-	if (!hir_resolve_type_annotation(
-		0,
-		func->return_type_name,
-		false,
-		&return_type,
-		&return_packed_type,
-		&return_restricted)) {
+	if (!hir_resolve_type_annotation(0,
+					 func->return_type_name,
+					 false,
+					 &return_type,
+					 &return_packed_type,
+					 &return_restricted)) {
 		return false;
 	}
 
-	if (!fast_signature_build(
-		signature,
-		true,
-		param_count,
-		param_name,
-		param_annotation,
-		param_type,
-		param_packed_type,
-		param_restricted,
-		func->return_type_name,
-		return_type,
-		message,
-		sizeof(message))) {
+	if (!fast_signature_build(signature,
+				  true,
+				  param_count,
+				  param_name,
+				  param_annotation,
+				  param_type,
+				  param_packed_type,
+				  param_restricted,
+				  func->return_type_name,
+				  return_type,
+				  message,
+				  sizeof(message))) {
 		hir_error(0, message);
 		return false;
 	}
@@ -489,19 +481,18 @@ fast_checked_build_hir_signature(
 	}
 
 	fast_signature_init(&candidate);
-	if (!fast_signature_build(
-		&candidate,
-		true,
-		func->val.func.param_count,
-		param_name,
-		param_annotation,
-		func->val.func.param_type,
-		func->val.func.param_packed_type,
-		func->val.func.param_restricted,
-		func->val.func.return_type_name,
-		func->val.func.return_type,
-		message,
-		sizeof(message))) {
+	if (!fast_signature_build(&candidate,
+				  true,
+				  func->val.func.param_count,
+				  param_name,
+				  param_annotation,
+				  func->val.func.param_type,
+				  func->val.func.param_packed_type,
+				  func->val.func.param_restricted,
+				  func->val.func.return_type_name,
+				  func->val.func.return_type,
+				  message,
+				  sizeof(message))) {
 		hir_error(func->line, message);
 		return false;
 	}
@@ -638,9 +629,8 @@ fast_checked_add_prototype_edge(
 			return false;
 		}
 
-		edge = noct_realloc(
-			fast_checked_prototype_edge_table,
-			(size_t)capacity * sizeof(*edge));
+		edge = noct_realloc(fast_checked_prototype_edge_table,
+				    (size_t)capacity * sizeof(*edge));
 		if (edge == NULL) {
 			hir_out_of_memory();
 			return false;
@@ -709,15 +699,13 @@ fast_checked_visit_prototype_cycle(
 		if (edge->caller != prototype)
 			continue;
 		if (state[edge->callee] == 1) {
-			hir_error(
-				edge->line,
-				N_TR("Direct or mutually recursive __fast calls are not supported."));
+			hir_error(edge->line,
+				  N_TR("Direct or mutually recursive __fast calls are not supported."));
 			return false;
 		}
 		if (state[edge->callee] == 0) {
-			if (!fast_checked_visit_prototype_cycle(
-				edge->callee,
-				state)) {
+			if (!fast_checked_visit_prototype_cycle(edge->callee,
+								state)) {
 				return false;
 			}
 		}
@@ -758,9 +746,8 @@ fast_checked_validate_function(
 
 	if (func->val.func.return_type != HIR_TYPE_VOID &&
 	    !func->val.func.returns_on_all_paths) {
-		hir_error(
-			0,
-			N_TR("Every reachable path of a non-void __fast func must return a value."));
+		hir_error(0,
+			  N_TR("Every reachable path of a non-void __fast func must return a value."));
 		return false;
 	}
 
@@ -787,9 +774,8 @@ fast_checked_validate_locals(
 		if ((local->declaration_kind == HIR_LOCAL_DECL_LET ||
 		     local->declaration_kind == HIR_LOCAL_DECL_VAR) &&
 		    !fast_checked_local_spelling(local)) {
-			hir_error(
-				local->declaration_line,
-				N_TR("Every local in a __fast func requires an exact primitive type annotation."));
+			hir_error(local->declaration_line,
+				  N_TR("Every local in a __fast func requires an exact primitive type annotation."));
 			return false;
 		}
 
@@ -834,63 +820,55 @@ fast_checked_chain(
 			/* Validate every arm of the conditional chain. */
 			while (branch != NULL) {
 				if (branch->val.if_.cond != NULL) {
-					if (!fast_checked_expr(
-						context,
-						&branch->val.if_.cond,
-						branch->line,
-						0,
-						&type))
+					if (!fast_checked_expr(context,
+							       &branch->val.if_.cond,
+							       branch->line,
+							       0,
+							       &type))
 						return false;
 					if (type != NOCT_VALUE_INT) {
-						hir_error(
-							branch->line,
-							N_TR("A __fast condition must have type int."));
+						hir_error(branch->line,
+							  N_TR("A __fast condition must have type int."));
 						return false;
 					}
 				}
 
-				if (!fast_checked_chain(
-					context,
-					branch->val.if_.inner))
+				if (!fast_checked_chain(context,
+							branch->val.if_.inner))
 					return false;
 				branch = branch->val.if_.chain_next;
 			}
 			break;
 		case HIR_BLOCK_FOR:
 			if (!block->val.for_.is_ranged) {
-				hir_error(
-					block->line,
-					N_TR("A __fast func supports only ranged for loops."));
+				hir_error(block->line,
+					  N_TR("A __fast func supports only ranged for loops."));
 				return false;
 			}
 
-			if (!fast_checked_expr(
-				context,
-				&block->val.for_.start,
-				block->line,
-				0,
-				&type)) {
+			if (!fast_checked_expr(context,
+					       &block->val.for_.start,
+					       block->line,
+					       0,
+					       &type)) {
 				return false;
 			}
-			if (!fast_checked_expr(
-				context,
-				&block->val.for_.stop,
-				block->line,
-				0,
-				&stop_type)) {
+			if (!fast_checked_expr(context,
+					       &block->val.for_.stop,
+					       block->line,
+					       0,
+					       &stop_type)) {
 				return false;
 			}
 
 			if (!fast_checked_integer(type) || type != stop_type) {
-				hir_error(
-					block->line,
-					N_TR("A __fast ranged loop requires matching int or long bounds."));
+				hir_error(block->line,
+					  N_TR("A __fast ranged loop requires matching int or long bounds."));
 				return false;
 			}
 
-			counter = fast_checked_find_local(
-				context->func,
-				block->val.for_.counter_symbol);
+			counter = fast_checked_find_local(context->func,
+							  block->val.for_.counter_symbol);
 			if (counter == NULL ||
 			    counter->declaration_kind != HIR_LOCAL_DECL_LOOP_COUNTER) {
 				hir_error(block->line, N_TR("Invalid __fast loop counter."));
@@ -902,17 +880,15 @@ fast_checked_chain(
 				return false;
 			break;
 		case HIR_BLOCK_WHILE:
-			if (!fast_checked_expr(
-				context,
-				&block->val.while_.cond,
-				block->line,
-				0,
-				&type))
+			if (!fast_checked_expr(context,
+					       &block->val.while_.cond,
+					       block->line,
+					       0,
+					       &type))
 				return false;
 			if (type != NOCT_VALUE_INT) {
-				hir_error(
-					block->line,
-					N_TR("A __fast condition must have type int."));
+				hir_error(block->line,
+					  N_TR("A __fast condition must have type int."));
 				return false;
 			}
 			if (!fast_checked_chain(context, block->val.while_.inner))
@@ -945,12 +921,11 @@ fast_checked_statement(
 	int right_type;
 
 	if (statement->lhs == NULL) {
-		return fast_checked_expr(
-			context,
-			&statement->rhs,
-			statement->line,
-			0,
-			&right_type);
+		return fast_checked_expr(context,
+					 &statement->rhs,
+					 statement->line,
+					 0,
+					 &right_type);
 	}
 
 	if (statement->lhs->type == HIR_EXPR_TERM &&
@@ -959,26 +934,23 @@ fast_checked_statement(
 		if (strcmp(symbol, "$return") == 0) {
 			if (statement->is_bare_return) {
 				if (context->func->val.func.return_type != HIR_TYPE_VOID) {
-					hir_error(
-						statement->line,
-						N_TR("A non-void __fast func must return a value."));
+					hir_error(statement->line,
+						  N_TR("A non-void __fast func must return a value."));
 					return false;
 				}
 
 				return true;
 			}
 
-			if (!fast_checked_expr(
-				context,
-				&statement->rhs,
-				statement->line,
-				0,
-				&right_type))
+			if (!fast_checked_expr(context,
+					       &statement->rhs,
+					       statement->line,
+					       0,
+					       &right_type))
 				return false;
 			if (right_type != context->func->val.func.return_type) {
-				hir_error(
-					statement->line,
-					N_TR("A __fast return value does not match its declared type."));
+				hir_error(statement->line,
+					  N_TR("A __fast return value does not match its declared type."));
 				return false;
 			}
 
@@ -987,23 +959,20 @@ fast_checked_statement(
 
 		local = fast_checked_find_local(context->func, symbol);
 		if (local == NULL || !fast_checked_primitive(local->declared_type)) {
-			hir_error(
-				statement->line,
-				N_TR("A __fast assignment target must be a typed local."));
+			hir_error(statement->line,
+				  N_TR("A __fast assignment target must be a typed local."));
 			return false;
 		}
 
-		if (!fast_checked_expr(
-			context,
-			&statement->rhs,
-			statement->line,
-			0,
-			&right_type))
+		if (!fast_checked_expr(context,
+				       &statement->rhs,
+				       statement->line,
+				       0,
+				       &right_type))
 			return false;
 		if (right_type != local->declared_type) {
-			hir_error(
-				statement->line,
-				N_TR("A __fast assignment requires an exact type match."));
+			hir_error(statement->line,
+				  N_TR("A __fast assignment requires an exact type match."));
 			return false;
 		}
 
@@ -1011,32 +980,28 @@ fast_checked_statement(
 	}
 
 	if (statement->lhs->type != HIR_EXPR_SUBSCR) {
-		hir_error(
-			statement->line,
-			N_TR("Unsupported assignment target inside __fast func."));
+		hir_error(statement->line,
+			  N_TR("Unsupported assignment target inside __fast func."));
 		return false;
 	}
 
-	if (!fast_checked_expr(
-		context,
-		&statement->lhs,
-		statement->line,
-		0,
-		&left_type)) {
+	if (!fast_checked_expr(context,
+			       &statement->lhs,
+			       statement->line,
+			       0,
+			       &left_type)) {
 		return false;
 	}
-	if (!fast_checked_expr(
-		context,
-		&statement->rhs,
-		statement->line,
-		0,
-		&right_type)) {
+	if (!fast_checked_expr(context,
+			       &statement->rhs,
+			       statement->line,
+			       0,
+			       &right_type)) {
 		return false;
 	}
 	if (left_type != right_type) {
-		hir_error(
-			statement->line,
-			N_TR("A __fast packed store requires an exact element type match."));
+		hir_error(statement->line,
+			  N_TR("A __fast packed store requires an exact element type match."));
 		return false;
 	}
 
@@ -1066,11 +1031,10 @@ fast_checked_expr(
 	/* Validate the expression shape and compute its exact result type. */
 	switch ((*expr)->type) {
 	case HIR_EXPR_TERM:
-		return fast_checked_term(
-			context,
-			(*expr)->val.term.term,
-			line,
-			type);
+		return fast_checked_term(context,
+					 (*expr)->val.term.term,
+					 line,
+					 type);
 	case HIR_EXPR_LT:
 	case HIR_EXPR_LTE:
 	case HIR_EXPR_GT:
@@ -1089,20 +1053,18 @@ fast_checked_expr(
 	case HIR_EXPR_XOR:
 	case HIR_EXPR_SHL:
 	case HIR_EXPR_SHR:
-		return fast_checked_binary(
-			context,
-			*expr,
-			line,
-			depth + 1,
-			type);
+		return fast_checked_binary(context,
+					   *expr,
+					   line,
+					   depth + 1,
+					   type);
 	case HIR_EXPR_NEG:
 	case HIR_EXPR_PAR:
-		if (!fast_checked_expr(
-			context,
-			&(*expr)->val.unary.expr,
-			line,
-			depth + 1,
-			&operand))
+		if (!fast_checked_expr(context,
+				       &(*expr)->val.unary.expr,
+				       line,
+				       depth + 1,
+				       &operand))
 			return false;
 		if (!fast_checked_primitive(operand)) {
 			hir_error(line, N_TR("A __fast unary operand must be primitive."));
@@ -1111,12 +1073,11 @@ fast_checked_expr(
 		*type = operand;
 		return true;
 	case HIR_EXPR_NOT:
-		if (!fast_checked_expr(
-			context,
-			&(*expr)->val.unary.expr,
-			line,
-			depth + 1,
-			&operand))
+		if (!fast_checked_expr(context,
+				       &(*expr)->val.unary.expr,
+				       line,
+				       depth + 1,
+				       &operand))
 			return false;
 		if (operand != NOCT_VALUE_INT) {
 			hir_error(line, N_TR("A __fast logical operand must have type int."));
@@ -1125,23 +1086,20 @@ fast_checked_expr(
 		*type = NOCT_VALUE_INT;
 		return true;
 	case HIR_EXPR_SUBSCR:
-		return fast_checked_subscript(
-			context,
-			*expr,
-			line,
-			depth + 1,
-			type);
+		return fast_checked_subscript(context,
+					      *expr,
+					      line,
+					      depth + 1,
+					      type);
 	case HIR_EXPR_CALL:
-		return fast_checked_call(
-			context,
-			*expr,
-			line,
-			depth + 1,
-			type);
+		return fast_checked_call(context,
+					 *expr,
+					 line,
+					 depth + 1,
+					 type);
 	default:
-		hir_error(
-			line,
-			N_TR("This expression is not available inside __fast func."));
+		hir_error(line,
+			  N_TR("This expression is not available inside __fast func."));
 		return false;
 	}
 }
@@ -1178,11 +1136,10 @@ fast_checked_term(
 		if (local == NULL) {
 			char message[256];
 
-			snprintf(
-				message,
-				sizeof(message),
-				N_TR("Global symbol '%s' is not available inside __fast func."),
-				term->val.symbol);
+			snprintf(message,
+				 sizeof(message),
+				 N_TR("Global symbol '%s' is not available inside __fast func."),
+				 term->val.symbol);
 			hir_error(line, message);
 			return false;
 		}
@@ -1192,9 +1149,8 @@ fast_checked_term(
 			return true;
 		}
 		if (!fast_checked_primitive(local->declared_type)) {
-			hir_error(
-				line,
-				N_TR("A local used inside __fast func must have an exact primitive type."));
+			hir_error(line,
+				  N_TR("A local used inside __fast func must have an exact primitive type."));
 			return false;
 		}
 		*type = local->declared_type;
@@ -1217,27 +1173,24 @@ fast_checked_binary(
 	int left;
 	int right;
 
-	if (!fast_checked_expr(
-		context,
-		&expr->val.binary.expr[0],
-		line,
-		depth,
-		&left)) {
+	if (!fast_checked_expr(context,
+			       &expr->val.binary.expr[0],
+			       line,
+			       depth,
+			       &left)) {
 		return false;
 	}
-	if (!fast_checked_expr(
-		context,
-		&expr->val.binary.expr[1],
-		line,
-		depth,
-		&right)) {
+	if (!fast_checked_expr(context,
+			       &expr->val.binary.expr[1],
+			       line,
+			       depth,
+			       &right)) {
 		return false;
 	}
 
 	if (left != right || !fast_checked_primitive(left)) {
-		hir_error(
-			line,
-			N_TR("A __fast binary operation requires equal primitive operand types."));
+		hir_error(line,
+			  N_TR("A __fast binary operation requires equal primitive operand types."));
 		return false;
 	}
 
@@ -1300,33 +1253,28 @@ fast_checked_subscript(
 	if (base == NULL ||
 	    base->type != HIR_EXPR_TERM ||
 	    base->val.term.term->type != HIR_TERM_SYMBOL) {
-		hir_error(
-			line,
-			N_TR("A __fast subscript base must be a shaped rpacked parameter."));
+		hir_error(line,
+			  N_TR("A __fast subscript base must be a shaped rpacked parameter."));
 		return false;
 	}
 
-	parameter = fast_checked_find_param(
-		context->func,
-		base->val.term.term->val.symbol);
+	parameter = fast_checked_find_param(context->func,
+					    base->val.term.term->val.symbol);
 	if (parameter < 0) {
-		hir_error(
-			line,
-			N_TR("A __fast subscript base must be a shaped rpacked parameter."));
+		hir_error(line,
+			  N_TR("A __fast subscript base must be a shaped rpacked parameter."));
 		return false;
 	}
 
-	local = fast_checked_find_local(
-		context->func,
-		base->val.term.term->val.symbol);
+	local = fast_checked_find_local(context->func,
+					base->val.term.term->val.symbol);
 	contract = &fast_checked_get_signature(context->func)->param[parameter];
 	if (local == NULL ||
 	    local->declared_type != NOCT_VALUE_PACKED ||
 	    contract->rank == 0 ||
 	    contract->extent == NULL) {
-		hir_error(
-			line,
-			N_TR("A __fast subscript base must be a shaped rpacked parameter."));
+		hir_error(line,
+			  N_TR("A __fast subscript base must be a shaped rpacked parameter."));
 		return false;
 	}
 
@@ -1334,25 +1282,22 @@ fast_checked_subscript(
 	    index->val.array.is_multi_index) {
 		count = (uint32_t)index->val.array.elem_count;
 		if (count != contract->rank) {
-			hir_error(
-				line,
-				N_TR("The number of indices does not match the __fast parameter rank."));
+			hir_error(line,
+				  N_TR("The number of indices does not match the __fast parameter rank."));
 			return false;
 		}
 
 		/* Validate every axis before constructing the checked helper call. */
 		for (i = 0; i < count; i++) {
-			if (!fast_checked_expr(
-				context,
-				&index->val.array.elem[i],
-				line,
-				depth,
-				&index_type))
+			if (!fast_checked_expr(context,
+					       &index->val.array.elem[i],
+					       line,
+					       depth,
+					       &index_type))
 				return false;
 			if (!fast_checked_integer(index_type)) {
-				hir_error(
-					line,
-					N_TR("A __fast array index must be int or long."));
+				hir_error(line,
+					  N_TR("A __fast array index must be int or long."));
 				return false;
 			}
 		}
@@ -1361,17 +1306,15 @@ fast_checked_subscript(
 			return false;
 	} else {
 		if (contract->rank != 1) {
-			hir_error(
-				line,
-				N_TR("The number of indices does not match the __fast parameter rank."));
+			hir_error(line,
+				  N_TR("The number of indices does not match the __fast parameter rank."));
 			return false;
 		}
-		if (!fast_checked_expr(
-			context,
-			&expr->val.binary.expr[1],
-			line,
-			depth,
-			&index_type))
+		if (!fast_checked_expr(context,
+				       &expr->val.binary.expr[1],
+				       line,
+				       depth,
+				       &index_type))
 			return false;
 		if (!fast_checked_integer(index_type)) {
 			hir_error(line, N_TR("A __fast array index must be int or long."));
@@ -1411,9 +1354,8 @@ fast_checked_call(
 	if (function == NULL ||
 	    function->type != HIR_EXPR_TERM ||
 	    function->val.term.term->type != HIR_TERM_SYMBOL) {
-		hir_error(
-			line,
-			N_TR("A __fast func may call only a direct __fast function or intrinsic."));
+		hir_error(line,
+			  N_TR("A __fast func may call only a direct __fast function or intrinsic."));
 		return false;
 	}
 
@@ -1425,13 +1367,12 @@ fast_checked_call(
 
 	if (callee_index < 0 && prototype == NULL) {
 		if (fast_checked_intrinsic_name(name)) {
-			return fast_checked_intrinsic(
-				context,
-				expr,
-				name,
-				line,
-				depth,
-				type);
+			return fast_checked_intrinsic(context,
+						      expr,
+						      name,
+						      line,
+						      depth,
+						      type);
 		}
 	}
 
@@ -1448,11 +1389,10 @@ fast_checked_call(
 	if (signature == NULL) {
 		char message[256];
 
-		snprintf(
-			message,
-			sizeof(message),
-			N_TR("Call to non-fast function '%s' is not allowed inside __fast func."),
-			name);
+		snprintf(message,
+			 sizeof(message),
+			 N_TR("Call to non-fast function '%s' is not allowed inside __fast func."),
+			 name);
 		hir_error(line, message);
 		return false;
 	}
@@ -1465,48 +1405,42 @@ fast_checked_call(
 
 	/* Validate every exact argument and shaped view. */
 	for (i = 0; i < expr->val.call.arg_count; i++) {
-		if (!fast_checked_expr(
-			context,
-			&expr->val.call.arg[i],
-			line,
-			depth,
-			&argument_type))
+		if (!fast_checked_expr(context,
+				       &expr->val.call.arg[i],
+				       line,
+				       depth,
+				       &argument_type))
 			return false;
 		if (argument_type != signature->param[i].value_type) {
-			hir_error(
-				line,
-				N_TR("A direct __fast call argument does not match the callee type."));
+			hir_error(line,
+				  N_TR("A direct __fast call argument does not match the callee type."));
 			return false;
 		}
 		if (argument_type == NOCT_VALUE_PACKED) {
-			if (!fast_checked_validate_call_shape(
-				context,
-				signature,
-				expr,
-				i,
-				line)) {
+			if (!fast_checked_validate_call_shape(context,
+							      signature,
+							      expr,
+							      i,
+							      line)) {
 				return false;
 			}
 		}
 	}
 
 	if (callee_index >= 0) {
-		caller_index = (uint32_t)fast_checked_find_function(
-			context->module,
-			context->func->val.func.name);
-		if (!fast_checked_add_edge(
-			context->module,
-			caller_index,
-			(uint32_t)callee_index,
-			line)) {
+		caller_index = (uint32_t)fast_checked_find_function(context->module,
+								    context->func->val.func.name);
+		if (!fast_checked_add_edge(context->module,
+					   caller_index,
+					   (uint32_t)callee_index,
+					   line)) {
 			return false;
 		}
 	}
 
-	if (!fast_checked_add_prototype_edge(
-		context->func->val.func.name,
-		name,
-		line)) {
+	if (!fast_checked_add_prototype_edge(context->func->val.func.name,
+					     name,
+					     line)) {
 		return false;
 	}
 
@@ -1540,32 +1474,28 @@ fast_checked_intrinsic(
 		return false;
 	}
 
-	if (!fast_checked_expr(
-		context,
-		&expr->val.call.arg[0],
-		line,
-		depth,
-		&first))
+	if (!fast_checked_expr(context,
+			       &expr->val.call.arg[0],
+			       line,
+			       depth,
+			       &first))
 		return false;
 	if (!fast_checked_primitive(first)) {
-		hir_error(
-			line,
-			N_TR("A __fast intrinsic requires a statically typed numeric argument."));
+		hir_error(line,
+			  N_TR("A __fast intrinsic requires a statically typed numeric argument."));
 		return false;
 	}
 
 	if (expected == 2) {
-		if (!fast_checked_expr(
-			context,
-			&expr->val.call.arg[1],
-			line,
-			depth,
-			&second))
+		if (!fast_checked_expr(context,
+				       &expr->val.call.arg[1],
+				       line,
+				       depth,
+				       &second))
 			return false;
 		if (second != first) {
-			hir_error(
-				line,
-				N_TR("A binary __fast intrinsic requires operands of the same type."));
+			hir_error(line,
+				  N_TR("A binary __fast intrinsic requires operands of the same type."));
 			return false;
 		}
 	}
@@ -1573,9 +1503,8 @@ fast_checked_intrinsic(
 	if (fast_checked_intrinsic_transcendental(name) &&
 	    first != NOCT_VALUE_FLOAT &&
 	    first != NOCT_VALUE_DOUBLE) {
-		hir_error(
-			line,
-			N_TR("A transcendental __fast intrinsic requires float or double."));
+		hir_error(line,
+			  N_TR("A transcendental __fast intrinsic requires float or double."));
 		return false;
 	}
 
@@ -1677,9 +1606,8 @@ fast_checked_lower_multi_index(
 	/* Interleave each source index with its exact runtime extent. */
 	for (i = 0; i < contract->rank; i++) {
 		call->val.call.arg[i * 2] = array->val.array.elem[i];
-		call->val.call.arg[i * 2 + 1] = fast_checked_extent_expr(
-			context,
-			&contract->extent[i]);
+		call->val.call.arg[i * 2 + 1] = fast_checked_extent_expr(context,
+									 &contract->extent[i]);
 		if (call->val.call.arg[i * 2 + 1] == NULL)
 			return false;
 	}
@@ -1705,9 +1633,8 @@ fast_checked_extent_expr(
 			return NULL;
 		}
 
-		return fast_checked_symbol_expr(
-			context->func->val.func.param_name[
-				extent->value.param_index]);
+		return fast_checked_symbol_expr(context->func->val.func.param_name[
+						extent->value.param_index]);
 	}
 
 	if (extent->kind != FAST_EXTENT_CONST || extent->value.constant <= 0) {
@@ -1863,10 +1790,18 @@ static bool
 fast_checked_primitive(
 	int type)
 {
-	return type == NOCT_VALUE_INT ||
-	       type == NOCT_VALUE_LONG ||
-	       type == NOCT_VALUE_FLOAT ||
-	       type == NOCT_VALUE_DOUBLE;
+	/* Accepts the four primitive scalar fast value types. */
+	if (type == NOCT_VALUE_INT)
+		return true;
+	if (type == NOCT_VALUE_LONG)
+		return true;
+	if (type == NOCT_VALUE_FLOAT)
+		return true;
+	if (type == NOCT_VALUE_DOUBLE)
+		return true;
+
+	/* Rejects all non-primitive or unsupported types. */
+	return false;
 }
 
 /* Return whether a tag is an exact fast integer value. */
@@ -1874,7 +1809,14 @@ static bool
 fast_checked_integer(
 	int type)
 {
-	return type == NOCT_VALUE_INT || type == NOCT_VALUE_LONG;
+	/* Accepts 32-bit and 64-bit integer value types. */
+	if (type == NOCT_VALUE_INT)
+		return true;
+	if (type == NOCT_VALUE_LONG)
+		return true;
+
+	/* Rejects non-integer types. */
+	return false;
 }
 
 /* Check an explicit local's exact source annotation spelling. */
@@ -1968,45 +1910,39 @@ fast_checked_validate_call_shape(
 	expr = call->val.call.arg[argument];
 	if (expr->type != HIR_EXPR_TERM ||
 	    expr->val.term.term->type != HIR_TERM_SYMBOL) {
-		hir_error(
-			line,
-			N_TR("A direct __fast call packed argument must be a parameter."));
+		hir_error(line,
+			  N_TR("A direct __fast call packed argument must be a parameter."));
 		return false;
 	}
 
 	symbol = expr->val.term.term->val.symbol;
 	parameter = fast_checked_find_param(context->func, symbol);
 	if (parameter < 0) {
-		hir_error(
-			line,
-			N_TR("A direct __fast call packed argument must be a parameter."));
+		hir_error(line,
+			  N_TR("A direct __fast call packed argument must be a parameter."));
 		return false;
 	}
 
 	actual = &fast_checked_get_signature(context->func)->param[parameter];
 	if (actual->packed_type != formal->packed_type) {
-		hir_error(
-			line,
-			N_TR("A direct __fast call packed argument has the wrong element type."));
+		hir_error(line,
+			  N_TR("A direct __fast call packed argument has the wrong element type."));
 		return false;
 	}
 	if (actual->rank != formal->rank) {
-		hir_error(
-			line,
-			N_TR("A direct __fast call packed shape rank does not match."));
+		hir_error(line,
+			  N_TR("A direct __fast call packed shape rank does not match."));
 		return false;
 	}
 
 	/* Compare every callee extent after mapping its scalar arguments. */
 	for (axis = 0; axis < actual->rank; axis++) {
-		if (!fast_checked_extent_matches(
-			context,
-			&actual->extent[axis],
-			&formal->extent[axis],
-			call)) {
-			hir_error(
-				line,
-				N_TR("A direct __fast call packed shape does not match the callee view."));
+		if (!fast_checked_extent_matches(context,
+						 &actual->extent[axis],
+						 &formal->extent[axis],
+						 call)) {
+			hir_error(line,
+				  N_TR("A direct __fast call packed shape does not match the callee view."));
 			return false;
 		}
 	}
@@ -2026,8 +1962,12 @@ fast_checked_extent_matches(
 	int parameter;
 
 	if (formal->kind == FAST_EXTENT_CONST) {
-		return actual->kind == FAST_EXTENT_CONST &&
-		       actual->value.constant == formal->value.constant;
+		if (actual->kind != FAST_EXTENT_CONST)
+			return false;
+		if (actual->value.constant != formal->value.constant)
+			return false;
+
+		return true;
 	}
 	if (formal->kind != FAST_EXTENT_PARAM ||
 	    formal->value.param_index >= call->val.call.arg_count)
@@ -2053,12 +1993,15 @@ fast_checked_extent_matches(
 	    mapped->val.term.term->type != HIR_TERM_SYMBOL)
 		return false;
 
-	parameter = fast_checked_find_param(
-		context->func,
-		mapped->val.term.term->val.symbol);
+	parameter = fast_checked_find_param(context->func,
+					    mapped->val.term.term->val.symbol);
+	if (parameter < 0)
+		return false;
+	if (actual->value.param_index != (uint32_t)parameter)
+		return false;
 
-	return parameter >= 0 &&
-	       actual->value.param_index == (uint32_t)parameter;
+	/* Succeeded: parameter extent matches the formal parameter index. */
+	return true;
 }
 
 /* Append one direct fast call edge. */
@@ -2082,9 +2025,8 @@ fast_checked_add_edge(
 			return false;
 		}
 
-		edge = noct_realloc(
-			module->edge,
-			(size_t)capacity * sizeof(*edge));
+		edge = noct_realloc(module->edge,
+				    (size_t)capacity * sizeof(*edge));
 		if (edge == NULL) {
 			hir_out_of_memory();
 			return false;
@@ -2152,16 +2094,14 @@ fast_checked_visit_cycle(
 		if (edge->caller != func)
 			continue;
 		if (state[edge->callee] == 1) {
-			hir_error(
-				edge->line,
-				N_TR("Direct or mutually recursive __fast calls are not supported."));
+			hir_error(edge->line,
+				  N_TR("Direct or mutually recursive __fast calls are not supported."));
 			return false;
 		}
 		if (state[edge->callee] == 0) {
-			if (!fast_checked_visit_cycle(
-				module,
-				edge->callee,
-				state)) {
+			if (!fast_checked_visit_cycle(module,
+						      edge->callee,
+						      state)) {
 				return false;
 			}
 		}
@@ -2185,9 +2125,8 @@ fast_checked_reject_nonfast_multi(
 
 	if (line == 0)
 		line = func->line;
-	hir_error(
-		line,
-		N_TR("Multi-dimensional subscripts are valid only inside __fast func."));
+	hir_error(line,
+		  N_TR("Multi-dimensional subscripts are valid only inside __fast func."));
 
 	return false;
 }
@@ -2229,15 +2168,13 @@ fast_checked_find_multi_chain(
 
 			/* Search every condition and branch body. */
 			while (branch != NULL) {
-				if (fast_checked_find_multi_expr(
-					branch->val.if_.cond)) {
+				if (fast_checked_find_multi_expr(branch->val.if_.cond)) {
 					if (*line == 0)
 						*line = branch->line;
 					return true;
 				}
-				if (fast_checked_find_multi_chain(
-					branch->val.if_.inner,
-					line)) {
+				if (fast_checked_find_multi_chain(branch->val.if_.inner,
+								  line)) {
 					if (*line == 0)
 						*line = branch->line;
 					return true;
@@ -2256,15 +2193,13 @@ fast_checked_find_multi_chain(
 					*line = block->line;
 				return true;
 			}
-			if (fast_checked_find_multi_expr(
-				block->val.for_.collection)) {
+			if (fast_checked_find_multi_expr(block->val.for_.collection)) {
 				if (*line == 0)
 					*line = block->line;
 				return true;
 			}
-			if (fast_checked_find_multi_chain(
-				block->val.for_.inner,
-				line)) {
+			if (fast_checked_find_multi_chain(block->val.for_.inner,
+							  line)) {
 				if (*line == 0)
 					*line = block->line;
 				return true;
@@ -2276,9 +2211,8 @@ fast_checked_find_multi_chain(
 					*line = block->line;
 				return true;
 			}
-			if (fast_checked_find_multi_chain(
-				block->val.while_.inner,
-				line)) {
+			if (fast_checked_find_multi_chain(block->val.while_.inner,
+							  line)) {
 				if (*line == 0)
 					*line = block->line;
 				return true;

@@ -25,66 +25,152 @@
 #include <sys/stat.h>
 #endif
 
+#if defined(NOCT_TARGET_WINDOWS)
+#define BUF_SIZE	1024
+#endif
+
+#if defined(NOCT_TARGET_DOS) && !defined(_A_SUBDIR)
+#define _A_SUBDIR	0x10
+#endif
+
 /* i18n.c */
 #if defined(NOCT_USE_TRANSLATION)
 void noct_init_locale(void);
 #endif
 
+#if defined(NOCT_TARGET_WINDOWS)
 /*
- * Main
+ * Scratch UTF-16 buffer for Win32 wide file APIs.
+ * Overwritten on each win32_utf8_to_utf16() call; single-threaded CLI use only.
  */
-int main(int argc, char *argv[])
+static wchar_t wszMessage[BUF_SIZE];
+
+/*
+ * Scratch UTF-8 buffer for Win32 directory traversal.
+ * Overwritten on each win32_utf16_to_utf8() call; single-threaded CLI use only.
+ */
+static char szMessage[BUF_SIZE];
+
+static const wchar_t *win32_utf8_to_utf16(const char *utf8_message);
+static const char *win32_utf16_to_utf8(const wchar_t *utf16_message);
+#endif
+
+/*
+ * Dispatches the Noct CLI to REPL, compiler, transpiler, or run mode.
+ *
+ * Inspects the leading command-line argument and delegates to the matching
+ * subcommand handler, defaulting to program execution.
+ */
+int
+main(
+	int argc,
+	char *argv[])
 {
+	int match;
+	int status;
+
 #if defined(NOCT_USE_TRANSLATION)
 	noct_init_locale();
 #endif
 
+	/* Enters REPL mode or prints usage when no arguments are given. */
 	if (argc <= 1) {
 #if defined(NOCT_USE_REPL)
-		return command_repl();
+		status = command_repl();
+		if (status != 0)
+			return status;
+
+		/* Succeeded: the REPL session exited cleanly. */
+		return 0;
 #else
 		show_usage();
 		return 1;
 #endif
 	}
 
-	if (strcmp(argv[1], "--version") == 0) {
+	/* Prints the version string when --version is requested. */
+	match = strcmp(argv[1], "--version");
+	if (match == 0) {
 		wide_printf("Noct " NOCT_VERSION "\n");
+
+		/* Succeeded: printed the CLI version. */
 		return 0;
 	}
 
-	if (strcmp(argv[1], "--help") == 0) {
+	/* Prints CLI usage information when --help is requested. */
+	match = strcmp(argv[1], "--help");
+	if (match == 0) {
 		show_usage();
 		return 1;
 	}
 
 #if defined(NOCT_USE_BCBACKEND)
-	if (strcmp(argv[1], "--compile") == 0)
-		return command_compile(argc, argv);
+	/* Runs bytecode or standalone application compilation mode. */
+	match = strcmp(argv[1], "--compile");
+	if (match == 0) {
+		status = command_compile(argc, argv);
+		if (status != 0)
+			return status;
+
+		/* Succeeded: compilation completed. */
+		return 0;
+	}
 #endif
 
 #if defined(NOCT_USE_CBACKEND)
-	if (strcmp(argv[1], "--ansic") == 0)
-		return command_transpile_c(argc, argv);
+	/* Runs ANSI C transpilation mode. */
+	match = strcmp(argv[1], "--ansic");
+	if (match == 0) {
+		status = command_transpile_c(argc, argv);
+		if (status != 0)
+			return status;
+
+		/* Succeeded: C transpilation completed. */
+		return 0;
+	}
 #endif
 
 #if defined(NOCT_USE_ELBACKEND)
-	if (strcmp(argv[1], "--elisp") == 0)
-		return command_transpile_elisp(argc, argv);
+	/* Runs Emacs Lisp transpilation mode. */
+	match = strcmp(argv[1], "--elisp");
+	if (match == 0) {
+		status = command_transpile_elisp(argc, argv);
+		if (status != 0)
+			return status;
+
+		/* Succeeded: Emacs Lisp transpilation completed. */
+		return 0;
+	}
 #endif
 
 #if defined(NOCT_USE_SCMBACKEND)
-	if (strcmp(argv[1], "--scheme") == 0)
-		return command_transpile_scheme(argc, argv);
+	/* Runs Scheme transpilation mode. */
+	match = strcmp(argv[1], "--scheme");
+	if (match == 0) {
+		status = command_transpile_scheme(argc, argv);
+		if (status != 0)
+			return status;
+
+		/* Succeeded: Scheme transpilation completed. */
+		return 0;
+	}
 #endif
 
-	return command_run(argc, argv);
+	/* Runs a Noct source, bytecode, or application program. */
+	status = command_run(argc, argv);
+	if (status != 0)
+		return status;
+
+	/* Succeeded: program execution completed cleanly. */
+	return 0;
 }
 
 /*
- * Show the usage message.
+ * Prints the CLI usage banner and supported options.
  */
-void show_usage(void)
+void
+show_usage(
+	void)
 {
 	wide_printf(N_TR("Noct Programming Language\n"));
 	wide_printf(N_TR("Version %s\n"), NOCT_VERSION);
@@ -119,7 +205,10 @@ void show_usage(void)
 }
 
 /*
- * Parse an optimization-level option.
+ * Parses an optimization-level command-line option.
+ *
+ * Accepts -O, -O0 through -O3, and -O9, rejecting malformed -O* or
+ * --optimize-level* flags.
  */
 enum cli_optimize_level_result
 parse_optimize_level_option(
@@ -127,281 +216,344 @@ parse_optimize_level_option(
 	int *level,
 	bool *lineinfo)
 {
+	int match;
+
 	assert(arg != NULL);
 	assert(level != NULL);
 	assert(lineinfo != NULL);
 
+	/* Parses short -O presets. */
 	if (arg[0] == '-' && arg[1] == 'O') {
 		if (arg[2] == '\0') {
 			*level = 1;
 			*lineinfo = true;
 			return CLI_OPTIMIZE_LEVEL_VALID;
 		}
-		if (((arg[2] >= '0' && arg[2] <= '3') || arg[2] == '9') &&
-		    arg[3] == '\0') {
+		if (((arg[2] >= '0' && arg[2] <= '3') || arg[2] == '9') && arg[3] == '\0') {
 			*level = arg[2] - '0';
-			*lineinfo = arg[2] == '0';
+			if (arg[2] == '0') {
+				*lineinfo = true;
+			} else {
+				*lineinfo = false;
+			}
 			return CLI_OPTIMIZE_LEVEL_VALID;
 		}
 		return CLI_OPTIMIZE_LEVEL_INVALID;
 	}
-	if (strncmp(arg, "--optimize-level", 16) == 0)
+
+	/* Rejects the unsupported long --optimize-level spelling. */
+	match = strncmp(arg, "--optimize-level", 16);
+	if (match == 0)
 		return CLI_OPTIMIZE_LEVEL_INVALID;
+
+	/* Not an optimization-level option. */
 	return CLI_OPTIMIZE_LEVEL_NOT_MATCHED;
 }
 
 /*
- * Load a file.
+ * Loads an entire file into a NUL-terminated heap buffer.
+ *
+ * Sets *data and *size on success; the caller owns *data.
  */
-bool load_file_content(const char *fname, char **data, size_t *size)
+bool
+load_file_content(
+	const char *fname,
+	char **data,
+	size_t *size)
 {
 	FILE *fp;
+	size_t read_bytes;
 
-	/* Open the file. */
+	/* Opens the file in binary mode. */
 	fp = fopen(fname, "rb");
 	if (fp == NULL) {
 		wide_printf(N_TR("Cannot open file %s.\n"), fname);
 		return false;
 	}
 
-	/* Get the file size. */
+	/* Measures the file size by seeking to the end. */
 	fseek(fp, 0, SEEK_END);
 	*size = (size_t)ftell(fp);
 	fseek(fp, 0, SEEK_SET);
 
-	/* Allocate a buffer. */
+	/* Allocates the output buffer with room for a NUL terminator. */
 	*data = malloc(*size + 1);
 	if (*data == NULL) {
 		wide_printf(N_TR("Out of memory.\n"));
 		return false;
 	}
 
-	/* Read the data. */
-	if (fread(*data, 1, *size, fp) != *size) {
+	/* Reads the entire file payload into memory. */
+	read_bytes = fread(*data, 1, *size, fp);
+	if (read_bytes != *size) {
 		wide_printf(N_TR("Cannot read file %s.\n"), fname);
 		return false;
 	}
 
-	/* Terminate the string. */
+	/* NUL-terminates the buffer and closes the file stream. */
 	(*data)[*size] = '\0';
-
 	fclose(fp);
 
+	/* Succeeded: the caller owns the loaded file buffer. */
 	return true;
 }
 
 /*
- * Print to console. (supports wide characters on Windows console.)
+ * Prints formatted UTF-8 text to standard output.
+ *
+ * Uses WriteConsoleW on Windows so CJK output renders properly.
  */
-int wide_printf(const char *format, ...)
+int
+wide_printf(
+	const char *format,
+	...)
 {
 	static char buf[4096];
+#if defined(_WIN32)
+	static wchar_t wbuf[4096];
+	DWORD dwWritten;
+#endif
 	va_list ap;
 	int size;
 
+	/* Formats the message into the static UTF-8 buffer. */
 	va_start(ap, format);
 	size = vsnprintf(buf, sizeof(buf), format, ap);
 	va_end(ap);
 
 #if !defined(_WIN32)
 	printf("%s", buf);
+
+	/* Succeeded: returns the formatted character count. */
 	return size;
 #else
-	/* MSVC or MinGW: Use WriteConsoleW(). (Otherwise we can't write CJK.) */
-	static wchar_t wbuf[4096];
-	DWORD dwWritten;
+	/* Converts UTF-8 to UTF-16 and writes directly to the Windows console. */
 	memset(wbuf, 0, sizeof(wbuf));
 	MultiByteToWideChar(CP_UTF8, 0, buf, -1, wbuf, sizeof(wbuf) / sizeof(wchar_t));
 	WriteConsoleW(GetStdHandle(STD_OUTPUT_HANDLE), wbuf, lstrlenW(wbuf), &dwWritten, NULL);
+
+	/* Succeeded: returns the formatted character count. */
 	return size;
 #endif
 }
 
-/*
- * For POSIX
- */
 #if defined(NOCT_TARGET_POSIX) || defined(NOCT_TARGET_MACOS)
 
 /*
- * Recursively add files.
+ * Recursively walks a file or directory and invokes add_file_hook on files.
  */
-bool add_file(const char *fname, bool (*add_file_hook)(const char *))
+bool
+add_file(
+	const char *fname,
+	bool (*add_file_hook)(const char *))
 {
 	struct stat st;
+	struct dirent **names;
+	char next_path[256 + 1];
+	int rc;
+	int count;
+	int i;
+	int match;
+	bool ok;
 
-	if (stat(fname, &st) != 0) {
+	/* Stats the path to distinguish files from directories. */
+	rc = stat(fname, &st);
+	if (rc != 0) {
 		printf(N_TR("Cannot find %s.\n"), fname);
 		return false;
 	}
-	if (S_ISDIR(st.st_mode)) {
-		struct dirent **names;
-		int count;
-		int i;
 
+	/* Recurses into directory entries or dispatches a regular file. */
+	if (S_ISDIR(st.st_mode)) {
 		printf(N_TR("Searching directory %s.\n"), fname);
 
-		/* Get directory content. */
+		/* Reads and sorts all directory entries. */
 		count = scandir(fname, &names, NULL, alphasort);
 		if (count < 0) {
 			wide_printf(N_TR("Skipping empty directory %s.\n"), fname);
 			return false;
 		}
 
+		/* Visits each child entry except "." and "..". */
 		for (i = 0; i < count; i++) {
-			char next_path[256 + 1];
-
-			if (strcmp(names[i]->d_name, ".") == 0)
+			match = strcmp(names[i]->d_name, ".");
+			if (match == 0)
 				continue;
-			if (strcmp(names[i]->d_name, "..") == 0)
+			match = strcmp(names[i]->d_name, "..");
+			if (match == 0)
 				continue;
 
 			snprintf(next_path, sizeof(next_path), "%s/%s", fname, names[i]->d_name);
-			if (!add_file(next_path, add_file_hook))
+			ok = add_file(next_path, add_file_hook);
+			if (!ok)
 				return false;
 		}
-	} else if(S_ISREG(st.st_mode)) {
+	} else if (S_ISREG(st.st_mode)) {
 		wide_printf(N_TR("Adding file %s.\n"), fname);
-		if (!add_file_hook(fname))
+		ok = add_file_hook(fname);
+		if (!ok)
 			return false;
 	}
 
+	/* Succeeded: all discovered files were processed. */
 	return true;
 }
 
 #endif
 
-/*
- * For Windows
- */
 #if defined(NOCT_TARGET_WINDOWS)
 
-#define BUF_SIZE	1024
-
-static wchar_t wszMessage[BUF_SIZE];
-static char szMessage[BUF_SIZE];
-
-/* Convert UTF-8 to UTF-16. */
-static const wchar_t *win32_utf8_to_utf16(const char *utf8_message)
-{
-	assert(utf8_message != NULL);
-	MultiByteToWideChar(CP_UTF8, 0, utf8_message, -1, wszMessage, BUF_SIZE - 1);
-	return wszMessage;
-}
-
-/* Convert UTF-16 to UTF-8. */
-static const char *win32_utf16_to_utf8(const wchar_t *utf16_message)
-{
-	assert(utf16_message != NULL);
-	WideCharToMultiByte(CP_UTF8, 0, utf16_message, -1, szMessage, BUF_SIZE - 1, NULL, NULL);
-	return szMessage;
-}
-
 /*
- * Recursively add files.
+ * Recursively walks a file or directory and invokes add_file_hook on files.
  */
-bool add_file(const char *fname, bool (*add_file_hook)(const char *))
+bool
+add_file(
+	const char *fname,
+	bool (*add_file_hook)(const char *))
 {
 	WIN32_FIND_DATAW wfd;
 	HANDLE hFind;
 	DWORD dwAttr;
+	wchar_t wszFindPath[BUF_SIZE];
+	wchar_t wszNextPath[BUF_SIZE];
+	int match;
+	BOOL has_next;
+	bool ok;
 
+	/* Queries Windows file attributes for the UTF-8 path. */
 	dwAttr = GetFileAttributesW(win32_utf8_to_utf16(fname));
 	if (dwAttr == INVALID_FILE_ATTRIBUTES)
 		return false;
-	if (dwAttr & FILE_ATTRIBUTE_DIRECTORY)
-	{
-		wchar_t wszFindPath[BUF_SIZE];
 
+	/* Recurses into directory entries or dispatches a regular file. */
+	if (dwAttr & FILE_ATTRIBUTE_DIRECTORY) {
 		_snwprintf(wszFindPath, BUF_SIZE, L"%s\\*.*", win32_utf8_to_utf16(fname));
 
+		/* Opens the directory search handle. */
 		hFind = FindFirstFileW(wszFindPath, &wfd);
-		if(hFind == INVALID_HANDLE_VALUE)
+		if (hFind == INVALID_HANDLE_VALUE)
 			return false;
-		do
-		{
-			wchar_t wszNextPath[BUF_SIZE];
 
-			if (wcscmp(wfd.cFileName, L".") == 0)
-				continue;
-			if (wcscmp(wfd.cFileName, L"..") == 0)
-				continue;
+		/* Visits each child entry except "." and "..". */
+		for (;;) {
+			match = wcscmp(wfd.cFileName, L".");
+			if (match != 0) {
+				match = wcscmp(wfd.cFileName, L"..");
+				if (match != 0) {
+					_snwprintf(wszNextPath, BUF_SIZE, L"%s\\%s", win32_utf8_to_utf16(fname), wfd.cFileName);
+					ok = add_file(win32_utf16_to_utf8(wszNextPath), add_file_hook);
+					if (!ok)
+						return false;
+				}
+			}
 
-			_snwprintf(wszNextPath, BUF_SIZE, L"%s\\%s", win32_utf8_to_utf16(fname), wfd.cFileName);
-			if (!add_file(win32_utf16_to_utf8(wszNextPath), add_file_hook))
-				return false;
+			has_next = FindNextFileW(hFind, &wfd);
+			if (!has_next)
+				break;
 		}
-		while(FindNextFileW(hFind, &wfd));
-	}
-	else
-	{
+	} else {
 		wide_printf(N_TR("Adding file %s.\n"), fname);
-		if (!add_file_hook(fname))
+		ok = add_file_hook(fname);
+		if (!ok)
 			return false;
 	}
 
+	/* Succeeded: all discovered files were processed. */
 	return true;
+}
+
+/* Convert a UTF-8 string into the static UTF-16 scratch buffer. */
+static const wchar_t *
+win32_utf8_to_utf16(
+	const char *utf8_message)
+{
+	assert(utf8_message != NULL);
+
+	MultiByteToWideChar(CP_UTF8, 0, utf8_message, -1, wszMessage, BUF_SIZE - 1);
+
+	/* Succeeded: returns the static UTF-16 buffer. */
+	return wszMessage;
+}
+
+/* Convert a UTF-16 string into the static UTF-8 scratch buffer. */
+static const char *
+win32_utf16_to_utf8(
+	const wchar_t *utf16_message)
+{
+	assert(utf16_message != NULL);
+
+	WideCharToMultiByte(CP_UTF8, 0, utf16_message, -1, szMessage, BUF_SIZE - 1, NULL, NULL);
+
+	/* Succeeded: returns the static UTF-8 buffer. */
+	return szMessage;
 }
 
 #endif
 
 #if defined(NOCT_TARGET_DOS)
 
-#ifndef _A_SUBDIR
-#define _A_SUBDIR 0x10
-#endif
-
 /*
- * Recursively add files.
+ * Recursively walks a file or directory and invokes add_file_hook on files.
  */
-bool add_file(const char *fname, bool (*add_file_hook)(const char *))
+bool
+add_file(
+	const char *fname,
+	bool (*add_file_hook)(const char *))
 {
-        struct stat st;
+	struct stat st;
+	struct find_t find;
+	char pattern[256 + 1];
+	char next_path[256 + 1];
+	unsigned rc;
+	int stat_rc;
+	int match;
+	bool ok;
 
-        if (stat(fname, &st) != 0) {
-                printf(N_TR("Cannot find %s.\n"), fname);
-                return false;
-        }
+	/* Stats the path to distinguish files from directories. */
+	stat_rc = stat(fname, &st);
+	if (stat_rc != 0) {
+		printf(N_TR("Cannot find %s.\n"), fname);
+		return false;
+	}
 
-        if (st.st_mode & S_IFDIR) {
-                struct find_t find;
-                char pattern[256 + 1];
-                unsigned rc;
+	/* Recurses into directory entries or dispatches a regular file. */
+	if (st.st_mode & S_IFDIR) {
+		printf(N_TR("Searching directory %s.\n"), fname);
 
-                printf(N_TR("Searching directory %s.\n"), fname);
+		/* Starts DOS directory enumeration with wildcard pattern. */
+		snprintf(pattern, sizeof(pattern), "%s\\*.*", fname);
+		rc = _dos_findfirst(pattern, _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_SUBDIR | _A_ARCH, &find);
+		if (rc != 0) {
+			wide_printf(N_TR("Skipping empty directory %s.\n"), fname);
+			return false;
+		}
 
-                snprintf(pattern, sizeof(pattern), "%s\\*.*", fname);
+		/* Visits each child entry except "." and "..". */
+		for (;;) {
+			match = strcmp(find.name, ".");
+			if (match != 0) {
+				match = strcmp(find.name, "..");
+				if (match != 0) {
+					snprintf(next_path, sizeof(next_path), "%s\\%s", fname, find.name);
+					ok = add_file(next_path, add_file_hook);
+					if (!ok)
+						return false;
+				}
+			}
 
-                rc = _dos_findfirst(pattern, _A_NORMAL | _A_RDONLY | _A_HIDDEN |
-                                             _A_SYSTEM | _A_SUBDIR | _A_ARCH,
-                                    &find);
-                if (rc != 0) {
-                        wide_printf(N_TR("Skipping empty directory %s.\n"), fname);
-                        return false;
-                }
+			rc = _dos_findnext(&find);
+			if (rc != 0)
+				break;
+		}
+	} else if (st.st_mode & S_IFREG) {
+		wide_printf(N_TR("Adding file %s.\n"), fname);
+		ok = add_file_hook(fname);
+		if (!ok)
+			return false;
+	}
 
-                do {
-                        char next_path[256 + 1];
-
-                        if (strcmp(find.name, ".") == 0)
-                                continue;
-                        if (strcmp(find.name, "..") == 0)
-                                continue;
-
-                        snprintf(next_path, sizeof(next_path), "%s\\%s", fname, find.name);
-
-                        if (!add_file(next_path, add_file_hook))
-                                return false;
-
-                } while (_dos_findnext(&find) == 0);
-
-        } else if (st.st_mode & S_IFREG) {
-                wide_printf(N_TR("Adding file %s.\n"), fname);
-
-                if (!add_file_hook(fname))
-                        return false;
-        }
-
-        return true;
+	/* Succeeded: all discovered files were processed. */
+	return true;
 }
 
 #endif

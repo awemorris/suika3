@@ -248,22 +248,19 @@ hir_opt_abce_func(
 
 			packed_type = func_block->val.func.param_packed_type[i];
 			if (packed_type >= 0 && packed_type != NOCT_PACKED_ANY) {
-				abce_fact_meet(
-					&facts,
-					func_block->val.func.param_name[i],
-					packed_type);
+				abce_fact_meet(&facts,
+					       func_block->val.func.param_name[i],
+					       packed_type);
 			}
 		}
 
 		if (func_block->val.func.inner != NULL) {
-			abce_facts_scan_chain(
-				&facts,
-				func_block->val.func.inner,
-				0);
-			abce_facts_scan_chain(
-				&facts,
-				func_block->val.func.inner,
-				1);
+			abce_facts_scan_chain(&facts,
+					      func_block->val.func.inner,
+					      0);
+			abce_facts_scan_chain(&facts,
+					      func_block->val.func.inner,
+					      1);
 		}
 
 		/* Versions every eligible loop collected from the function. */
@@ -430,9 +427,8 @@ abce_facts_scan_chain(
 						if (pass == 1) {
 							int j;
 
-							j = abce_fact_find(
-								f,
-								stmt->rhs->val.term.term->val.symbol);
+							j = abce_fact_find(f,
+									   stmt->rhs->val.term.term->val.symbol);
 							if (j >= 0 && f->type[j] >= 0)
 								abce_fact_meet(f, x, f->type[j]);
 						}
@@ -867,11 +863,10 @@ abce_check_invariant_u(
 		if (abce_is_assigned(ctx, e->val.term.term->val.symbol))
 			return false;
 
-		return abce_add_guard(
-			ctx,
-			e->val.term.term->val.symbol,
-			ABCE_GUARD_INT,
-			NOCT_VALUE_INT);
+		return abce_add_guard(ctx,
+				      e->val.term.term->val.symbol,
+				      ABCE_GUARD_INT,
+				      NOCT_VALUE_INT);
 	}
 
 	if (e->type == HIR_EXPR_PAR)
@@ -1007,11 +1002,10 @@ abce_check_site(
 				return false;	/* i+i: coefficient 2 */
 			if (!abce_is_local(ctx, site.u_name))
 				return false;	/* global: not invariant */
-			if (!abce_add_guard(
-				ctx,
-				site.u_name,
-				ABCE_GUARD_INT,
-				NOCT_VALUE_INT))
+			if (!abce_add_guard(ctx,
+					    site.u_name,
+					    ABCE_GUARD_INT,
+					    NOCT_VALUE_INT))
 				return false;
 		}
 	} else {
@@ -1110,11 +1104,10 @@ abce_check_expr(
 				if (type == NOCT_VALUE_FLOAT)
 					ctx->mixed_numeric = true;
 
-				return abce_add_guard(
-					ctx,
-					t->val.symbol,
-					ABCE_GUARD_BODY,
-					type);
+				return abce_add_guard(ctx,
+						      t->val.symbol,
+						      ABCE_GUARD_BODY,
+						      type);
 			}
 		default:
 			/* STRING / EMPTY_ARRAY / EMPTY_DICT allocate. */
@@ -1274,9 +1267,8 @@ abce_check_stmt(
 
 		/* Scatter is deliberately out of scope. */
 		for (k = 0; k < ctx->packed_count; k++) {
-			if (strcmp(
-				ctx->packed[k],
-				stmt->lhs->val.binary.expr[0]->val.term.term->val.symbol) == 0)
+			if (strcmp(ctx->packed[k],
+				   stmt->lhs->val.binary.expr[0]->val.term.term->val.symbol) == 0)
 				break;
 		}
 
@@ -1284,9 +1276,8 @@ abce_check_stmt(
 		for (si = 0; si < ctx->site_count; si++) {
 			if (ctx->sites[si].packed_index == k &&
 			    ctx->sites[si].shape == ABCE_SHAPE_GATHER &&
-			    abce_expr_equal(
-				ctx->sites[si].u_expr,
-				stmt->lhs->val.binary.expr[1]))
+			    abce_expr_equal(ctx->sites[si].u_expr,
+					    stmt->lhs->val.binary.expr[1]))
 				return false;
 		}
 
@@ -1739,15 +1730,12 @@ abce_clone_blocks(
 			n->succ = o->succ;	/* exit/back/END edge; set later */
 
 		if (o->type == HIR_BLOCK_IF) {
-			n->val.if_.inner = abce_map_block(
-				ctx,
-				o->val.if_.inner);
-			n->val.if_.chain_next = abce_map_block(
-				ctx,
-				o->val.if_.chain_next);
-			n->val.if_.chain_prev = abce_map_block(
-				ctx,
-				o->val.if_.chain_prev);
+			n->val.if_.inner = abce_map_block(ctx,
+							  o->val.if_.inner);
+			n->val.if_.chain_next = abce_map_block(ctx,
+							       o->val.if_.chain_next);
+			n->val.if_.chain_prev = abce_map_block(ctx,
+							       o->val.if_.chain_prev);
 		}
 	}
 
@@ -1978,10 +1966,9 @@ abce_rewrite_expr(
 		e->type = abce_load_kind(ctx->packed_bet[k]);
 		e->val.binary.expr[0] = base_term;
 		/* expr[1] (the offset) stays. */
-		if (!abce_canonicalize_index(
-			ctx,
-			k,
-			e->val.binary.expr[1]))
+		if (!abce_canonicalize_index(ctx,
+					     k,
+					     e->val.binary.expr[1]))
 			return false;
 
 		return abce_rewrite_expr(ctx, e->val.binary.expr[1]);
@@ -2055,10 +2042,9 @@ abce_rewrite_block(
 
 				stmt->lhs->type = abce_store_kind(ctx->packed_bet[k]);
 				stmt->lhs->val.binary.expr[0] = base_term;
-				if (!abce_canonicalize_index(
-					ctx,
-					k,
-					stmt->lhs->val.binary.expr[1]))
+				if (!abce_canonicalize_index(ctx,
+							     k,
+							     stmt->lhs->val.binary.expr[1]))
 					return false;
 
 				if (!abce_rewrite_expr(ctx, stmt->lhs->val.binary.expr[1]))
@@ -2289,8 +2275,7 @@ abce_mk_guard(
 		if (endpoint == NULL)
 			return NULL;
 
-		packed = abce_mk_expr_symbol(
-			ctx->packed[ctx->sites[i].packed_index]);
+		packed = abce_mk_expr_symbol(ctx->packed[ctx->sites[i].packed_index]);
 		if (packed == NULL)
 			return NULL;
 
@@ -2327,8 +2312,7 @@ abce_mk_guard(
 		if (endpoint == NULL)
 			return NULL;
 
-		packed = abce_mk_expr_symbol(
-			ctx->packed[ctx->sites[i].packed_index]);
+		packed = abce_mk_expr_symbol(ctx->packed[ctx->sites[i].packed_index]);
 		if (packed == NULL)
 			return NULL;
 
@@ -2386,31 +2370,27 @@ abce_version_loop(
 	line = F->line;
 
 	/* Unique hoist-local names. */
-	snprintf(
-		ctx->lo_name,
-		sizeof(ctx->lo_name),
-		"$abce%d_lo",
-		abce_loop_seq);
-	snprintf(
-		ctx->hi_name,
-		sizeof(ctx->hi_name),
-		"$abce%d_hi",
-		abce_loop_seq);
+	snprintf(ctx->lo_name,
+		 sizeof(ctx->lo_name),
+		 "$abce%d_lo",
+		 abce_loop_seq);
+	snprintf(ctx->hi_name,
+		 sizeof(ctx->hi_name),
+		 "$abce%d_hi",
+		 abce_loop_seq);
 
 	/* Creates raw-base and length local names for every Packed owner. */
 	for (i = 0; i < ctx->packed_count; i++) {
-		snprintf(
-			ctx->base_name[i],
-			sizeof(ctx->base_name[i]),
-			"$abce%d_base%d",
-			abce_loop_seq,
-			i);
-		snprintf(
-			ctx->len_name[i],
-			sizeof(ctx->len_name[i]),
-			"$abce%d_len%d",
-			abce_loop_seq,
-			i);
+		snprintf(ctx->base_name[i],
+			 sizeof(ctx->base_name[i]),
+			 "$abce%d_base%d",
+			 abce_loop_seq,
+			 i);
+		snprintf(ctx->len_name[i],
+			 sizeof(ctx->len_name[i]),
+			 "$abce%d_len%d",
+			 abce_loop_seq,
+			 i);
 	}
 
 	/* Assigns one local name to each distinct invariant offset. */
@@ -2424,31 +2404,27 @@ abce_version_loop(
 		/* Reuses a name from an earlier equivalent offset expression. */
 		for (j = 0; j < i; j++) {
 			if (ctx->sites[j].u_expr != NULL &&
-			    abce_expr_equal(
-				ctx->sites[j].u_expr,
-				ctx->sites[i].u_expr)) {
-				strcpy(
-					ctx->sites[i].hoist_name,
-					ctx->sites[j].hoist_name);
+			    abce_expr_equal(ctx->sites[j].u_expr,
+					    ctx->sites[i].u_expr)) {
+				strcpy(ctx->sites[i].hoist_name,
+				       ctx->sites[j].hoist_name);
 				break;
 			}
 		}
 
 		if (j == i) {
-			snprintf(
-				ctx->sites[i].hoist_name,
-				sizeof(ctx->sites[i].hoist_name),
-				"$abce%d_off%d",
-				abce_loop_seq,
-				i);
+			snprintf(ctx->sites[i].hoist_name,
+				 sizeof(ctx->sites[i].hoist_name),
+				 "$abce%d_off%d",
+				 abce_loop_seq,
+				 i);
 		}
 	}
 
-	snprintf(
-		ctx->g_name,
-		sizeof(ctx->g_name),
-		"$abce%d_g",
-		abce_loop_seq);
+	snprintf(ctx->g_name,
+		 sizeof(ctx->g_name),
+		 "$abce%d_g",
+		 abce_loop_seq);
 	abce_loop_seq++;
 
 	if (!hir_add_local(F, ctx->lo_name))
@@ -2474,9 +2450,8 @@ abce_version_loop(
 
 		/* Detects an equivalent offset local registered earlier. */
 		for (j = 0; j < i; j++) {
-			if (strcmp(
-				ctx->sites[j].hoist_name,
-				ctx->sites[i].hoist_name) == 0)
+			if (strcmp(ctx->sites[j].hoist_name,
+				   ctx->sites[i].hoist_name) == 0)
 				break;
 		}
 
@@ -2696,9 +2671,8 @@ abce_version_loop(
 
 		/* Detects an equivalent offset already hoisted by this block. */
 		for (j = 0; j < i; j++) {
-			if (strcmp(
-				ctx->sites[j].hoist_name,
-				ctx->sites[i].hoist_name) == 0)
+			if (strcmp(ctx->sites[j].hoist_name,
+				   ctx->sites[i].hoist_name) == 0)
 				break;
 		}
 

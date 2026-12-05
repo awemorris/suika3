@@ -60,44 +60,44 @@ func arch_test(name, toolchain, qemu, cc) {
 
     // Testcase list.
     testcase = [
-        "syntax/01-assign.noct",
-        "syntax/02-call.noct",
-        "syntax/03-string.noct",
-        "syntax/04-array.noct",
-        "syntax/05-dictionary.noct",
-        "syntax/06-for.noct",
-        "syntax/07-lambda.noct",
-        "syntax/08-double-loop.noct",
-        "syntax/09-call-in-loop.noct",
-        "syntax/10-if-elif-else.noct",
-        "syntax/11-if-cond.noct",
-        "syntax/12-elif-chain.noct",
-        "syntax/13-call-args.noct",
-        "syntax/14-ret-val.noct",
-        "syntax/15-while.noct",
-        "syntax/16-unary.noct",
-        "syntax/17-return.noct",
-        "syntax/18-break.noct",
-        "syntax/19-continue.noct",
-        "syntax/20-return-dict.noct",
-        "syntax/21-global-dict-key.noct",
-        "syntax/22-large-dict.noct",
-        "syntax/23-array-resize.noct",
-        "syntax/24-intrin.noct",
-        "syntax/25-new.noct",
-        "syntax/26-empty-class.noct",
-        "syntax/27-plusminusassign.noct",
-        "syntax/28-plusplusminusminus.noct",
-        "syntax/29-charat.noct",
-        "syntax/30-hex.noct",
-        "syntax/31-logical.noct",
-        "syntax/32-charat.noct",
-        "syntax/33-abs.noct",
-        "syntax/34-substring.noct",
-        "syntax/35-forv.noct",
-        "syntax/36-dict-gc.noct",
-        "syntax/37-if-if-else.noct",
-        "syntax/38-packed.noct"
+        "00-syntax/01-assign.noct",
+        "00-syntax/02-call.noct",
+        "00-syntax/03-string.noct",
+        "00-syntax/04-array.noct",
+        "00-syntax/05-dictionary.noct",
+        "00-syntax/06-for.noct",
+        "00-syntax/07-lambda.noct",
+        "00-syntax/08-double-loop.noct",
+        "00-syntax/09-call-in-loop.noct",
+        "00-syntax/10-if-elif-else.noct",
+        "00-syntax/11-if-cond.noct",
+        "00-syntax/12-elif-chain.noct",
+        "00-syntax/13-call-args.noct",
+        "00-syntax/14-ret-val.noct",
+        "00-syntax/15-while.noct",
+        "00-syntax/16-unary.noct",
+        "00-syntax/17-return.noct",
+        "00-syntax/18-break.noct",
+        "00-syntax/19-continue.noct",
+        "00-syntax/20-return-dict.noct",
+        "00-syntax/21-global-dict-key.noct",
+        "00-syntax/22-large-dict.noct",
+        "00-syntax/23-array-resize.noct",
+        "00-syntax/24-intrin.noct",
+        "00-syntax/25-new.noct",
+        "00-syntax/26-empty-class.noct",
+        "00-syntax/27-plusminusassign.noct",
+        "00-syntax/28-plusplusminusminus.noct",
+        "00-syntax/29-charat.noct",
+        "00-syntax/30-hex.noct",
+        "00-syntax/31-logical.noct",
+        "00-syntax/32-charat.noct",
+        "00-syntax/33-abs.noct",
+        "00-syntax/34-substring.noct",
+        "00-syntax/35-forv.noct",
+        "00-syntax/36-dict-gc.noct",
+        "00-syntax/37-if-if-else.noct",
+        "00-syntax/38-packed.noct"
     ];
 
     // Run tests without JIT.
@@ -121,24 +121,24 @@ func arch_test(name, toolchain, qemu, cc) {
     // proves that vector metadata/opcodes survive bytecode persistence.  Copy
     // covers OP_INC(step=4)/OP_SUBJNZ; add covers signed VMINS32X4/VMAXS32X4.
     if (!run_testcase(qemu, "-j",
-                      "simd/drawimage/blend-copy.nb")) {
+                      "10-simd/drawimage/blend-copy.nb")) {
         return 0;
     }
     if (!run_testcase(qemu, "-j",
-                      "simd/drawimage/blend-add.nb")) {
+                      "10-simd/drawimage/blend-add.nb")) {
         return 0;
     }
 
     // Width-1 Packed-loop metadata is also persisted.  Backends without a
     // native register-cache tier must consume the hint as a semantic no-op.
-    if (!run_testcase(qemu, "-j", "packed-loop/regcache.nb")) {
+    if (!run_testcase(qemu, "-j", "05-packed-loop/regcache.nb")) {
         return 0;
     }
 
     // Persisted factor-4 scalar Packed bytecode must execute everywhere.
     // Only x86_64/ARM64 may consume its PBASE displacement metadata; other
     // JITs and interpreters use the expanded portable instructions.
-    if (!run_testcase(qemu, "-j", "packed-loop/unroll-width16.nb")) {
+    if (!run_testcase(qemu, "-j", "05-packed-loop/unroll-width16.nb")) {
         return 0;
     }
 

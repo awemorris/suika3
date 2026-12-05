@@ -19,6 +19,9 @@
 
 struct hir_block;
 
+/*
+ * Compiled LIR representation of a single function.
+ */
 struct lir_func {
 	/* Size of tmpvar. */
 	uint32_t tmpvar_size;

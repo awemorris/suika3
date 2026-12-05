@@ -269,13 +269,12 @@ hir_doall_classify_internal(
 		first = &summary_const->access[i];
 		if (first->kind == HIR_MEMORY_WRITE) {
 			if (first->index.kind == HIR_AFFINE_INVARIANT) {
-				if (!hir_doall_record_dependence(
-					result,
-					i,
-					i,
-					HIR_DEP_WAW,
-					false,
-					0)) {
+				if (!hir_doall_record_dependence(result,
+								 i,
+								 i,
+								 HIR_DEP_WAW,
+								 false,
+								 0)) {
 					result->reason =
 						HIR_PAR_REASON_DEPENDENCE_LIMIT;
 					return true;
@@ -295,9 +294,8 @@ hir_doall_classify_internal(
 					continue;
 			}
 
-			first_object = hir_doall_object(
-				summary_const,
-				first->object_id);
+			first_object = hir_doall_object(summary_const,
+							first->object_id);
 			if (first_object == NULL) {
 				result->reason = HIR_PAR_REASON_UNKNOWN_MEMORY;
 				return true;
@@ -312,10 +310,9 @@ hir_doall_classify_internal(
 			if (hir_doall_disjoint(first_object, second_object))
 				continue;
 			if (first_object->id != second_object->id) {
-				if (!hir_doall_record_alias_requirement(
-					result,
-					first_object->id,
-					second_object->id)) {
+				if (!hir_doall_record_alias_requirement(result,
+									first_object->id,
+									second_object->id)) {
 					result->reason = HIR_PAR_REASON_DEPENDENCE_LIMIT;
 					return true;
 				}
@@ -323,9 +320,8 @@ hir_doall_classify_internal(
 			}
 			if (first->index.kind == HIR_AFFINE_COUNTER_OFFSET) {
 				if (second->index.kind == HIR_AFFINE_COUNTER_OFFSET) {
-					if (hir_opt_affine_equal(
-						&first->index,
-						&second->index)) {
+					if (hir_opt_affine_equal(&first->index,
+								 &second->index)) {
 						continue;
 					}
 
@@ -336,10 +332,9 @@ hir_doall_classify_internal(
 					}
 
 					if (distance_known) {
-						kind = hir_doall_dep_kind(
-							first,
-							second,
-							&distance);
+						kind = hir_doall_dep_kind(first,
+									  second,
+									  &distance);
 					} else {
 						if (first->kind == HIR_MEMORY_WRITE) {
 							if (second->kind == HIR_MEMORY_WRITE)
@@ -353,13 +348,12 @@ hir_doall_classify_internal(
 						distance = 0;
 					}
 
-					if (!hir_doall_record_dependence(
-						result,
-						i,
-						j,
-						kind,
-						distance_known,
-						distance)) {
+					if (!hir_doall_record_dependence(result,
+									 i,
+									 j,
+									 kind,
+									 distance_known,
+									 distance)) {
 						result->reason =
 							HIR_PAR_REASON_DEPENDENCE_LIMIT;
 						return true;
@@ -381,13 +375,12 @@ hir_doall_classify_internal(
 				kind = HIR_DEP_WAR;
 			}
 
-			if (!hir_doall_record_dependence(
-				result,
-				i,
-				j,
-				kind,
-				false,
-				0)) {
+			if (!hir_doall_record_dependence(result,
+							 i,
+							 j,
+							 kind,
+							 false,
+							 0)) {
 				result->reason = HIR_PAR_REASON_DEPENDENCE_LIMIT;
 				return true;
 			}

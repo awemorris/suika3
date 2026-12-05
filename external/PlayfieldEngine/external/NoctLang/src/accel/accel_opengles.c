@@ -171,13 +171,12 @@ accel_opengles_enumerate(
 	}
 
 	/* Append the one renderer exposed by the selected EGL display. */
-	appended = accel_device_list_append(
-		list,
-		ACCEL_BACKEND_OPENGLES,
-		backend.renderer,
-		ACCEL_OPENGLES_BACKEND_PRIORITY,
-		ACCEL_OPENGLES_DEVICE_SCORE,
-		(uintptr_t)0);
+	appended = accel_device_list_append(list,
+					    ACCEL_BACKEND_OPENGLES,
+					    backend.renderer,
+					    ACCEL_OPENGLES_BACKEND_PRIORITY,
+					    ACCEL_OPENGLES_DEVICE_SCORE,
+					    (uintptr_t)0);
 	accel_opengles_close(&backend);
 	if (!appended)
 		return accel_opengles_set_error(error, error_size, N_TR("Out of memory while enumerating OpenGL ES devices."));
@@ -227,6 +226,7 @@ accel_opengles_create_selected(
 		rt_out_of_memory(env);
 		return false;
 	}
+
 	accel_opengles_reset_backend(backend);
 
 	/* Reopen and revalidate the selected renderer in a fresh context. */
@@ -366,6 +366,7 @@ accel_opengles_ascii_contains(
 			left++;
 			right++;
 		}
+
 		if (right[0] == '\0')
 			return true;
 	}
@@ -432,18 +433,15 @@ accel_opengles_open(
 	get_platform_display = (PFNEGLGETPLATFORMDISPLAYEXTPROC)
 		eglGetProcAddress("eglGetPlatformDisplayEXT");
 	if (get_platform_display != NULL) {
-		surfaceless_display = get_platform_display(
-			EGL_PLATFORM_SURFACELESS_MESA,
-			EGL_DEFAULT_DISPLAY,
-			NULL);
+		surfaceless_display = get_platform_display(EGL_PLATFORM_SURFACELESS_MESA,
+							   EGL_DEFAULT_DISPLAY,
+							   NULL);
 	}
 #endif
 
 	/* Accept the surfaceless platform only after full capability checks. */
 	if (surfaceless_display != EGL_NO_DISPLAY) {
-		surfaceless_status = accel_opengles_try_display(
-			backend,
-			surfaceless_display);
+		surfaceless_status = accel_opengles_try_display(backend, surfaceless_display);
 		if (surfaceless_status == ACCEL_OPENGLES_OPEN_SUITABLE)
 			return surfaceless_status;
 		if (surfaceless_status == ACCEL_OPENGLES_OPEN_UNSUITABLE)
@@ -452,6 +450,7 @@ accel_opengles_open(
 			accel_opengles_close(backend);
 			return ACCEL_OPENGLES_OPEN_FAILED;
 		}
+
 		accel_opengles_close(backend);
 	}
 
@@ -459,9 +458,7 @@ accel_opengles_open(
 	default_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 	if (default_display != EGL_NO_DISPLAY &&
 	    default_display != surfaceless_display) {
-		default_status = accel_opengles_try_display(
-			backend,
-			default_display);
+		default_status = accel_opengles_try_display(backend, default_display);
 		if (default_status == ACCEL_OPENGLES_OPEN_SUITABLE)
 			return default_status;
 		if (default_status == ACCEL_OPENGLES_OPEN_UNSUITABLE)
@@ -470,6 +467,7 @@ accel_opengles_open(
 			accel_opengles_close(backend);
 			return ACCEL_OPENGLES_OPEN_FAILED;
 		}
+
 		accel_opengles_close(backend);
 	}
 
@@ -523,46 +521,35 @@ accel_opengles_try_display(
 		return ACCEL_OPENGLES_OPEN_FAILED;
 
 	/* Select one ES 3 pbuffer configuration for headless execution. */
-	if (!eglChooseConfig(
-		display,
-		config_attribute,
-		&backend->config,
-		1,
-		&config_count)) {
+	if (!eglChooseConfig(display,
+			     config_attribute,
+			     &backend->config,
+			     1,
+			     &config_count)) {
 		return ACCEL_OPENGLES_OPEN_FAILED;
 	}
+
 	if (config_count != 1)
 		return ACCEL_OPENGLES_OPEN_FAILED;
 
 	/* Create a version-3 context and a minimal offscreen surface. */
-	backend->context = eglCreateContext(
-		display,
-		backend->config,
-		EGL_NO_CONTEXT,
-		context_attribute);
+	backend->context = eglCreateContext(display,
+					    backend->config,
+					    EGL_NO_CONTEXT,
+					    context_attribute);
 	if (backend->context == EGL_NO_CONTEXT)
 		return ACCEL_OPENGLES_OPEN_FAILED;
-	backend->surface = eglCreatePbufferSurface(
-		display,
-		backend->config,
-		surface_attribute);
+	backend->surface = eglCreatePbufferSurface(display, backend->config, surface_attribute);
 	if (backend->surface == EGL_NO_SURFACE)
 		return ACCEL_OPENGLES_OPEN_FAILED;
 
 	/* Make the context current only while querying immutable capabilities. */
-	if (!eglMakeCurrent(
-		display,
-		backend->surface,
-		backend->surface,
-		backend->context)) {
+	if (!eglMakeCurrent(display, backend->surface, backend->surface, backend->context)) {
 		return ACCEL_OPENGLES_OPEN_FAILED;
 	}
+
 	suitable = accel_opengles_query_device(backend);
-	if (!eglMakeCurrent(
-		display,
-		EGL_NO_SURFACE,
-		EGL_NO_SURFACE,
-		EGL_NO_CONTEXT)) {
+	if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
 		return ACCEL_OPENGLES_OPEN_FAILED;
 	}
 
@@ -593,26 +580,12 @@ accel_opengles_query_device(
 	/* Query ES version, SSBO capacity, and one-dimensional compute limits. */
 	glGetIntegerv(GL_MAJOR_VERSION, &major);
 	glGetIntegerv(GL_MINOR_VERSION, &minor);
-	glGetIntegerv(
-		GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS,
-		&backend->max_storage_bindings);
-	glGetIntegerv(
-		GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS,
-		&backend->max_compute_storage_blocks);
-	glGetIntegeri_v(
-		GL_MAX_COMPUTE_WORK_GROUP_COUNT,
-		0,
-		&backend->max_group_count_x);
-	glGetIntegeri_v(
-		GL_MAX_COMPUTE_WORK_GROUP_SIZE,
-		0,
-		&max_group_size_x);
-	glGetIntegerv(
-		GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS,
-		&max_invocations);
-	glGetInteger64v(
-		GL_MAX_SHADER_STORAGE_BLOCK_SIZE,
-		&backend->max_storage_block_size);
+	glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &backend->max_storage_bindings);
+	glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &backend->max_compute_storage_blocks);
+	glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &backend->max_group_count_x);
+	glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_SIZE, 0, &max_group_size_x);
+	glGetIntegerv(GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &max_invocations);
+	glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &backend->max_storage_block_size);
 	renderer = glGetString(GL_RENDERER);
 	gl_error = glGetError();
 
@@ -624,6 +597,7 @@ accel_opengles_query_device(
 	     minor < 1)) {
 		return false;
 	}
+
 	if (backend->max_storage_bindings < ACCEL_OPENGLES_MINIMUM_BINDINGS)
 		return false;
 	if (backend->max_compute_storage_blocks < ACCEL_OPENGLES_MINIMUM_BINDINGS)
@@ -662,11 +636,10 @@ accel_opengles_close(
 	/* Release any context ownership held by the calling thread. */
 	if (backend->display != EGL_NO_DISPLAY &&
 	    backend->display_initialized) {
-		(void)eglMakeCurrent(
-			backend->display,
-			EGL_NO_SURFACE,
-			EGL_NO_SURFACE,
-			EGL_NO_CONTEXT);
+		(void)eglMakeCurrent(backend->display,
+				     EGL_NO_SURFACE,
+				     EGL_NO_SURFACE,
+				     EGL_NO_CONTEXT);
 	}
 
 	/* Destroy the surface and context before terminating their display. */
@@ -674,10 +647,12 @@ accel_opengles_close(
 	    backend->surface != EGL_NO_SURFACE) {
 		(void)eglDestroySurface(backend->display, backend->surface);
 	}
+
 	if (backend->display != EGL_NO_DISPLAY &&
 	    backend->context != EGL_NO_CONTEXT) {
 		(void)eglDestroyContext(backend->display, backend->context);
 	}
+
 	if (backend->display != EGL_NO_DISPLAY &&
 	    backend->display_initialized) {
 		(void)eglTerminate(backend->display);
@@ -703,11 +678,10 @@ accel_opengles_acquire(
 	accel_mutex_lock(&backend->mutex);
 
 	/* Bind the serialized context to the current worker thread. */
-	if (!eglMakeCurrent(
-		backend->display,
-		backend->surface,
-		backend->surface,
-		backend->context)) {
+	if (!eglMakeCurrent(backend->display,
+			    backend->surface,
+			    backend->surface,
+			    backend->context)) {
 		accel_mutex_unlock(&backend->mutex);
 		return accel_opengles_set_error(error, error_size, N_TR("Failed to make the OpenGL ES context current."));
 	}
@@ -729,11 +703,10 @@ accel_opengles_release(
 	bool released;
 
 	/* Detach the context so a later callback may run on another thread. */
-	released = eglMakeCurrent(
-		backend->display,
-		EGL_NO_SURFACE,
-		EGL_NO_SURFACE,
-		EGL_NO_CONTEXT) == EGL_TRUE;
+	released = eglMakeCurrent(backend->display,
+				  EGL_NO_SURFACE,
+				  EGL_NO_SURFACE,
+				  EGL_NO_CONTEXT) == EGL_TRUE;
 
 	/* Drain work while the failed detach still leaves this context current. */
 	if (!released)
@@ -806,10 +779,7 @@ accel_opengles_prepare_program(
 	}
 
 	/* Validate the complete target-neutral plan before device inspection. */
-	if (!accel_program_validate(
-		program,
-		validation_error,
-		sizeof(validation_error))) {
+	if (!accel_program_validate(program, validation_error, sizeof(validation_error))) {
 		hir_error(program->source_line, N_TR("Invalid accelerator program reached the OpenGL ES backend."));
 		return ACCEL_COMPILE_ERROR;
 	}
@@ -833,13 +803,12 @@ accel_opengles_prepare_program(
 		hir_out_of_memory();
 		return ACCEL_COMPILE_ERROR;
 	}
+
 	prepared->kernel_count = program->kernel_count;
 
 	/* Allocate one immutable GL program slot per typed kernel. */
 	if (prepared->kernel_count != 0) {
-		prepared->kernel = noct_calloc(
-			prepared->kernel_count,
-			sizeof(*prepared->kernel));
+		prepared->kernel = noct_calloc(prepared->kernel_count, sizeof(*prepared->kernel));
 		if (prepared->kernel == NULL) {
 			noct_free(prepared);
 			hir_out_of_memory();
@@ -858,10 +827,7 @@ accel_opengles_prepare_program(
 
 	/* Acquire the private context for the complete preparation transaction. */
 	context_error[0] = '\0';
-	if (!accel_opengles_acquire(
-		backend,
-		context_error,
-		sizeof(context_error))) {
+	if (!accel_opengles_acquire(backend, context_error, sizeof(context_error))) {
 		accel_program_destroy(prepared->program);
 		noct_free(prepared->kernel);
 		noct_free(prepared);
@@ -872,10 +838,7 @@ accel_opengles_prepare_program(
 	/* Compile and link every kernel before publishing any payload. */
 	prepared_all = true;
 	for (i = 0; i < prepared->kernel_count; i++) {
-		if (!accel_opengles_prepare_kernel_current(
-			program,
-			i,
-			&prepared->kernel[i])) {
+		if (!accel_opengles_prepare_kernel_current(program, i, &prepared->kernel[i])) {
 			prepared_all = false;
 			break;
 		}
@@ -886,21 +849,17 @@ accel_opengles_prepare_program(
 		accel_opengles_destroy_prepared_current(prepared);
 
 	/* Release thread ownership after all GL creation or rollback is complete. */
-	released = accel_opengles_release(
-		backend,
-		context_error,
-		sizeof(context_error));
+	released = accel_opengles_release(backend, context_error, sizeof(context_error));
 	if (!prepared_all || !released) {
 		if (prepared_all) {
 			cleanup_program.payload = prepared;
-			accel_opengles_destroy_prepared_program(
-				backend,
-				&cleanup_program);
+			accel_opengles_destroy_prepared_program(backend, &cleanup_program);
 		} else {
 			accel_program_destroy(prepared->program);
 			noct_free(prepared->kernel);
 			noct_free(prepared);
 		}
+
 		if (!released)
 			hir_error(program->source_line, N_TR("Failed to release the OpenGL ES compiler context."));
 		return ACCEL_COMPILE_ERROR;
@@ -935,6 +894,7 @@ accel_opengles_program_uses_f32(
 			if (kernel->buffer_value_type[j] == ACCEL_IR_F32)
 				return true;
 		}
+
 		for (j = 0; j < kernel->instruction_count; j++) {
 			if (kernel->instruction[j].result_type == ACCEL_IR_F32)
 				return true;
@@ -970,13 +930,12 @@ accel_opengles_prepare_kernel_current(
 	linked = GL_FALSE;
 
 	/* Generate deterministic GLSL ES 3.10 from the typed kernel. */
-	generated = accel_shader_source_generate(
-		ACCEL_SHADER_SOURCE_GLSL_ES_310,
-		program,
-		kernel_index,
-		&source,
-		source_error,
-		sizeof(source_error));
+	generated = accel_shader_source_generate(ACCEL_SHADER_SOURCE_GLSL_ES_310,
+						 program,
+						 kernel_index,
+						 &source,
+						 source_error,
+						 sizeof(source_error));
 	if (!generated) {
 		hir_error(program->kernel[kernel_index].source_line, N_TR("Failed to generate an OpenGL ES compute shader."));
 		return false;
@@ -997,15 +956,15 @@ accel_opengles_prepare_kernel_current(
 		hir_error(program->kernel[kernel_index].source_line, N_TR("Failed to create an OpenGL ES compute shader."));
 		return false;
 	}
+
 	source_pointer = (const GLchar *)source.data;
 	glShaderSource(shader, 1, &source_pointer, &source_length);
 	glCompileShader(shader);
 	glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
 	accel_shader_source_cleanup(&source);
 	if (compiled != GL_TRUE) {
-		accel_opengles_report_shader_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to compile an OpenGL ES compute shader."));
+		accel_opengles_report_shader_error(program->kernel[kernel_index].source_line,
+						   N_TR("Failed to compile an OpenGL ES compute shader."));
 		glDeleteShader(shader);
 		return false;
 	}
@@ -1017,15 +976,15 @@ accel_opengles_prepare_kernel_current(
 		hir_error(program->kernel[kernel_index].source_line, N_TR("Failed to create an OpenGL ES compute program."));
 		return false;
 	}
+
 	glAttachShader(linked_program, shader);
 	glLinkProgram(linked_program);
 	glGetProgramiv(linked_program, GL_LINK_STATUS, &linked);
 	glDetachShader(linked_program, shader);
 	glDeleteShader(shader);
 	if (linked != GL_TRUE) {
-		accel_opengles_report_shader_error(
-			program->kernel[kernel_index].source_line,
-			N_TR("Failed to link an OpenGL ES compute program."));
+		accel_opengles_report_shader_error(program->kernel[kernel_index].source_line,
+						   N_TR("Failed to link an OpenGL ES compute program."));
 		glDeleteProgram(linked_program);
 		return false;
 	}
@@ -1098,16 +1057,10 @@ accel_opengles_destroy_prepared_program(
 
 	/* Delete GL programs only while the serialized context is current. */
 	if (backend != NULL && backend->mutex.initialized) {
-		acquired = accel_opengles_acquire(
-			backend,
-			error,
-			sizeof(error));
+		acquired = accel_opengles_acquire(backend, error, sizeof(error));
 		if (acquired) {
 			accel_opengles_destroy_prepared_current(prepared);
-			(void)accel_opengles_release(
-				backend,
-				error,
-				sizeof(error));
+			(void)accel_opengles_release(backend, error, sizeof(error));
 		}
 	}
 
@@ -1127,10 +1080,7 @@ accel_opengles_register_runtime(
 	bool success;
 
 	/* Copy the target-specific executor table into VM-owned metadata. */
-	success = accel_runtime_register(
-		context,
-		env,
-		accel_opengles_executor_ops());
+	success = accel_runtime_register(context, env, accel_opengles_executor_ops());
 
 	/* Report the shared package publication result. */
 	return success;
@@ -1203,6 +1153,7 @@ accel_opengles_validate_dispatch_limit(
 	    prepared->payload == NULL) {
 		return accel_opengles_set_error(error, error_size, N_TR("Invalid OpenGL ES dispatch limit request."));
 	}
+
 	payload = prepared->payload;
 	if (kernel_index >= payload->kernel_count)
 		return accel_opengles_set_error(error, error_size, N_TR("Invalid OpenGL ES kernel index."));
@@ -1288,17 +1239,16 @@ accel_opengles_create_execution(
 	payload = prepared->payload;
 
 	/* Validate all plain input arrays before allocating device objects. */
-	if (!accel_opengles_validate_execution_inputs(
-		backend,
-		payload,
-		scalar_word_count,
-		scalar_word,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_opengles_validate_execution_inputs(backend,
+						      payload,
+						      scalar_word_count,
+						      scalar_word,
+						      result_word_count,
+						      result_word,
+						      buffer_count,
+						      buffer,
+						      error,
+						      error_size)) {
 		return false;
 	}
 
@@ -1312,33 +1262,28 @@ accel_opengles_create_execution(
 	created->scalar_word_count = scalar_word_count;
 	created->result_word_count = result_word_count;
 	created->expected_dispatch_count =
-		accel_opengles_count_active_dispatches(
-			payload->program,
-			scalar_word);
+		accel_opengles_count_active_dispatches(payload->program, scalar_word);
 	created->has_active_dispatch =
 		created->expected_dispatch_count != 0;
 
 	/* Deep-copy scalar metadata used to verify active dispatch callbacks. */
 	if (created->has_active_dispatch && scalar_word_count != 0) {
-		created->scalar_word = noct_malloc(
-			(size_t)scalar_word_count *
-			sizeof(*created->scalar_word));
+		created->scalar_word = noct_malloc((size_t)scalar_word_count *
+						   sizeof(*created->scalar_word));
 		if (created->scalar_word == NULL) {
 			noct_free(created);
 			return accel_opengles_set_error(error, error_size, N_TR("Out of memory while copying OpenGL ES scalar metadata."));
 		}
-		memcpy(
-			created->scalar_word,
-			scalar_word,
-			(size_t)scalar_word_count *
-			sizeof(*created->scalar_word));
+
+		memcpy(created->scalar_word,
+		       scalar_word,
+		       (size_t)scalar_word_count *
+		       sizeof(*created->scalar_word));
 	}
 
 	/* Allocate immutable metadata storage for every data binding. */
 	if (buffer_count != 0) {
-		created->buffer = noct_calloc(
-			buffer_count,
-			sizeof(*created->buffer));
+		created->buffer = noct_calloc(buffer_count, sizeof(*created->buffer));
 		if (created->buffer == NULL) {
 			accel_opengles_free_execution(created);
 			return accel_opengles_set_error(error, error_size, N_TR("Out of memory while creating OpenGL ES buffers."));
@@ -1377,13 +1322,12 @@ accel_opengles_create_execution(
 			buffer[i].byte_count : 0;
 		upload_data = buffer[i].active && buffer[i].upload ?
 			buffer[i].snapshot : NULL;
-		if (!accel_opengles_create_buffer_current(
-			backend,
-			allocation_byte_count,
-			upload_data,
-			&created->buffer[i].name,
-			error,
-			error_size)) {
+		if (!accel_opengles_create_buffer_current(backend,
+							  allocation_byte_count,
+							  upload_data,
+							  &created->buffer[i].name,
+							  error,
+							  error_size)) {
 			created_all = false;
 			break;
 		}
@@ -1392,24 +1336,22 @@ accel_opengles_create_execution(
 	/* Create the immutable scalar and dispatch-range SSBO last. */
 	scalar_byte_count = (size_t)scalar_word_count * sizeof(*scalar_word);
 	if (created_all) {
-		created_all = accel_opengles_create_buffer_current(
-			backend,
-			scalar_byte_count,
-			scalar_word,
-			&created->scalar_buffer,
-			error,
-			error_size);
+		created_all = accel_opengles_create_buffer_current(backend,
+								   scalar_byte_count,
+								   scalar_word,
+								   &created->scalar_buffer,
+								   error,
+								   error_size);
 	}
 
 	/* Create the mutable scalar-result SSBO only when the ABI declares it. */
 	if (created_all && result_word_count != 0) {
-		created_all = accel_opengles_create_buffer_current(
-			backend,
-			(size_t)result_word_count * sizeof(*result_word),
-			result_word,
-			&created->result_buffer,
-			error,
-			error_size);
+		created_all = accel_opengles_create_buffer_current(backend,
+								   (size_t)result_word_count * sizeof(*result_word),
+								   result_word,
+								   &created->result_buffer,
+								   error,
+								   error_size);
 	}
 
 	/* Roll back partial GL ownership before releasing the context. */
@@ -1482,9 +1424,7 @@ accel_opengles_validate_execution_inputs(
 	if (result_word_count != 0 && result_word == NULL)
 		return accel_opengles_set_error(error, error_size, N_TR("Missing OpenGL ES result words."));
 	has_active_dispatch =
-		accel_opengles_count_active_dispatches(
-			prepared->program,
-			scalar_word) != 0;
+		accel_opengles_count_active_dispatches(prepared->program, scalar_word) != 0;
 
 	/* Validate all raw-word snapshots and only active device allocations. */
 	for (i = 0; i < buffer_count; i++) {
@@ -1507,20 +1447,24 @@ accel_opengles_validate_execution_inputs(
 		    buffer[i].byte_count) {
 			return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES buffer extent metadata is inconsistent."));
 		}
+
 		if (!buffer[i].active &&
 		    (buffer[i].upload || buffer[i].download)) {
 			return accel_opengles_set_error(error, error_size, N_TR("Inactive OpenGL ES buffers cannot request host transfers."));
 		}
+
 		if (buffer[i].active &&
 		    buffer[i].byte_count >
 		    (size_t)backend->max_storage_block_size) {
 			return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES buffer exceeds the device storage-block limit."));
 		}
+
 		if (buffer[i].upload &&
 		    buffer[i].byte_count != 0 &&
 		    buffer[i].snapshot == NULL) {
 			return accel_opengles_set_error(error, error_size, N_TR("Missing OpenGL ES upload snapshot."));
 		}
+
 		if (buffer[i].download &&
 		    buffer[i].byte_count != 0 &&
 		    buffer[i].snapshot == NULL) {
@@ -1543,6 +1487,7 @@ accel_opengles_validate_execution_inputs(
 	    result_byte_count / sizeof(uint32_t) != result_word_count) {
 		return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES result block size overflowed."));
 	}
+
 	if (has_active_dispatch &&
 	    result_byte_count >
 	    (size_t)backend->max_storage_block_size) {
@@ -1589,11 +1534,7 @@ accel_opengles_create_buffer_current(
 	if (*result == 0)
 		return accel_opengles_set_error(error, error_size, N_TR("Failed to allocate an OpenGL ES buffer name."));
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER, *result);
-	glBufferData(
-		GL_SHADER_STORAGE_BUFFER,
-		gl_size,
-		data,
-		GL_DYNAMIC_COPY);
+	glBufferData(GL_SHADER_STORAGE_BUFFER, gl_size, data, GL_DYNAMIC_COPY);
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 
 	/* Roll back an allocation rejected by the driver. */
@@ -1623,10 +1564,12 @@ accel_opengles_destroy_execution_current(
 		glDeleteBuffers(1, &execution->result_buffer);
 		execution->result_buffer = 0;
 	}
+
 	if (execution->scalar_buffer != 0) {
 		glDeleteBuffers(1, &execution->scalar_buffer);
 		execution->scalar_buffer = 0;
 	}
+
 	if (execution->buffer != NULL) {
 		for (i = 0; i < execution->buffer_count; i++) {
 			if (execution->buffer[i].name != 0) {
@@ -1696,6 +1639,7 @@ accel_opengles_dispatch_execution(
 	    range_word + 1 >= active->scalar_word_count) {
 		return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES dispatch range is missing from the scalar block."));
 	}
+
 	if (active->scalar_word[range_word] != start ||
 	    active->scalar_word[range_word + 1] != trip) {
 		return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES dispatch range changed after execution creation."));
@@ -1710,25 +1654,19 @@ accel_opengles_dispatch_execution(
 	if (!accel_opengles_acquire(active->backend, error, error_size))
 		return false;
 	commands_issued = false;
-	dispatched = accel_opengles_bind_execution_current(
-		active,
-		error,
-		error_size);
+	dispatched = accel_opengles_bind_execution_current(active, error, error_size);
 
 	/* Submit the selected compute program and order subsequent SSBO access. */
 	if (dispatched) {
 		glUseProgram(active->prepared->kernel[kernel_index].program);
 		glDispatchCompute(group_count, 1, 1);
 		commands_issued = true;
-		glMemoryBarrier(
-			GL_SHADER_STORAGE_BARRIER_BIT |
-			GL_BUFFER_UPDATE_BARRIER_BIT);
+		glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 		glFlush();
 		glUseProgram(0);
-		dispatched = accel_opengles_check_gl(
-			error,
-			error_size,
-			"OpenGL ES compute dispatch failed.");
+		dispatched = accel_opengles_check_gl(error,
+						     error_size,
+						     "OpenGL ES compute dispatch failed.");
 	}
 
 	/* Drain any submitted commands before reporting a failed dispatch. */
@@ -1736,10 +1674,7 @@ accel_opengles_dispatch_execution(
 		glFinish();
 
 	/* Release context ownership after commands and barriers are recorded. */
-	released = accel_opengles_release(
-		active->backend,
-		error,
-		error_size);
+	released = accel_opengles_release(active->backend, error, error_size);
 	if (!dispatched || !released)
 		return false;
 
@@ -1763,31 +1698,25 @@ accel_opengles_bind_execution_current(
 
 	/* Bind every declared data block in deterministic program order. */
 	for (i = 0; i < execution->buffer_count; i++) {
-		glBindBufferBase(
-			GL_SHADER_STORAGE_BUFFER,
-			i,
-			execution->buffer[i].name);
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, execution->buffer[i].name);
 	}
 
 	/* Bind immutable scalar words immediately after all data buffers. */
-	glBindBufferBase(
-		GL_SHADER_STORAGE_BUFFER,
-		execution->buffer_count,
-		execution->scalar_buffer);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,
+			 execution->buffer_count,
+			 execution->scalar_buffer);
 
 	/* Bind mutable scalar results only when the program declared them. */
 	if (execution->result_word_count != 0) {
-		glBindBufferBase(
-			GL_SHADER_STORAGE_BUFFER,
-			execution->buffer_count + 1,
-			execution->result_buffer);
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER,
+				 execution->buffer_count + 1,
+				 execution->result_buffer);
 	}
 
 	/* Report any binding rejected by the selected context. */
-	return accel_opengles_check_gl(
-		error,
-		error_size,
-		"Failed to bind OpenGL ES storage buffers.");
+	return accel_opengles_check_gl(error,
+				       error_size,
+				       "Failed to bind OpenGL ES storage buffers.");
 }
 
 /* Synchronize all commands and copy downloads into plain snapshots. */
@@ -1809,14 +1738,13 @@ accel_opengles_finish_execution(
 	active = execution;
 
 	/* Validate all mutable output descriptors before synchronizing GL. */
-	if (!accel_opengles_validate_finish(
-		active,
-		result_word_count,
-		result_word,
-		buffer_count,
-		buffer,
-		error,
-		error_size)) {
+	if (!accel_opengles_validate_finish(active,
+					    result_word_count,
+					    result_word,
+					    buffer_count,
+					    buffer,
+					    error,
+					    error_size)) {
 		return false;
 	}
 
@@ -1829,50 +1757,41 @@ accel_opengles_finish_execution(
 	/* Acquire the private context and complete every queued dispatch. */
 	if (!accel_opengles_acquire(active->backend, error, error_size))
 		return false;
-	glMemoryBarrier(
-		GL_SHADER_STORAGE_BARRIER_BIT |
-		GL_BUFFER_UPDATE_BARRIER_BIT);
+	glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 	glFinish();
-	copied = accel_opengles_check_gl(
-		error,
-		error_size,
-		"Failed to finish OpenGL ES compute commands.");
+	copied = accel_opengles_check_gl(error,
+					 error_size,
+					 "Failed to finish OpenGL ES compute commands.");
 
 	/* Map each requested output only after synchronous device completion. */
 	for (i = 0; copied && i < buffer_count; i++) {
 		if (!buffer[i].download)
 			continue;
-		copied = accel_opengles_read_buffer_current(
-			&active->buffer[i],
-			&buffer[i],
-			error,
-			error_size);
+		copied = accel_opengles_read_buffer_current(&active->buffer[i],
+							    &buffer[i],
+							    error,
+							    error_size);
 	}
 
 	/* Reads the optional result block after the same completion boundary. */
 	if (copied && result_word_count != 0) {
-		copied = accel_opengles_read_result_current(
-			active,
-			result_word_count,
-			result_word,
-			error,
-			error_size);
+		copied = accel_opengles_read_result_current(active,
+							    result_word_count,
+							    result_word,
+							    error,
+							    error_size);
 	}
 
 	/* Leave no generic target binding behind before releasing the context. */
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 	if (copied) {
-		copied = accel_opengles_check_gl(
-			error,
-			error_size,
-			"Failed to complete OpenGL ES output copies.");
+		copied = accel_opengles_check_gl(error,
+						 error_size,
+						 "Failed to complete OpenGL ES output copies.");
 	}
 
 	/* Release ownership only after every output snapshot is complete. */
-	released = accel_opengles_release(
-		active->backend,
-		error,
-		error_size);
+	released = accel_opengles_release(active->backend, error, error_size);
 	if (!copied || !released)
 		return false;
 	active->finished = true;
@@ -1913,6 +1832,7 @@ accel_opengles_validate_finish(
 	    execution->dispatch_count != execution->expected_dispatch_count) {
 		return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES active dispatch sequence is incomplete."));
 	}
+
 	if (execution->has_active_dispatch &&
 	    result_word_count != 0 &&
 	    execution->result_buffer == 0) {
@@ -1973,11 +1893,7 @@ accel_opengles_read_buffer_current(
 
 	/* Map, copy, and unmap the complete raw-word output synchronously. */
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER, source->name);
-	mapped = glMapBufferRange(
-		GL_SHADER_STORAGE_BUFFER,
-		0,
-		gl_size,
-		GL_MAP_READ_BIT);
+	mapped = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, gl_size, GL_MAP_READ_BIT);
 	if (mapped == NULL)
 		return accel_opengles_set_error(error, error_size, N_TR("Failed to map an OpenGL ES output buffer."));
 	memcpy(destination->snapshot, mapped, destination->byte_count);
@@ -1986,10 +1902,9 @@ accel_opengles_read_buffer_current(
 		return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES output buffer became invalid while unmapping."));
 
 	/* Report a complete plain readback snapshot. */
-	return accel_opengles_check_gl(
-		error,
-		error_size,
-		"Failed to read an OpenGL ES output buffer.");
+	return accel_opengles_check_gl(error,
+				       error_size,
+				       "Failed to read an OpenGL ES output buffer.");
 }
 
 /* Map the completed result SSBO into runtime-owned raw words. */
@@ -2014,11 +1929,7 @@ accel_opengles_read_result_current(
 
 	/* Maps, copies, and unmaps every completed result word synchronously. */
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER, execution->result_buffer);
-	mapped = glMapBufferRange(
-		GL_SHADER_STORAGE_BUFFER,
-		0,
-		gl_size,
-		GL_MAP_READ_BIT);
+	mapped = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, gl_size, GL_MAP_READ_BIT);
 	if (mapped == NULL)
 		return accel_opengles_set_error(error, error_size, N_TR("Failed to map the OpenGL ES result buffer."));
 	memcpy(result_word, mapped, byte_count);
@@ -2026,10 +1937,9 @@ accel_opengles_read_result_current(
 	if (unmapped != GL_TRUE)
 		return accel_opengles_set_error(error, error_size, N_TR("OpenGL ES result buffer became invalid while unmapping."));
 
-	return accel_opengles_check_gl(
-		error,
-		error_size,
-		"Failed to read the OpenGL ES result buffer.");
+	return accel_opengles_check_gl(error,
+				       error_size,
+				       "Failed to read the OpenGL ES result buffer.");
 }
 
 /* Destroy one execution without retaining runtime snapshot pointers. */
@@ -2051,17 +1961,12 @@ accel_opengles_destroy_execution(
 	error[0] = '\0';
 	acquired = false;
 	if (active->has_active_dispatch) {
-		acquired = accel_opengles_acquire(
-			active->backend,
-			error,
-			sizeof(error));
+		acquired = accel_opengles_acquire(active->backend, error, sizeof(error));
 	}
+
 	if (acquired) {
 		accel_opengles_destroy_execution_current(active);
-		(void)accel_opengles_release(
-			active->backend,
-			error,
-			sizeof(error));
+		(void)accel_opengles_release(active->backend, error, sizeof(error));
 	}
 
 	/* Release only backend-owned plain metadata. */

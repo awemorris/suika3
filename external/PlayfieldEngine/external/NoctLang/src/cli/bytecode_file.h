@@ -17,6 +17,9 @@
 #define BYTECODE_FILE_ERROR_SIZE	256
 #define NOCT_APP_SHEBANG		"#!/usr/bin/noct\n"
 
+/*
+ * Detected container format and version of a bytecode buffer.
+ */
 enum bytecode_file_kind {
 	BYTECODE_FILE_UNKNOWN,
 	BYTECODE_FILE_MODULE_UNKNOWN,
@@ -26,11 +29,17 @@ enum bytecode_file_kind {
 	BYTECODE_FILE_APP_1_0
 };
 
+/*
+ * Borrowed byte slice within an inspected bytecode buffer.
+ */
 struct bytecode_file_span {
 	const uint8_t *data;
 	uint32_t size;
 };
 
+/*
+ * Metadata and bytecode span for one function inside a module.
+ */
 struct bytecode_file_function {
 	char *name;
 	char *source;
@@ -50,6 +59,9 @@ struct bytecode_file_function {
 	struct bytecode_file_span bytecode;
 };
 
+/*
+ * Parsed representation of a standalone or embedded Noct module.
+ */
 struct bytecode_file_module {
 	enum bytecode_file_kind kind;
 	char *source;
@@ -59,11 +71,17 @@ struct bytecode_file_module {
 	struct bytecode_file_function *function;
 };
 
+/*
+ * Mapping from a required module name to an application module index.
+ */
 struct bytecode_file_binding {
 	char *module_name;
 	uint32_t module_index;
 };
 
+/*
+ * Parsed representation of a multi-module Noct application container.
+ */
 struct bytecode_file_app {
 	uint32_t module_count;
 	struct bytecode_file_module *module;
@@ -73,6 +91,9 @@ struct bytecode_file_app {
 	uint32_t *root_index;
 };
 
+/*
+ * Diagnostic offset and message reported when bytecode inspection fails.
+ */
 struct bytecode_file_error {
 	size_t offset;
 	char message[BYTECODE_FILE_ERROR_SIZE];

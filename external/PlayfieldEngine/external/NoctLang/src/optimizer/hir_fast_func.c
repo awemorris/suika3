@@ -151,9 +151,8 @@ fast_rewrite_chain(
 				exact_loop = false;
 			}
 			if (exact_loop &&
-			    fast_chain_assigns_symbol(
-				block->val.for_.inner,
-				block->val.for_.counter_symbol)) {
+			    fast_chain_assigns_symbol(block->val.for_.inner,
+						      block->val.for_.counter_symbol)) {
 				exact_loop = false;
 			}
 			if (!exact_loop) {
@@ -282,24 +281,21 @@ fast_chain_assigns_symbol(
 
 			/* Search every conditional arm. */
 			while (arm != NULL) {
-				if (fast_chain_assigns_symbol(
-					arm->val.if_.inner,
-					symbol)) {
+				if (fast_chain_assigns_symbol(arm->val.if_.inner,
+							      symbol)) {
 					return true;
 				}
 
 				arm = arm->val.if_.chain_next;
 			}
 		} else if (block->type == HIR_BLOCK_FOR) {
-			if (fast_chain_assigns_symbol(
-				block->val.for_.inner,
-				symbol)) {
+			if (fast_chain_assigns_symbol(block->val.for_.inner,
+						      symbol)) {
 				return true;
 			}
 		} else if (block->type == HIR_BLOCK_WHILE) {
-			if (fast_chain_assigns_symbol(
-				block->val.while_.inner,
-				symbol)) {
+			if (fast_chain_assigns_symbol(block->val.while_.inner,
+						      symbol)) {
 				return true;
 			}
 		}
@@ -393,24 +389,21 @@ fast_rewrite_expr(
 		return fast_rewrite_expr(ctx, &expr->val.new_.init);
 	case HIR_EXPR_LAND:
 	case HIR_EXPR_LOR:
-		if (!fast_rewrite_conditional_expr(
-			    ctx,
-			    &expr->val.binary.expr[0])) {
+		if (!fast_rewrite_conditional_expr(ctx,
+						   &expr->val.binary.expr[0])) {
 			return false;
 		}
 
-		return fast_rewrite_conditional_expr(
-			ctx,
-			&expr->val.binary.expr[1]);
+		return fast_rewrite_conditional_expr(ctx,
+						     &expr->val.binary.expr[1]);
 	case HIR_EXPR_SELECT:
 		if (!fast_rewrite_conditional_expr(ctx, &expr->val.select.cond))
 			return false;
 		if (!fast_rewrite_conditional_expr(ctx, &expr->val.select.if_true))
 			return false;
 
-		return fast_rewrite_conditional_expr(
-			ctx,
-			&expr->val.select.if_false);
+		return fast_rewrite_conditional_expr(ctx,
+						     &expr->val.select.if_false);
 	case HIR_EXPR_PMASKSTORE32:
 		if (!fast_rewrite_expr(ctx, &expr->val.mask_store.base))
 			return false;
@@ -520,17 +513,15 @@ fast_check_rank_one_subscript(
 	if (extent <= 0)
 		return true;
 
-	proof = hir_opt_prove_index_bounds(
-		expr->val.binary.expr[1],
-		ctx->binding,
-		ctx->binding_count,
-		extent);
+	proof = hir_opt_prove_index_bounds(expr->val.binary.expr[1],
+					   ctx->binding,
+					   ctx->binding_count,
+					   extent);
 	if (proof != HIR_OPT_BOUNDS_EXCEEDS)
 		return true;
 
-	hir_error(
-		ctx->line,
-		N_TR("A __fast packed access is provably out of bounds."));
+	hir_error(ctx->line,
+		  N_TR("A __fast packed access is provably out of bounds."));
 
 	return false;
 }
@@ -563,9 +554,8 @@ fast_try_index_call(
 
 	/* Prove every axis against its exact positive extent. */
 	for (axis = 0; axis < rank; axis++) {
-		if (!hir_opt_expr_constant_i64(
-			expr->val.call.arg[axis * 2 + 1],
-			&extent[axis])) {
+		if (!hir_opt_expr_constant_i64(expr->val.call.arg[axis * 2 + 1],
+					       &extent[axis])) {
 			all_within = false;
 			continue;
 		}
@@ -574,15 +564,13 @@ fast_try_index_call(
 			continue;
 		}
 
-		proof = hir_opt_prove_index_bounds(
-			expr->val.call.arg[axis * 2],
-			ctx->binding,
-			ctx->binding_count,
-			extent[axis]);
+		proof = hir_opt_prove_index_bounds(expr->val.call.arg[axis * 2],
+						   ctx->binding,
+						   ctx->binding_count,
+						   extent[axis]);
 		if (proof == HIR_OPT_BOUNDS_EXCEEDS) {
-			hir_error(
-				ctx->line,
-				N_TR("A __fast packed access is provably out of bounds."));
+			hir_error(ctx->line,
+				  N_TR("A __fast packed access is provably out of bounds."));
 			return false;
 		}
 		if (proof != HIR_OPT_BOUNDS_WITHIN)
@@ -758,10 +746,9 @@ fast_build_index(
 			continue;
 		}
 
-		flat = fast_make_binary(
-			HIR_EXPR_PLUS,
-			scaled,
-			arg[axis * 2]);
+		flat = fast_make_binary(HIR_EXPR_PLUS,
+					scaled,
+					arg[axis * 2]);
 		if (flat == NULL)
 			return NULL;
 

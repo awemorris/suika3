@@ -52,7 +52,7 @@ fi
 
 tmp_dir=$(mktemp -d)
 trap 'rm -rf -- "$tmp_dir"' EXIT HUP INT TERM
-cp simd/drawimage/blend-alpha.noct "$tmp_dir/blend-alpha.noct"
+cp 10-simd/drawimage/blend-alpha.noct "$tmp_dir/blend-alpha.noct"
 "$host_noct" --compile -O2 "$tmp_dir/blend-alpha.noct" >/dev/null 2>&1
 alpha_nb="$tmp_dir/blend-alpha.nbc"
 
@@ -61,7 +61,7 @@ run_case() {
     env NOCT_JIT_SIMD_MAX=$ceiling \
         "$qemu" $qemu_args "$noct" -j -O2 \
         "$alpha_nb" > "$tmp_dir/$ceiling.out" 2>&1
-    diff -u simd/drawimage/blend-alpha.noct.out "$tmp_dir/$ceiling.out"
+    diff -u 10-simd/drawimage/blend-alpha.noct.out "$tmp_dir/$ceiling.out"
 }
 
 for ceiling in $tiers; do

@@ -129,19 +129,17 @@ inline_clone_expr(
 	case HIR_EXPR_NOT:
 	case HIR_EXPR_PBASE:
 	case HIR_EXPR_PLEN:
-		dst->val.unary.expr = inline_clone_expr(
-			src->val.unary.expr,
-			callee,
-			arg);
+		dst->val.unary.expr = inline_clone_expr(src->val.unary.expr,
+							callee,
+							arg);
 		if (dst->val.unary.expr == NULL)
 			return NULL;
 
 		return dst;
 	case HIR_EXPR_CAPTURE:
-		dst->val.capture.expr = inline_clone_expr(
-			src->val.capture.expr,
-			callee,
-			arg);
+		dst->val.capture.expr = inline_clone_expr(src->val.capture.expr,
+							  callee,
+							  arg);
 		if (dst->val.capture.expr == NULL)
 			return NULL;
 
@@ -151,10 +149,9 @@ inline_clone_expr(
 
 		return dst;
 	case HIR_EXPR_DOT:
-		dst->val.dot.obj = inline_clone_expr(
-			src->val.dot.obj,
-			callee,
-			arg);
+		dst->val.dot.obj = inline_clone_expr(src->val.dot.obj,
+						     callee,
+						     arg);
 		if (dst->val.dot.obj == NULL)
 			return NULL;
 
@@ -164,10 +161,9 @@ inline_clone_expr(
 
 		return dst;
 	case HIR_EXPR_CALL:
-		dst->val.call.func = inline_clone_expr(
-			src->val.call.func,
-			callee,
-			arg);
+		dst->val.call.func = inline_clone_expr(src->val.call.func,
+						       callee,
+						       arg);
 		if (dst->val.call.func == NULL)
 			return NULL;
 
@@ -175,20 +171,18 @@ inline_clone_expr(
 
 		/* Clone every ordinary call argument. */
 		for (i = 0; i < src->val.call.arg_count; i++) {
-			dst->val.call.arg[i] = inline_clone_expr(
-				src->val.call.arg[i],
-				callee,
-				arg);
+			dst->val.call.arg[i] = inline_clone_expr(src->val.call.arg[i],
+								 callee,
+								 arg);
 			if (dst->val.call.arg[i] == NULL)
 				return NULL;
 		}
 
 		return dst;
 	case HIR_EXPR_THISCALL:
-		dst->val.thiscall.obj = inline_clone_expr(
-			src->val.thiscall.obj,
-			callee,
-			arg);
+		dst->val.thiscall.obj = inline_clone_expr(src->val.thiscall.obj,
+							  callee,
+							  arg);
 		if (dst->val.thiscall.obj == NULL)
 			return NULL;
 
@@ -200,10 +194,9 @@ inline_clone_expr(
 
 		/* Clone every method-call argument. */
 		for (i = 0; i < src->val.thiscall.arg_count; i++) {
-			dst->val.thiscall.arg[i] = inline_clone_expr(
-				src->val.thiscall.arg[i],
-				callee,
-				arg);
+			dst->val.thiscall.arg[i] = inline_clone_expr(src->val.thiscall.arg[i],
+								     callee,
+								     arg);
 			if (dst->val.thiscall.arg[i] == NULL)
 				return NULL;
 		}
@@ -212,18 +205,16 @@ inline_clone_expr(
 	case HIR_EXPR_ARRAY:
 		dst->val.array.elem_count = src->val.array.elem_count;
 		dst->val.array.is_multi_index = src->val.array.is_multi_index;
-		dst->val.array.elem = hir_malloc(
-			sizeof(*dst->val.array.elem) * src->val.array.elem_count);
+		dst->val.array.elem = hir_malloc(sizeof(*dst->val.array.elem) * src->val.array.elem_count);
 		if (dst->val.array.elem == NULL &&
 		    src->val.array.elem_count != 0)
 			return NULL;
 
 		/* Clone every array element. */
 		for (i = 0; i < src->val.array.elem_count; i++) {
-			dst->val.array.elem[i] = inline_clone_expr(
-				src->val.array.elem[i],
-				callee,
-				arg);
+			dst->val.array.elem[i] = inline_clone_expr(src->val.array.elem[i],
+								   callee,
+								   arg);
 			if (dst->val.array.elem[i] == NULL)
 				return NULL;
 		}
@@ -231,14 +222,12 @@ inline_clone_expr(
 		return dst;
 	case HIR_EXPR_DICT:
 		dst->val.dict.kv_count = src->val.dict.kv_count;
-		dst->val.dict.key = hir_malloc(
-			sizeof(*dst->val.dict.key) * src->val.dict.kv_count);
+		dst->val.dict.key = hir_malloc(sizeof(*dst->val.dict.key) * src->val.dict.kv_count);
 		if (dst->val.dict.key == NULL &&
 		    src->val.dict.kv_count != 0)
 			return NULL;
 
-		dst->val.dict.value = hir_malloc(
-			sizeof(*dst->val.dict.value) * src->val.dict.kv_count);
+		dst->val.dict.value = hir_malloc(sizeof(*dst->val.dict.value) * src->val.dict.kv_count);
 		if (dst->val.dict.value == NULL &&
 		    src->val.dict.kv_count != 0)
 			return NULL;
@@ -249,10 +238,9 @@ inline_clone_expr(
 			if (dst->val.dict.key[i] == NULL)
 				return NULL;
 
-			dst->val.dict.value[i] = inline_clone_expr(
-				src->val.dict.value[i],
-				callee,
-				arg);
+			dst->val.dict.value[i] = inline_clone_expr(src->val.dict.value[i],
+								   callee,
+								   arg);
 			if (dst->val.dict.value[i] == NULL)
 				return NULL;
 		}
@@ -263,27 +251,24 @@ inline_clone_expr(
 		if (dst->val.new_.cls == NULL)
 			return NULL;
 
-		dst->val.new_.init = inline_clone_expr(
-			src->val.new_.init,
-			callee,
-			arg);
+		dst->val.new_.init = inline_clone_expr(src->val.new_.init,
+						       callee,
+						       arg);
 		if (src->val.new_.init != NULL &&
 		    dst->val.new_.init == NULL)
 			return NULL;
 
 		return dst;
 	default:
-		dst->val.binary.expr[0] = inline_clone_expr(
-			src->val.binary.expr[0],
-			callee,
-			arg);
+		dst->val.binary.expr[0] = inline_clone_expr(src->val.binary.expr[0],
+							    callee,
+							    arg);
 		if (dst->val.binary.expr[0] == NULL)
 			return NULL;
 
-		dst->val.binary.expr[1] = inline_clone_expr(
-			src->val.binary.expr[1],
-			callee,
-			arg);
+		dst->val.binary.expr[1] = inline_clone_expr(src->val.binary.expr[1],
+							    callee,
+							    arg);
 		if (dst->val.binary.expr[1] == NULL)
 			return NULL;
 
@@ -556,10 +541,9 @@ inline_rewrite_expr(
 
 		/* Rewrite every ordinary call argument. */
 		for (i = 0; i < e->val.call.arg_count; i++) {
-			if (!inline_rewrite_expr(
-				    &e->val.call.arg[i],
-				    caller,
-				    depth)) {
+			if (!inline_rewrite_expr(&e->val.call.arg[i],
+						 caller,
+						 depth)) {
 				return false;
 			}
 		}
@@ -571,10 +555,9 @@ inline_rewrite_expr(
 
 		/* Rewrite every method-call argument. */
 		for (i = 0; i < e->val.thiscall.arg_count; i++) {
-			if (!inline_rewrite_expr(
-				    &e->val.thiscall.arg[i],
-				    caller,
-				    depth)) {
+			if (!inline_rewrite_expr(&e->val.thiscall.arg[i],
+						 caller,
+						 depth)) {
 				return false;
 			}
 		}
@@ -584,10 +567,9 @@ inline_rewrite_expr(
 
 		/* Rewrite every array element. */
 		for (i = 0; i < e->val.array.elem_count; i++) {
-			if (!inline_rewrite_expr(
-				    &e->val.array.elem[i],
-				    caller,
-				    depth)) {
+			if (!inline_rewrite_expr(&e->val.array.elem[i],
+						 caller,
+						 depth)) {
 				return false;
 			}
 		}
@@ -597,10 +579,9 @@ inline_rewrite_expr(
 
 		/* Rewrite every dictionary value. */
 		for (i = 0; i < e->val.dict.kv_count; i++) {
-			if (!inline_rewrite_expr(
-				    &e->val.dict.value[i],
-				    caller,
-				    depth)) {
+			if (!inline_rewrite_expr(&e->val.dict.value[i],
+						 caller,
+						 depth)) {
 				return false;
 			}
 		}
@@ -609,16 +590,14 @@ inline_rewrite_expr(
 	case HIR_EXPR_NEW:
 		return inline_rewrite_expr(&e->val.new_.init, caller, depth);
 	default:
-		if (!inline_rewrite_expr(
-			    &e->val.binary.expr[0],
-			    caller,
-			    depth)) {
+		if (!inline_rewrite_expr(&e->val.binary.expr[0],
+					 caller,
+					 depth)) {
 			return false;
 		}
-		if (!inline_rewrite_expr(
-			    &e->val.binary.expr[1],
-			    caller,
-			    depth)) {
+		if (!inline_rewrite_expr(&e->val.binary.expr[1],
+					 caller,
+					 depth)) {
 			return false;
 		}
 

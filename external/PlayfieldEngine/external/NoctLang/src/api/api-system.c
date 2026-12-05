@@ -101,110 +101,101 @@ noct_register_api_system(
 		return false;
 
 	/* Registers System.import(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.import",
-		"import",
-		1,
-		system_import_param,
-		cfunc_System_import)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.import",
+				      "import",
+				      1,
+				      system_import_param,
+				      cfunc_System_import)) {
 		return false;
 	}
 
 	/* Registers System.registerSource(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.registerSource",
-		"registerSource",
-		1,
-		system_register_source_param,
-		cfunc_System_registerSource)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.registerSource",
+				      "registerSource",
+				      1,
+				      system_register_source_param,
+				      cfunc_System_registerSource)) {
 		return false;
 	}
 
 	/* Registers System.getEnv(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.getEnv",
-		"getEnv",
-		1,
-		system_get_env_param,
-		cfunc_System_getEnv)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.getEnv",
+				      "getEnv",
+				      1,
+				      system_get_env_param,
+				      cfunc_System_getEnv)) {
 		return false;
 	}
 
 	/* Registers System.shell(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.shell",
-		"shell",
-		1,
-		system_shell_param,
-		cfunc_System_shell)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.shell",
+				      "shell",
+				      1,
+				      system_shell_param,
+				      cfunc_System_shell)) {
 		return false;
 	}
 
 	/* Registers System.runCommand(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.runCommand",
-		"runCommand",
-		3,
-		system_run_command_param,
-		cfunc_System_runCommand)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.runCommand",
+				      "runCommand",
+				      3,
+				      system_run_command_param,
+				      cfunc_System_runCommand)) {
 		return false;
 	}
 
 	/* Registers System.getOSName(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.getOSName",
-		"getOSName",
-		0,
-		system_no_param,
-		cfunc_System_getOSName)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.getOSName",
+				      "getOSName",
+				      0,
+				      system_no_param,
+				      cfunc_System_getOSName)) {
 		return false;
 	}
 
 	/* Registers System.checkFileExists(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.checkFileExists",
-		"checkFileExists",
-		1,
-		system_check_file_param,
-		cfunc_System_checkFileExists)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.checkFileExists",
+				      "checkFileExists",
+				      1,
+				      system_check_file_param,
+				      cfunc_System_checkFileExists)) {
 		return false;
 	}
 
 	/* Registers System.pcall(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.pcall",
-		"pcall",
-		3,
-		system_pcall_param,
-		cfunc_System_pcall)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.pcall",
+				      "pcall",
+				      3,
+				      system_pcall_param,
+				      cfunc_System_pcall)) {
 		return false;
 	}
 
 	/* Registers System.error(). */
-	if (!register_system_function(
-		env,
-		&dict,
-		"System.error",
-		"error",
-		1,
-		system_error_param,
-		cfunc_System_error)) {
+	if (!register_system_function(env,
+				      &dict,
+				      "System.error",
+				      "error",
+				      1,
+				      system_error_param,
+				      cfunc_System_error)) {
 		return false;
 	}
 
@@ -226,13 +217,7 @@ register_system_function(
 	NoctValue function;
 
 	/* Registers the native global function. */
-	if (!noct_register_cfunc(
-		env,
-		global_name,
-		param_count,
-		param,
-		cfunc,
-		NULL)) {
+	if (!noct_register_cfunc(env, global_name, param_count, param, cfunc, NULL)) {
 		return false;
 	}
 
@@ -241,11 +226,7 @@ register_system_function(
 		return false;
 
 	/* Publishes the function in the System dictionary. */
-	if (!noct_set_dict_elem_cstr(
-		env,
-		dict,
-		field_name,
-		&function)) {
+	if (!noct_set_dict_elem_cstr(env, dict, field_name, &function)) {
 		return false;
 	}
 
@@ -320,47 +301,27 @@ system_load_file(
 
 	/* Seeks to the end of the file. */
 	if (fseek(stream, 0, SEEK_END) != 0) {
-		succeeded = system_report_read_error(
-			env,
-			file_name,
-			stream,
-			data,
-			size);
+		succeeded = system_report_read_error(env, file_name, stream, data, size);
 		return succeeded;
 	}
 
 	/* Reads the file extent. */
 	file_size = ftell(stream);
 	if (file_size < 0) {
-		succeeded = system_report_read_error(
-			env,
-			file_name,
-			stream,
-			data,
-			size);
+		succeeded = system_report_read_error(env, file_name, stream, data, size);
 		return succeeded;
 	}
 
 	/* Returns the stream to the beginning of the file. */
 	if (fseek(stream, 0, SEEK_SET) != 0) {
-		succeeded = system_report_read_error(
-			env,
-			file_name,
-			stream,
-			data,
-			size);
+		succeeded = system_report_read_error(env, file_name, stream, data, size);
 		return succeeded;
 	}
 
 	/* Validates the file extent in the host size type. */
 	read_size = (size_t)file_size;
 	if ((long)read_size != file_size || read_size == SIZE_MAX) {
-		succeeded = system_report_read_error(
-			env,
-			file_name,
-			stream,
-			data,
-			size);
+		succeeded = system_report_read_error(env, file_name, stream, data, size);
 		return succeeded;
 	}
 
@@ -368,22 +329,13 @@ system_load_file(
 	*data = noct_malloc(read_size + 1);
 	if (*data == NULL) {
 		noct_out_of_memory(env);
-		succeeded = system_finish_file(
-			stream,
-			data,
-			size,
-			false);
+		succeeded = system_finish_file(stream, data, size, false);
 		return succeeded;
 	}
 
 	/* Reads the complete file contents. */
 	if (fread(*data, 1, read_size, stream) != read_size) {
-		succeeded = system_report_read_error(
-			env,
-			file_name,
-			stream,
-			data,
-			size);
+		succeeded = system_report_read_error(env, file_name, stream, data, size);
 		return succeeded;
 	}
 
@@ -574,20 +526,12 @@ cfunc_System_runCommand(
 		return false;
 
 	/* Reads the requested working directory. */
-	if (!noct_get_arg_check_string(
-		env,
-		1,
-		&temporary,
-		&work_directory)) {
+	if (!noct_get_arg_check_string(env, 1, &temporary, &work_directory)) {
 		return false;
 	}
 
 	/* Reads the wait policy. */
-	if (!noct_get_arg_check_int(
-		env,
-		2,
-		&temporary,
-		&wait_for_finish)) {
+	if (!noct_get_arg_check_int(env, 2, &temporary, &wait_for_finish)) {
 		return false;
 	}
 
@@ -596,20 +540,18 @@ cfunc_System_runCommand(
 
 #if defined(NOCT_TARGET_WINDOWS)
 	/* Converts the command and working directory to UTF-16. */
-	(void)MultiByteToWideChar(
-		CP_UTF8,
-		0,
-		command,
-		-1,
-		command_line,
-		(int)(sizeof(command_line) / sizeof(wchar_t) - 1));
-	(void)MultiByteToWideChar(
-		CP_UTF8,
-		0,
-		work_directory,
-		-1,
-		wide_work_directory,
-		(int)(sizeof(wide_work_directory) / sizeof(wchar_t) - 1));
+	(void)MultiByteToWideChar(CP_UTF8,
+				  0,
+				  command,
+				  -1,
+				  command_line,
+				  (int)(sizeof(command_line) / sizeof(wchar_t) - 1));
+	(void)MultiByteToWideChar(CP_UTF8,
+				  0,
+				  work_directory,
+				  -1,
+				  wide_work_directory,
+				  (int)(sizeof(wide_work_directory) / sizeof(wchar_t) - 1));
 
 	/* Initializes the Windows process descriptors. */
 	ZeroMemory(&startup_info, sizeof(startup_info));
@@ -617,19 +559,16 @@ cfunc_System_runCommand(
 	ZeroMemory(&process_info, sizeof(process_info));
 
 	/* Creates the detached command process. */
-	created = CreateProcessW(
-		NULL,
-		command_line,
-		NULL,
-		NULL,
-		FALSE,
-		NORMAL_PRIORITY_CLASS |
-			CREATE_NEW_PROCESS_GROUP |
-			CREATE_NO_WINDOW,
-		NULL,
-		wide_work_directory,
-		&startup_info,
-		&process_info);
+	created = CreateProcessW(NULL,
+				 command_line,
+				 NULL,
+				 NULL,
+				 FALSE,
+				 NORMAL_PRIORITY_CLASS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+				 NULL,
+				 wide_work_directory,
+				 &startup_info,
+				 &process_info);
 
 	/* Records a Windows process creation error. */
 	if (!created)
@@ -641,16 +580,12 @@ cfunc_System_runCommand(
 
 		/* Waits for completion when requested. */
 		if (wait_for_finish) {
-			wait_result = WaitForSingleObject(
-				process_info.hProcess,
-				INFINITE);
+			wait_result = WaitForSingleObject(process_info.hProcess, INFINITE);
 
 			/* Reads a normally completed process status. */
 			if (wait_result == WAIT_OBJECT_0) {
 				exit_code = 0;
-				(void)GetExitCodeProcess(
-					process_info.hProcess,
-					&exit_code);
+				(void)GetExitCodeProcess(process_info.hProcess, &exit_code);
 				command_status = (int)exit_code;
 			}
 		}
@@ -823,54 +758,50 @@ cfunc_System_pcall(
 	memset(&temporary, 0, sizeof(temporary));
 
 	/* Pins the call arguments, result dictionary, and temporaries. */
-	if (!noct_pin_local(
-		env,
-		6,
-		&function_value,
-		&argument_a,
-		&argument_b,
-		&result,
-		&return_value,
-		&temporary)) {
+	if (!noct_pin_local(env,
+			    6,
+			    &function_value,
+			    &argument_a,
+			    &argument_b,
+			    &result,
+			    &return_value,
+			    &temporary)) {
 		return false;
 	}
 
 	/* Reads the protected function. */
 	if (!noct_get_arg_check_func(env, 0, &function_value, &function)) {
-		system_unpin_pcall(
-			env,
-			&function_value,
-			&argument_a,
-			&argument_b,
-			&result,
-			&return_value,
-			&temporary);
+		system_unpin_pcall(env,
+				   &function_value,
+				   &argument_a,
+				   &argument_b,
+				   &result,
+				   &return_value,
+				   &temporary);
 		return false;
 	}
 
 	/* Reads the first protected argument. */
 	if (!noct_get_arg(env, 1, &argument_a)) {
-		system_unpin_pcall(
-			env,
-			&function_value,
-			&argument_a,
-			&argument_b,
-			&result,
-			&return_value,
-			&temporary);
+		system_unpin_pcall(env,
+				   &function_value,
+				   &argument_a,
+				   &argument_b,
+				   &result,
+				   &return_value,
+				   &temporary);
 		return false;
 	}
 
 	/* Reads the second protected argument. */
 	if (!noct_get_arg(env, 2, &argument_b)) {
-		system_unpin_pcall(
-			env,
-			&function_value,
-			&argument_a,
-			&argument_b,
-			&result,
-			&return_value,
-			&temporary);
+		system_unpin_pcall(env,
+				   &function_value,
+				   &argument_a,
+				   &argument_b,
+				   &result,
+				   &return_value,
+				   &temporary);
 		return false;
 	}
 
@@ -879,73 +810,55 @@ cfunc_System_pcall(
 	arguments[1] = argument_b;
 
 	/* Calls the function while retaining either outcome. */
-	call_succeeded = noct_call(
-		env,
-		function,
-		2,
-		arguments,
-		&return_value);
+	call_succeeded = noct_call(env, function, 2, arguments, &return_value);
 
 	/* Creates the protected-call result dictionary. */
 	if (!noct_make_empty_dict(env, &result)) {
-		system_unpin_pcall(
-			env,
-			&function_value,
-			&argument_a,
-			&argument_b,
-			&result,
-			&return_value,
-			&temporary);
+		system_unpin_pcall(env,
+				   &function_value,
+				   &argument_a,
+				   &argument_b,
+				   &result,
+				   &return_value,
+				   &temporary);
 		return false;
 	}
 
 	/* Publishes the protected-call status. */
-	if (!noct_set_dict_elem_make_int(
-		env,
-		&result,
-		"ok",
-		&temporary,
-		call_succeeded ? 1 : 0)) {
-		system_unpin_pcall(
-			env,
-			&function_value,
-			&argument_a,
-			&argument_b,
-			&result,
-			&return_value,
-			&temporary);
+	if (!noct_set_dict_elem_make_int(env, &result, "ok", &temporary, call_succeeded ? 1 : 0)) {
+		system_unpin_pcall(env,
+				   &function_value,
+				   &argument_a,
+				   &argument_b,
+				   &result,
+				   &return_value,
+				   &temporary);
 		return false;
 	}
 
 	/* Publishes either the returned value or the captured error. */
 	if (call_succeeded) {
 		/* Stores the successful function result. */
-		if (!noct_set_dict_elem_cstr(
-			env,
-			&result,
-			"value",
-			&return_value)) {
-			system_unpin_pcall(
-				env,
-				&function_value,
-				&argument_a,
-				&argument_b,
-				&result,
-				&return_value,
-				&temporary);
+		if (!noct_set_dict_elem_cstr(env, &result, "value", &return_value)) {
+			system_unpin_pcall(env,
+					   &function_value,
+					   &argument_a,
+					   &argument_b,
+					   &result,
+					   &return_value,
+					   &temporary);
 			return false;
 		}
 	} else {
 		/* Reads the captured runtime error message. */
 		if (!noct_get_error_message(env, &message)) {
-			system_unpin_pcall(
-				env,
-				&function_value,
-				&argument_a,
-				&argument_b,
-				&result,
-				&return_value,
-				&temporary);
+			system_unpin_pcall(env,
+					   &function_value,
+					   &argument_a,
+					   &argument_b,
+					   &result,
+					   &return_value,
+					   &temporary);
 			return false;
 		}
 
@@ -954,46 +867,38 @@ cfunc_System_pcall(
 			message = "?";
 
 		/* Stores the captured runtime error. */
-		if (!noct_set_dict_elem_make_string(
-			env,
-			&result,
-			"message",
-			&temporary,
-			message)) {
-			system_unpin_pcall(
-				env,
-				&function_value,
-				&argument_a,
-				&argument_b,
-				&result,
-				&return_value,
-				&temporary);
+		if (!noct_set_dict_elem_make_string(env, &result, "message", &temporary, message)) {
+			system_unpin_pcall(env,
+					   &function_value,
+					   &argument_a,
+					   &argument_b,
+					   &result,
+					   &return_value,
+					   &temporary);
 			return false;
 		}
 	}
 
 	/* Returns the completed protected-call dictionary. */
 	if (!noct_set_return(env, &result)) {
-		system_unpin_pcall(
-			env,
-			&function_value,
-			&argument_a,
-			&argument_b,
-			&result,
-			&return_value,
-			&temporary);
+		system_unpin_pcall(env,
+				   &function_value,
+				   &argument_a,
+				   &argument_b,
+				   &result,
+				   &return_value,
+				   &temporary);
 		return false;
 	}
 
 	/* Releases all protected-call roots. */
-	system_unpin_pcall(
-		env,
-		&function_value,
-		&argument_a,
-		&argument_b,
-		&result,
-		&return_value,
-		&temporary);
+	system_unpin_pcall(env,
+			   &function_value,
+			   &argument_a,
+			   &argument_b,
+			   &result,
+			   &return_value,
+			   &temporary);
 
 	/* Reports successful protected-call packaging. */
 	return true;
@@ -1011,15 +916,14 @@ system_unpin_pcall(
 	NoctValue *temporary)
 {
 	/* Releases the roots in their original argument order. */
-	(void)noct_unpin_local(
-		env,
-		6,
-		function,
-		argument_a,
-		argument_b,
-		result,
-		return_value,
-		temporary);
+	(void)noct_unpin_local(env,
+			       6,
+			       function,
+			       argument_a,
+			       argument_b,
+			       result,
+			       return_value,
+			       temporary);
 }
 
 /* Implements System.error(). */

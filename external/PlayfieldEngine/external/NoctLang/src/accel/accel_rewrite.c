@@ -115,9 +115,7 @@ accel_rewrite_stage(
 
 	expected_local_count = plan->region_count * 2;
 	if (plan->generated_local_count != expected_local_count) {
-		return accel_rewrite_error(
-			func_block,
-			N_TR("Invalid accelerator local count."));
+		return accel_rewrite_error(func_block, N_TR("Invalid accelerator local count."));
 	}
 
 	rewrite = noct_calloc(1, sizeof(*rewrite));
@@ -126,9 +124,7 @@ accel_rewrite_stage(
 		return ACCEL_COMPILE_ERROR;
 	}
 
-	rewrite->region = noct_calloc(
-		plan->region_count,
-		sizeof(*rewrite->region));
+	rewrite->region = noct_calloc(plan->region_count, sizeof(*rewrite->region));
 	if (rewrite->region == NULL) {
 		noct_free(rewrite);
 		hir_out_of_memory();
@@ -146,54 +142,46 @@ accel_rewrite_stage(
 		program = accel_function_plan_get_region(plan, i);
 		if (program == NULL) {
 			accel_rewrite_destroy(rewrite);
-			return accel_rewrite_error(
-				func_block,
-				N_TR("Invalid accelerator region plan."));
+			return accel_rewrite_error(func_block,
+						   N_TR("Invalid accelerator region plan."));
 		}
 
-		if (!accel_rewrite_find_region(
-			func_block,
-			program,
-			search,
-			previous,
-			&rewrite->region[i],
-			&next_search,
-			&next_previous)) {
+		if (!accel_rewrite_find_region(func_block,
+					       program,
+					       search,
+					       previous,
+					       &rewrite->region[i],
+					       &next_search,
+					       &next_previous)) {
 			accel_rewrite_destroy(rewrite);
-			return accel_rewrite_error(
-				func_block,
-				N_TR("Accelerator plan does not match live HIR."));
+			return accel_rewrite_error(func_block,
+						   N_TR("Accelerator plan does not match live HIR."));
 		}
 
 		program_id = accel_registry_reservation_get_id(reservation, i);
 		if (program_id == 0 || program_id > (uint32_t)INT_MAX) {
 			accel_rewrite_destroy(rewrite);
-			return accel_rewrite_error(
-				func_block,
-				N_TR("Invalid accelerator program identifier."));
+			return accel_rewrite_error(func_block,
+						   N_TR("Invalid accelerator program identifier."));
 		}
 
-		if (!accel_rewrite_build_region(
-			func_block,
-			program,
-			program_id,
-			&rewrite->region[i])) {
+		if (!accel_rewrite_build_region(func_block,
+						program,
+						program_id,
+						&rewrite->region[i])) {
 			accel_rewrite_destroy(rewrite);
 			return ACCEL_COMPILE_ERROR;
 		}
 
 		/* Reject duplicate compiler-owned names before adding any local. */
 		for (j = 0; j < i; j++) {
-			if (strcmp(
-				rewrite->region[j].args_name,
-				rewrite->region[i].args_name) == 0 ||
-			    strcmp(
-				rewrite->region[j].session_name,
-				rewrite->region[i].session_name) == 0) {
+			if (strcmp(rewrite->region[j].args_name,
+				   rewrite->region[i].args_name) == 0 ||
+			    strcmp(rewrite->region[j].session_name,
+				   rewrite->region[i].session_name) == 0) {
 				accel_rewrite_destroy(rewrite);
-				return accel_rewrite_error(
-					func_block,
-					N_TR("Duplicate accelerator region index."));
+				return accel_rewrite_error(func_block,
+							   N_TR("Duplicate accelerator region index."));
 			}
 		}
 
@@ -229,6 +217,7 @@ accel_rewrite_add_locals(
 	    rewrite->original_local_head) {
 		return false;
 	}
+
 	if (rewrite->detached_local_head == NULL ||
 	    rewrite->detached_local_tail == NULL) {
 		return false;
@@ -274,6 +263,7 @@ accel_rewrite_commit(
 				initializer->local->initializer = NULL;
 				continue;
 			}
+
 			assert(initializer->replacement_statement != NULL);
 			initializer->local->declaration_stmt =
 				initializer->replacement_statement;
@@ -383,12 +373,11 @@ accel_rewrite_find_region(
 
 	if (!found_last)
 		return false;
-	if (!accel_rewrite_validate_kernels(
-		func_block,
-		program,
-		region,
-		region->first,
-		block)) {
+	if (!accel_rewrite_validate_kernels(func_block,
+					    program,
+					    region,
+					    region->first,
+					    block)) {
 		return false;
 	}
 
@@ -439,12 +428,11 @@ accel_rewrite_validate_kernels(
 			kernel_index++;
 		} else if (block->type == HIR_BLOCK_BASIC) {
 			if (block->val.basic.stmt_list != NULL) {
-				if (!accel_rewrite_validate_initializer(
-					func_block,
-					program,
-					region,
-					block,
-					kernel_index)) {
+				if (!accel_rewrite_validate_initializer(func_block,
+									program,
+									region,
+									block,
+									kernel_index)) {
 					return false;
 				}
 			}
@@ -475,6 +463,7 @@ accel_rewrite_validate_kernels(
 				break;
 			}
 		}
+
 		if (!found)
 			return false;
 	}
@@ -500,12 +489,12 @@ accel_rewrite_validate_initializer(
 
 	/* Recognize the sole removable device constructor at the region start. */
 	if (before_kernel == 0) {
-		return accel_rewrite_validate_device_initializer(
-			func_block,
-			program,
-			region,
-			block);
+		return accel_rewrite_validate_device_initializer(func_block,
+								 program,
+								 region,
+								 block);
 	}
+
 	if (before_kernel >= program->kernel_count)
 		return false;
 	if (region->initializer_count >= ACCEL_MAX_KERNELS)
@@ -600,6 +589,7 @@ accel_rewrite_validate_device_initializer(
 			return false;
 		buffer = &program->buffer[i];
 	}
+
 	if (buffer == NULL)
 		return false;
 
@@ -661,11 +651,10 @@ accel_rewrite_stage_locals(
 	/* Count the unchanged source locals before assigning generated indices. */
 	while (local != NULL) {
 		if (existing_count >= (uint32_t)INT_MAX) {
-			hir_error(
-				rewrite->func_block->line,
-				N_TR("Too many accelerator locals."));
+			hir_error(rewrite->func_block->line, N_TR("Too many accelerator locals."));
 			return false;
 		}
+
 		existing_count++;
 		local = local->next;
 	}
@@ -673,29 +662,23 @@ accel_rewrite_stage_locals(
 	/* Validate the complete index interval before allocating any entry. */
 	generated_count = rewrite->region_count * 2;
 	if (generated_count > (uint32_t)INT_MAX - existing_count) {
-		hir_error(
-			rewrite->func_block->line,
-			N_TR("Too many accelerator locals."));
+		hir_error(rewrite->func_block->line, N_TR("Too many accelerator locals."));
 		return false;
 	}
 
 	/* Allocate names and local records in the historical insertion order. */
 	index = (int)existing_count;
 	for (i = 0; i < rewrite->region_count; i++) {
-		if (!accel_rewrite_stage_local(
-			rewrite,
-			rewrite->region[i].args_name,
-			index)) {
+		if (!accel_rewrite_stage_local(rewrite, rewrite->region[i].args_name, index)) {
 			return false;
 		}
+
 		index++;
 
-		if (!accel_rewrite_stage_local(
-			rewrite,
-			rewrite->region[i].session_name,
-			index)) {
+		if (!accel_rewrite_stage_local(rewrite, rewrite->region[i].session_name, index)) {
 			return false;
 		}
+
 		index++;
 	}
 
@@ -829,6 +812,7 @@ accel_rewrite_zero(
 	    expression->val.term.term->type != HIR_TERM_INT) {
 		return false;
 	}
+
 	if (expression->val.term.term->val.i != 0)
 		return false;
 
@@ -852,21 +836,19 @@ accel_rewrite_build_region(
 	uint32_t i;
 	int length;
 
-	length = snprintf(
-		region->args_name,
-		sizeof(region->args_name),
-		"$accel.args.%lu",
-		(unsigned long)program->region_index);
+	length = snprintf(region->args_name,
+			  sizeof(region->args_name),
+			  "$accel.args.%lu",
+			  (unsigned long)program->region_index);
 	if (length < 0 || (size_t)length >= sizeof(region->args_name)) {
 		hir_error(program->source_line, N_TR("Accelerator local name is too long."));
 		return false;
 	}
 
-	length = snprintf(
-		region->session_name,
-		sizeof(region->session_name),
-		"$accel.session.%lu",
-		(unsigned long)program->region_index);
+	length = snprintf(region->session_name,
+			  sizeof(region->session_name),
+			  "$accel.session.%lu",
+			  (unsigned long)program->region_index);
 	if (length < 0 || (size_t)length >= sizeof(region->session_name)) {
 		hir_error(program->source_line, N_TR("Accelerator local name is too long."));
 		return false;
@@ -878,10 +860,7 @@ accel_rewrite_build_region(
 		return false;
 	}
 
-	block = accel_rewrite_new_block(
-		func_block,
-		region->last,
-		region->first->line);
+	block = accel_rewrite_new_block(func_block, region->last, region->first->line);
 	if (block == NULL)
 		return false;
 
@@ -926,11 +905,7 @@ accel_rewrite_build_region(
 
 	/* Emit every region kernel dispatch in deterministic source order. */
 	for (i = 0; i < program->kernel_count; i++) {
-		if (!accel_rewrite_append_initializers(
-			block,
-			&tail,
-			region,
-			i)) {
+		if (!accel_rewrite_append_initializers(block, &tail, region, i)) {
 			return false;
 		}
 
@@ -977,12 +952,9 @@ accel_rewrite_build_region(
 	for (i = 0; i < program->scalar_result_count; i++) {
 		if (!program->scalar_result[i].cpu_publication)
 			continue;
-		if (!accel_rewrite_local_exists(
-			func_block,
-			program->scalar_result[i].name)) {
-			hir_error(
-				program->source_line,
-				N_TR("Accelerator scalar result has no local."));
+		if (!accel_rewrite_local_exists(func_block, program->scalar_result[i].name)) {
+			hir_error(program->source_line,
+				  N_TR("Accelerator scalar result has no local."));
 			return false;
 		}
 
@@ -990,9 +962,8 @@ accel_rewrite_build_region(
 		if (lhs == NULL)
 			return false;
 
-		rhs = accel_rewrite_new_subscript(
-			region->args_name,
-			program->scalar_result[i].args_slot);
+		rhs = accel_rewrite_new_subscript(region->args_name,
+						  program->scalar_result[i].args_slot);
 		if (rhs == NULL)
 			return false;
 
@@ -1035,15 +1006,13 @@ accel_rewrite_append_initializers(
 		if (lhs == NULL)
 			return false;
 
-		rhs = accel_rewrite_clone_zero(
-			initializer->source_statement->rhs);
+		rhs = accel_rewrite_clone_zero(initializer->source_statement->rhs);
 		if (rhs == NULL)
 			return false;
 
-		statement = accel_rewrite_new_statement(
-			initializer->source_statement->line,
-			lhs,
-			rhs);
+		statement = accel_rewrite_new_statement(initializer->source_statement->line,
+							lhs,
+							rhs);
 		if (statement == NULL)
 			return false;
 		if (!accel_rewrite_append_statement(block, tail, statement))
@@ -1189,6 +1158,7 @@ accel_rewrite_clone_zero(
 
 		return accel_rewrite_new_integer(0);
 	}
+
 	if (source->type != HIR_EXPR_PAR)
 		return NULL;
 
@@ -1200,8 +1170,7 @@ accel_rewrite_clone_zero(
 
 	memset(expression, 0, sizeof(*expression));
 	expression->type = HIR_EXPR_PAR;
-	expression->val.unary.expr = accel_rewrite_clone_zero(
-		source->val.unary.expr);
+	expression->val.unary.expr = accel_rewrite_clone_zero(source->val.unary.expr);
 	if (expression->val.unary.expr == NULL)
 		return NULL;
 
@@ -1324,8 +1293,7 @@ accel_rewrite_new_args_array(
 
 	/* Preserve function parameters in declaration order. */
 	for (i = 0; i < func_block->val.func.param_count; i++) {
-		element[i] = accel_rewrite_new_symbol(
-			func_block->val.func.param_name[i]);
+		element[i] = accel_rewrite_new_symbol(func_block->val.func.param_name[i]);
 		if (element[i] == NULL)
 			return NULL;
 	}
@@ -1336,8 +1304,7 @@ accel_rewrite_new_args_array(
 			continue;
 		if (element[program->buffer[i].args_slot] != NULL)
 			return NULL;
-		element[program->buffer[i].args_slot] = accel_rewrite_new_symbol(
-			program->buffer[i].name);
+		element[program->buffer[i].args_slot] = accel_rewrite_new_symbol(program->buffer[i].name);
 		if (element[program->buffer[i].args_slot] == NULL)
 			return NULL;
 	}
@@ -1347,8 +1314,7 @@ accel_rewrite_new_args_array(
 		if (element[program->scalar_result[i].args_slot] != NULL)
 			return NULL;
 		element[program->scalar_result[i].args_slot] =
-			accel_rewrite_new_integer(
-				(int)program->scalar_result[i].identity_bits);
+			accel_rewrite_new_integer((int)program->scalar_result[i].identity_bits);
 		if (element[program->scalar_result[i].args_slot] == NULL)
 			return NULL;
 	}

@@ -165,6 +165,7 @@ accel_runtime_register(
 		rt_out_of_memory(env);
 		return false;
 	}
+
 	if (!accel_context_retain(context)) {
 		noct_free(binding);
 		rt_error(env, N_TR("Accelerator context reference limit reached."));
@@ -186,12 +187,11 @@ accel_runtime_register(
 	}
 
 	/* Publishes the immutable private package. */
-	success = accel_runtime_publish_package(
-		binding,
-		env,
-		&package,
-		&native_installed,
-		&published);
+	success = accel_runtime_publish_package(binding,
+						env,
+						&package,
+						&native_installed,
+						&published);
 
 	/* Reclaims metadata when publication failed before acquiring a VM root. */
 	if (!published && native_installed) {
@@ -273,41 +273,37 @@ accel_runtime_publish_package(
 	/* Creates the package and transfers native metadata ownership to it. */
 	if (!rt_make_empty_dict(env, package))
 		return false;
-	if (!rt_set_dict_native_pointer(
-		env,
-		package,
-		binding,
-		accel_runtime_binding_finalizer)) {
+	if (!rt_set_dict_native_pointer(env, package, binding, accel_runtime_binding_finalizer)) {
 		return false;
 	}
+
 	*native_installed = true;
 
 	/* Registers the three private protocol functions. */
-	if (!rt_register_cfunc(
-		env,
-		"__Accel.begin",
-		2,
-		accel_runtime_begin_parameter,
-		accel_runtime_begin,
-		&begin)) {
+	if (!rt_register_cfunc(env,
+			       "__Accel.begin",
+			       2,
+			       accel_runtime_begin_parameter,
+			       accel_runtime_begin,
+			       &begin)) {
 		return false;
 	}
-	if (!rt_register_cfunc(
-		env,
-		"__Accel.dispatch",
-		2,
-		accel_runtime_dispatch_parameter,
-		accel_runtime_dispatch,
-		&dispatch)) {
+
+	if (!rt_register_cfunc(env,
+			       "__Accel.dispatch",
+			       2,
+			       accel_runtime_dispatch_parameter,
+			       accel_runtime_dispatch,
+			       &dispatch)) {
 		return false;
 	}
-	if (!rt_register_cfunc(
-		env,
-		"__Accel.finish",
-		2,
-		accel_runtime_finish_parameter,
-		accel_runtime_finish,
-		&finish)) {
+
+	if (!rt_register_cfunc(env,
+			       "__Accel.finish",
+			       2,
+			       accel_runtime_finish_parameter,
+			       accel_runtime_finish,
+			       &finish)) {
 		return false;
 	}
 
@@ -390,33 +386,25 @@ accel_runtime_begin(
 	installed = false;
 
 	/* Pins all values used across argument and result helper calls. */
-	if (!accel_runtime_pin_values(
-		env,
-		pinned_value,
-		4,
-		&pinned_count)) {
+	if (!accel_runtime_pin_values(env, pinned_value, 4, &pinned_count)) {
 		return false;
 	}
 
 	/* Builds and installs the recording session. */
-	success = accel_runtime_begin_work(
-		env,
-		&program_value,
-		&args,
-		&element,
-		&returned,
-		&session,
-		&installed);
+	success = accel_runtime_begin_work(env,
+					   &program_value,
+					   &args,
+					   &element,
+					   &returned,
+					   &session,
+					   &installed);
 
 	/* Reclaims sessions that were not transferred to a native dictionary. */
 	if (!installed && session != NULL)
 		accel_runtime_discard_session(env, session);
 
 	/* Releases all temporary GC roots in reverse order. */
-	if (!accel_runtime_unpin_values(
-		env,
-		pinned_value,
-		&pinned_count)) {
+	if (!accel_runtime_unpin_values(env, pinned_value, &pinned_count)) {
 		success = false;
 	}
 
@@ -442,25 +430,15 @@ accel_runtime_dispatch(
 	pinned_count = 0;
 
 	/* Pins both arguments across native dictionary inspection. */
-	if (!accel_runtime_pin_values(
-		env,
-		pinned_value,
-		2,
-		&pinned_count)) {
+	if (!accel_runtime_pin_values(env, pinned_value, 2, &pinned_count)) {
 		return false;
 	}
 
 	/* Validates and records the requested dispatch. */
-	success = accel_runtime_dispatch_work(
-		env,
-		&session_value,
-		&kernel_value);
+	success = accel_runtime_dispatch_work(env, &session_value, &kernel_value);
 
 	/* Releases both argument roots in reverse order. */
-	if (!accel_runtime_unpin_values(
-		env,
-		pinned_value,
-		&pinned_count)) {
+	if (!accel_runtime_unpin_values(env, pinned_value, &pinned_count)) {
 		success = false;
 	}
 
@@ -489,26 +467,15 @@ accel_runtime_finish(
 	pinned_count = 0;
 
 	/* Pins every value used during result revalidation and publication. */
-	if (!accel_runtime_pin_values(
-		env,
-		pinned_value,
-		3,
-		&pinned_count)) {
+	if (!accel_runtime_pin_values(env, pinned_value, 3, &pinned_count)) {
 		return false;
 	}
 
 	/* Completes the backend execution and copies its plain snapshots. */
-	success = accel_runtime_finish_work(
-		env,
-		&session_value,
-		&args,
-		&element);
+	success = accel_runtime_finish_work(env, &session_value, &args, &element);
 
 	/* Releases every argument root in reverse order. */
-	if (!accel_runtime_unpin_values(
-		env,
-		pinned_value,
-		&pinned_count)) {
+	if (!accel_runtime_unpin_values(env, pinned_value, &pinned_count)) {
 		success = false;
 	}
 
@@ -544,6 +511,7 @@ accel_runtime_begin_work(
 		rt_error(env, N_TR("Invalid accelerator program ID."));
 		return false;
 	}
+
 	if (!noct_get_arg_check_array(env, 1, args))
 		return false;
 
@@ -557,15 +525,14 @@ accel_runtime_begin_work(
 		return false;
 	}
 
-	success = accel_runtime_begin_claimed(
-		env,
-		binding,
-		(uint32_t)program_id,
-		args,
-		element,
-		returned,
-		created_session,
-		installed);
+	success = accel_runtime_begin_claimed(env,
+					      binding,
+					      (uint32_t)program_id,
+					      args,
+					      element,
+					      returned,
+					      created_session,
+					      installed);
 
 	/* Reclaims uninstalled sessions before releasing the context lifetime. */
 	if (!success &&
@@ -608,12 +575,11 @@ accel_runtime_begin_claimed(
 	assert(installed != NULL);
 
 	/* Borrows the published program while the context remains attached. */
-	if (!accel_runtime_lookup_program(
-		env,
-		binding,
-		program_id,
-		&prepared,
-		&program)) {
+	if (!accel_runtime_lookup_program(env,
+					  binding,
+					  program_id,
+					  &prepared,
+					  &program)) {
 		return false;
 	}
 
@@ -623,11 +589,13 @@ accel_runtime_begin_claimed(
 		rt_out_of_memory(env);
 		return false;
 	}
+
 	if (!accel_context_retain(binding->context)) {
 		noct_free(session);
 		rt_error(env, N_TR("Accelerator context reference limit reached."));
 		return false;
 	}
+
 	*created_session = session;
 
 	session->magic = ACCEL_RUNTIME_SESSION_MAGIC;
@@ -646,54 +614,47 @@ accel_runtime_begin_claimed(
 	/* Converts all Noct inputs into runtime-owned plain memory. */
 	if (!accel_runtime_allocate_metadata(env, program, session))
 		return false;
-	if (!accel_runtime_read_metadata(
-		env,
-		args,
-		element,
-		program,
-		session)) {
+	if (!accel_runtime_read_metadata(env,
+					 args,
+					 element,
+					 program,
+					 session)) {
 		return false;
 	}
 
 	/* Creates backend resources and links their exact lifetime to the context. */
 	error[0] = '\0';
-	create_status = accel_runtime_create_and_link(
-		env,
-		binding,
-		prepared,
-		session,
-		error,
-		sizeof(error));
+	create_status = accel_runtime_create_and_link(env,
+						      binding,
+						      prepared,
+						      session,
+						      error,
+						      sizeof(error));
 	if (create_status == ACCEL_RUNTIME_CREATE_CHANGED) {
-		rt_error(
-			env,
-			N_TR("%s accelerator program changed during begin."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("%s accelerator program changed during begin."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
+
 	if (create_status == ACCEL_RUNTIME_CREATE_LIMIT) {
-		accel_runtime_backend_error(
-			env,
-			binding->ops.backend_display_name,
-			N_TR("rejected a dispatch range"),
-			error);
+		accel_runtime_backend_error(env,
+					    binding->ops.backend_display_name,
+					    N_TR("rejected a dispatch range"),
+					    error);
 		return false;
 	}
+
 	if (create_status == ACCEL_RUNTIME_CREATE_BACKEND) {
-		accel_runtime_backend_error(
-			env,
-			binding->ops.backend_display_name,
-			N_TR("failed to create an execution"),
-			error);
+		accel_runtime_backend_error(env,
+					    binding->ops.backend_display_name,
+					    N_TR("failed to create an execution"),
+					    error);
 		return false;
 	}
 
 	/* Transfers session ownership to the returned private dictionary. */
-	if (!accel_runtime_install_session(
-		env,
-		session,
-		returned,
-		installed)) {
+	if (!accel_runtime_install_session(env, session, returned, installed)) {
 		return false;
 	}
 
@@ -732,11 +693,7 @@ accel_runtime_dispatch_work(
 		return false;
 	}
 
-	success = accel_runtime_dispatch_claimed(
-		env,
-		binding,
-		session,
-		(uint32_t)kernel_index);
+	success = accel_runtime_dispatch_claimed(env, binding, session, (uint32_t)kernel_index);
 	accel_context_end_operation(binding->context);
 
 	return success;
@@ -778,10 +735,9 @@ accel_runtime_dispatch_claimed(
 	    kernel_index >= session->kernel_count) {
 		accel_context_state_unlock(binding->context);
 		noct_leave_blocking(env);
-		rt_error(
-			env,
-			N_TR("Invalid or out-of-order %s accelerator dispatch."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("Invalid or out-of-order %s accelerator dispatch."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
 
@@ -795,13 +751,12 @@ accel_runtime_dispatch_claimed(
 	/* Performs backend serialization without holding the context state mutex. */
 	backend_success = true;
 	if (active) {
-		backend_success = session->ops.dispatch_execution(
-			execution,
-			kernel_index,
-			start,
-			trip,
-			error,
-			sizeof(error));
+		backend_success = session->ops.dispatch_execution(execution,
+								  kernel_index,
+								  start,
+								  trip,
+								  error,
+								  sizeof(error));
 		error[sizeof(error) - 1] = '\0';
 	}
 
@@ -816,10 +771,9 @@ accel_runtime_dispatch_claimed(
 	    session->execution != execution) {
 		accel_context_state_unlock(binding->context);
 		noct_leave_blocking(env);
-		rt_error(
-			env,
-			N_TR("%s accelerator session changed during dispatch."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("%s accelerator session changed during dispatch."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
 
@@ -830,11 +784,10 @@ accel_runtime_dispatch_claimed(
 		if (failed_execution != NULL)
 			session->ops.destroy_execution(failed_execution);
 		noct_leave_blocking(env);
-		accel_runtime_backend_error(
-			env,
-			binding->ops.backend_display_name,
-			N_TR("failed to dispatch a kernel"),
-			error);
+		accel_runtime_backend_error(env,
+					    binding->ops.backend_display_name,
+					    N_TR("failed to dispatch a kernel"),
+					    error);
 		return false;
 	}
 
@@ -874,12 +827,11 @@ accel_runtime_finish_work(
 		return false;
 	}
 
-	success = accel_runtime_finish_claimed(
-		env,
-		binding,
-		session,
-		args,
-		element);
+	success = accel_runtime_finish_claimed(env,
+					       binding,
+					       session,
+					       args,
+					       element);
 	accel_context_end_operation(binding->context);
 
 	return success;
@@ -920,10 +872,9 @@ accel_runtime_finish_claimed(
 	    session->next_kernel != session->kernel_count) {
 		accel_context_state_unlock(binding->context);
 		noct_leave_blocking(env);
-		rt_error(
-			env,
-			N_TR("Invalid or incomplete %s accelerator finish."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("Invalid or incomplete %s accelerator finish."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
 
@@ -932,14 +883,13 @@ accel_runtime_finish_claimed(
 	accel_context_state_unlock(binding->context);
 
 	/* Submits and waits without holding the context state mutex. */
-	backend_success = session->ops.finish_execution(
-		execution,
-		session->result_word_count,
-		session->result_word,
-		session->buffer_count,
-		session->buffer,
-		error,
-		sizeof(error));
+	backend_success = session->ops.finish_execution(execution,
+							session->result_word_count,
+							session->result_word,
+							session->buffer_count,
+							session->buffer,
+							error,
+							sizeof(error));
 	error[sizeof(error) - 1] = '\0';
 
 	/* Reacquires state ownership and verifies the claimed session. */
@@ -952,10 +902,9 @@ accel_runtime_finish_claimed(
 	    session->execution != execution) {
 		accel_context_state_unlock(binding->context);
 		noct_leave_blocking(env);
-		rt_error(
-			env,
-			N_TR("%s accelerator session changed during finish."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("%s accelerator session changed during finish."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
 
@@ -966,11 +915,10 @@ accel_runtime_finish_claimed(
 		if (finished_execution != NULL)
 			session->ops.destroy_execution(finished_execution);
 		noct_leave_blocking(env);
-		accel_runtime_backend_error(
-			env,
-			binding->ops.backend_display_name,
-			N_TR("failed to finish an execution"),
-			error);
+		accel_runtime_backend_error(env,
+					    binding->ops.backend_display_name,
+					    N_TR("failed to finish an execution"),
+					    error);
 		return false;
 	}
 
@@ -991,6 +939,7 @@ accel_runtime_finish_claimed(
 		} else {
 			finished_execution = NULL;
 		}
+
 		accel_context_state_unlock(binding->context);
 		if (finished_execution != NULL)
 			session->ops.destroy_execution(finished_execution);
@@ -1009,10 +958,9 @@ accel_runtime_finish_claimed(
 	    session->execution != execution) {
 		accel_context_state_unlock(binding->context);
 		noct_leave_blocking(env);
-		rt_error(
-			env,
-			N_TR("%s accelerator session changed while publishing results."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("%s accelerator session changed while publishing results."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
 
@@ -1059,11 +1007,7 @@ accel_runtime_current_binding(
 	memset(&package, 0, sizeof(package));
 	if (!rt_get_global(env, "__Accel", &package))
 		return false;
-	if (!rt_get_dict_native_pointer(
-		env,
-		&package,
-		&native_pointer,
-		&native_finalizer)) {
+	if (!rt_get_dict_native_pointer(env, &package, &native_pointer, &native_finalizer)) {
 		return false;
 	}
 
@@ -1114,30 +1058,28 @@ accel_runtime_lookup_program(
 	entry = NULL;
 	entry_program = NULL;
 	if (attached) {
-		entry = accel_context_lookup_program_locked(
-			binding->context,
-			program_id);
+		entry = accel_context_lookup_program_locked(binding->context, program_id);
 		if (entry != NULL && entry->payload != NULL)
 			entry_program = binding->ops.get_program(entry);
 	}
+
 	accel_context_state_unlock(binding->context);
 	noct_leave_blocking(env);
 
 	/* Publishes precise lookup failures after returning to the mutator. */
 	if (!attached) {
-		rt_error(
-			env,
-			N_TR("%s accelerator context is detached."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("%s accelerator context is detached."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
+
 	if (entry == NULL ||
 	    entry->payload == NULL ||
 	    entry_program == NULL) {
-		rt_error(
-			env,
-			N_TR("%s accelerator program is not published."),
-			binding->ops.backend_display_name);
+		rt_error(env,
+			 N_TR("%s accelerator program is not published."),
+			 binding->ops.backend_display_name);
 		return false;
 	}
 
@@ -1165,14 +1107,14 @@ accel_runtime_allocate_metadata(
 		rt_error(env, N_TR("Accelerator scalar metadata is too large."));
 		return false;
 	}
+
 	scalar_word_count = program->scalar_count + program->kernel_count * 2;
 	session->scalar_word_count = scalar_word_count;
 
 	/* Allocates signed scalar values used by checked size expressions. */
 	if (program->scalar_count != 0) {
-		session->scalar_value = noct_calloc(
-			program->scalar_count,
-			sizeof(*session->scalar_value));
+		session->scalar_value = noct_calloc(program->scalar_count,
+						    sizeof(*session->scalar_value));
 		if (session->scalar_value == NULL) {
 			rt_out_of_memory(env);
 			return false;
@@ -1181,9 +1123,8 @@ accel_runtime_allocate_metadata(
 
 	/* Allocates raw scalar and per-kernel dispatch words. */
 	if (scalar_word_count != 0) {
-		session->scalar_word = noct_calloc(
-			scalar_word_count,
-			sizeof(*session->scalar_word));
+		session->scalar_word = noct_calloc(scalar_word_count,
+						   sizeof(*session->scalar_word));
 		if (session->scalar_word == NULL) {
 			rt_out_of_memory(env);
 			return false;
@@ -1197,45 +1138,41 @@ accel_runtime_allocate_metadata(
 			return false;
 		}
 
-		session->result = noct_calloc(
-			program->scalar_result_count,
-			sizeof(*session->result));
+		session->result = noct_calloc(program->scalar_result_count,
+					      sizeof(*session->result));
 		if (session->result == NULL) {
 			rt_out_of_memory(env);
 			return false;
 		}
 
-		session->result_word = noct_calloc(
-			program->scalar_result_count,
-			sizeof(*session->result_word));
+		session->result_word = noct_calloc(program->scalar_result_count,
+						   sizeof(*session->result_word));
 		if (session->result_word == NULL) {
 			rt_out_of_memory(env);
 			return false;
 		}
 	}
+
 	session->result_word_count = program->scalar_result_count;
 
 	/* Allocates every checked kernel dispatch table. */
 	if (program->kernel_count != 0) {
-		session->kernel_start = noct_calloc(
-			program->kernel_count,
-			sizeof(*session->kernel_start));
+		session->kernel_start = noct_calloc(program->kernel_count,
+						    sizeof(*session->kernel_start));
 		if (session->kernel_start == NULL) {
 			rt_out_of_memory(env);
 			return false;
 		}
 
-		session->kernel_trip = noct_calloc(
-			program->kernel_count,
-			sizeof(*session->kernel_trip));
+		session->kernel_trip = noct_calloc(program->kernel_count,
+						   sizeof(*session->kernel_trip));
 		if (session->kernel_trip == NULL) {
 			rt_out_of_memory(env);
 			return false;
 		}
 
-		session->kernel_active = noct_calloc(
-			program->kernel_count,
-			sizeof(*session->kernel_active));
+		session->kernel_active = noct_calloc(program->kernel_count,
+						     sizeof(*session->kernel_active));
 		if (session->kernel_active == NULL) {
 			rt_out_of_memory(env);
 			return false;
@@ -1244,9 +1181,7 @@ accel_runtime_allocate_metadata(
 
 	/* Allocates one runtime-owned transfer descriptor per buffer. */
 	if (program->buffer_count != 0) {
-		session->buffer = noct_calloc(
-			program->buffer_count,
-			sizeof(*session->buffer));
+		session->buffer = noct_calloc(program->buffer_count, sizeof(*session->buffer));
 		if (session->buffer == NULL) {
 			rt_out_of_memory(env);
 			return false;
@@ -1274,24 +1209,22 @@ accel_runtime_read_metadata(
 		return false;
 
 	/* Converts scalars before evaluating all dependent size expressions. */
-	if (!accel_runtime_read_scalars(
-		env,
-		args,
-		element,
-		args_size,
-		program,
-		session)) {
+	if (!accel_runtime_read_scalars(env,
+					args,
+					element,
+					args_size,
+					program,
+					session)) {
 		return false;
 	}
 
 	/* Validates every rewritten scalar-result identity and output slot. */
-	if (!accel_runtime_read_results(
-		env,
-		args,
-		element,
-		args_size,
-		program,
-		session)) {
+	if (!accel_runtime_read_results(env,
+					args,
+					element,
+					args_size,
+					program,
+					session)) {
 		return false;
 	}
 
@@ -1304,13 +1237,12 @@ accel_runtime_read_metadata(
 		return false;
 
 	/* Validates Packed arguments and snapshots every active host buffer. */
-	if (!accel_runtime_read_buffers(
-		env,
-		args,
-		element,
-		args_size,
-		program,
-		session)) {
+	if (!accel_runtime_read_buffers(env,
+					args,
+					element,
+					args_size,
+					program,
+					session)) {
 		return false;
 	}
 
@@ -1340,6 +1272,7 @@ accel_runtime_validate_argument_count(
 		rt_error(env, N_TR("Accelerator argument count is too large."));
 		return false;
 	}
+
 	expected_count += program->scalar_result_count;
 
 	/* Rejects stale rewrites, including fake device-local placeholders. */
@@ -1376,11 +1309,8 @@ accel_runtime_read_scalars(
 			rt_error(env, N_TR("Accelerator scalar argument is missing."));
 			return false;
 		}
-		if (!noct_get_array_elem(
-			env,
-			args,
-			binding->args_slot,
-			element)) {
+
+		if (!noct_get_array_elem(env, args, binding->args_slot, element)) {
 			return false;
 		}
 
@@ -1451,13 +1381,11 @@ accel_runtime_read_results(
 			rt_error(env, N_TR("Accelerator scalar result argument is missing."));
 			return false;
 		}
-		if (!noct_get_array_elem(
-			env,
-			args,
-			result->args_slot,
-			element)) {
+
+		if (!noct_get_array_elem(env, args, result->args_slot, element)) {
 			return false;
 		}
+
 		if (!noct_get_int(env, element, &identity))
 			return false;
 		if ((uint32_t)(int32_t)identity != result->identity_bits) {
@@ -1508,23 +1436,25 @@ accel_runtime_read_device_extents(
 		}
 
 		/* Evaluates the removed Packed constructor's extent in source order. */
-		if (!accel_program_evaluate_size(
-			program,
-			binding->extent_expression,
-			program->scalar_count,
-			session->scalar_value,
-			&extent)) {
+		if (!accel_program_evaluate_size(program,
+						 binding->extent_expression,
+						 program->scalar_count,
+						 session->scalar_value,
+						 &extent)) {
 			rt_error(env, N_TR("Accelerator device buffer size overflowed."));
 			return false;
 		}
+
 		if (extent <= 0) {
 			rt_error(env, N_TR("Accelerator device buffer size is not positive."));
 			return false;
 		}
+
 		if ((uint64_t)extent > (uint64_t)((size_t)-1)) {
 			rt_error(env, N_TR("Accelerator device buffer size is too large."));
 			return false;
 		}
+
 		if (binding->element_width == 0 ||
 		    (size_t)extent > (size_t)-1 / binding->element_width) {
 			rt_error(env, N_TR("Accelerator device buffer size is too large."));
@@ -1557,23 +1487,21 @@ accel_runtime_evaluate_kernels(
 		kernel = &program->kernel[i];
 
 		/* Evaluates the signed source loop start with overflow checks. */
-		if (!accel_program_evaluate_size(
-			program,
-			kernel->start_expression,
-			program->scalar_count,
-			session->scalar_value,
-			&start)) {
+		if (!accel_program_evaluate_size(program,
+						 kernel->start_expression,
+						 program->scalar_count,
+						 session->scalar_value,
+						 &start)) {
 			rt_error(env, N_TR("Accelerator loop start overflowed."));
 			return false;
 		}
 
 		/* Evaluates the nonnegative trip count with overflow checks. */
-		if (!accel_program_evaluate_size(
-			program,
-			kernel->trip_expression,
-			program->scalar_count,
-			session->scalar_value,
-			&trip)) {
+		if (!accel_program_evaluate_size(program,
+						 kernel->trip_expression,
+						 program->scalar_count,
+						 session->scalar_value,
+						 &trip)) {
 			rt_error(env, N_TR("Accelerator trip count overflowed."));
 			return false;
 		}
@@ -1637,6 +1565,7 @@ accel_runtime_read_buffers(
 				rt_error(env, N_TR("Invalid accelerator device-local transfer."));
 				return false;
 			}
+
 			continue;
 		}
 
@@ -1649,21 +1578,18 @@ accel_runtime_read_buffers(
 			rt_error(env, N_TR("Accelerator Packed argument is missing."));
 			return false;
 		}
-		if (!noct_get_array_elem(
-			env,
-			args,
-			binding->args_slot,
-			element)) {
+
+		if (!noct_get_array_elem(env, args, binding->args_slot, element)) {
 			return false;
 		}
+
 		if (!noct_get_packed_type(env, element, &packed_type))
 			return false;
 		if (packed_type != binding->element_kind) {
-			rt_error(
-				env,
-				N_TR("Accelerator Packed element type does not match."));
+			rt_error(env, N_TR("Accelerator Packed element type does not match."));
 			return false;
 		}
+
 		if (!noct_get_packed_size(env, element, &element_count))
 			return false;
 
@@ -1673,6 +1599,7 @@ accel_runtime_read_buffers(
 			rt_error(env, N_TR("Accelerator buffer size overflowed."));
 			return false;
 		}
+
 		byte_count = element_count * binding->element_width;
 		buffer->element_count = element_count;
 		buffer->byte_count = byte_count;
@@ -1744,6 +1671,7 @@ accel_runtime_plan_buffer(
 				rt_error(env, N_TR("Accelerator device buffer is read before definition."));
 				return false;
 			}
+
 			buffer->upload = true;
 		}
 
@@ -1754,30 +1682,31 @@ accel_runtime_plan_buffer(
 			    !device_defined) {
 				buffer->upload = true;
 			}
+
 			if (binding->origin != ACCEL_BUFFER_LOCAL_DEVICE)
 				buffer->download = true;
 			device_defined = true;
 		}
 
 		/* Evaluates and validates this kernel's exact element interval. */
-		if (!accel_program_evaluate_size(
-			program,
-			binding->kernel_required_first_expression[i],
-			program->scalar_count,
-			session->scalar_value,
-			&first)) {
+		if (!accel_program_evaluate_size(program,
+						 binding->kernel_required_first_expression[i],
+						 program->scalar_count,
+						 session->scalar_value,
+						 &first)) {
 			rt_error(env, N_TR("Accelerator buffer range overflowed."));
 			return false;
 		}
-		if (!accel_program_evaluate_size(
-			program,
-			binding->kernel_required_end_expression[i],
-			program->scalar_count,
-			session->scalar_value,
-			&end)) {
+
+		if (!accel_program_evaluate_size(program,
+						 binding->kernel_required_end_expression[i],
+						 program->scalar_count,
+						 session->scalar_value,
+						 &end)) {
 			rt_error(env, N_TR("Accelerator buffer range overflowed."));
 			return false;
 		}
+
 		if (first < 0 ||
 		    end < first ||
 		    (uint64_t)end > buffer->element_count) {
@@ -1828,9 +1757,7 @@ accel_runtime_create_and_link(
 	/* Claims a live creating session and a stable backend-state pointer. */
 	noct_enter_blocking(env);
 	accel_context_state_lock(binding->context);
-	current = accel_context_lookup_program_locked(
-		binding->context,
-		session->program_id);
+	current = accel_context_lookup_program_locked(binding->context, session->program_id);
 	if (!accel_context_is_attached_locked(binding->context) ||
 	    current != prepared) {
 		accel_context_state_unlock(binding->context);
@@ -1849,26 +1776,25 @@ accel_runtime_create_and_link(
 				continue;
 
 			error[0] = '\0';
-			valid = binding->ops.validate_dispatch_limit(
-				backend_state,
-				prepared,
-				i,
-				session->kernel_start[i],
-				session->kernel_trip[i],
-				error,
-				error_size);
+			valid = binding->ops.validate_dispatch_limit(backend_state,
+								     prepared,
+								     i,
+								     session->kernel_start[i],
+								     session->kernel_trip[i],
+								     error,
+								     error_size);
 			error[error_size - 1] = '\0';
 			if (!valid) {
 				accel_context_state_lock(binding->context);
 				if (session->context == binding->context &&
 				    session->live.linked &&
 				    session->state == ACCEL_RUNTIME_CREATING) {
-					accel_context_unlink_session_locked(
-						binding->context,
-						&session->live);
+					accel_context_unlink_session_locked(binding->context,
+									    &session->live);
 					session->state = ACCEL_RUNTIME_FAILED;
 					session->context = NULL;
 				}
+
 				accel_context_state_unlock(binding->context);
 				noct_leave_blocking(env);
 				return ACCEL_RUNTIME_CREATE_LIMIT;
@@ -1879,18 +1805,17 @@ accel_runtime_create_and_link(
 	/* Creates an execution using only immutable plans and plain snapshots. */
 	error[0] = '\0';
 	execution = NULL;
-	created = binding->ops.create_execution(
-		backend_state,
-		prepared,
-		session->scalar_word_count,
-		session->scalar_word,
-		session->result_word_count,
-		session->result_word,
-		session->buffer_count,
-		session->buffer,
-		&execution,
-		error,
-		error_size);
+	created = binding->ops.create_execution(backend_state,
+						prepared,
+						session->scalar_word_count,
+						session->scalar_word,
+						session->result_word_count,
+						session->result_word,
+						session->buffer_count,
+						session->buffer,
+						&execution,
+						error,
+						error_size);
 	error[error_size - 1] = '\0';
 
 	/* Reclaims an incomplete execution without holding the state mutex. */
@@ -1902,12 +1827,11 @@ accel_runtime_create_and_link(
 		if (session->context == binding->context &&
 		    session->live.linked &&
 		    session->state == ACCEL_RUNTIME_CREATING) {
-			accel_context_unlink_session_locked(
-				binding->context,
-				&session->live);
+			accel_context_unlink_session_locked(binding->context, &session->live);
 			session->state = ACCEL_RUNTIME_FAILED;
 			session->context = NULL;
 		}
+
 		accel_context_state_unlock(binding->context);
 		noct_leave_blocking(env);
 		return ACCEL_RUNTIME_CREATE_BACKEND;
@@ -1915,9 +1839,7 @@ accel_runtime_create_and_link(
 
 	/* Revalidates the creation claim before publishing backend ownership. */
 	accel_context_state_lock(binding->context);
-	current = accel_context_lookup_program_locked(
-		binding->context,
-		session->program_id);
+	current = accel_context_lookup_program_locked(binding->context, session->program_id);
 	unchanged = accel_context_is_attached_locked(binding->context) &&
 		session->context == binding->context &&
 		session->live.linked &&
@@ -1927,12 +1849,11 @@ accel_runtime_create_and_link(
 		if (session->context == binding->context &&
 		    session->live.linked &&
 		    session->state == ACCEL_RUNTIME_CREATING) {
-			accel_context_unlink_session_locked(
-				binding->context,
-				&session->live);
+			accel_context_unlink_session_locked(binding->context, &session->live);
 			session->state = ACCEL_RUNTIME_FAILED;
 			session->context = NULL;
 		}
+
 		accel_context_state_unlock(binding->context);
 		binding->ops.destroy_execution(execution);
 		noct_leave_blocking(env);
@@ -1962,13 +1883,10 @@ accel_runtime_install_session(
 	/* Creates the opaque native dictionary returned to rewritten HIR. */
 	if (!rt_make_empty_dict(env, returned))
 		return false;
-	if (!rt_set_dict_native_pointer(
-		env,
-		returned,
-		session,
-		accel_runtime_session_finalizer)) {
+	if (!rt_set_dict_native_pointer(env, returned, session, accel_runtime_session_finalizer)) {
 		return false;
 	}
+
 	*installed = true;
 
 	/* Publishes the dictionary while preserving finalizer ownership on failure. */
@@ -1998,11 +1916,7 @@ accel_runtime_get_session_argument(
 	/* Reads the native owner only from a validated dictionary argument. */
 	if (!noct_get_arg_check_dict(env, 0, value))
 		return false;
-	if (!rt_get_dict_native_pointer(
-		env,
-		value,
-		&native_pointer,
-		&native_finalizer)) {
+	if (!rt_get_dict_native_pointer(env, value, &native_pointer, &native_finalizer)) {
 		return false;
 	}
 
@@ -2056,19 +1970,18 @@ accel_runtime_copy_results(
 			rt_error(env, N_TR("Accelerator output argument is missing."));
 			return false;
 		}
-		if (!noct_get_array_elem(
-			env,
-			args,
-			buffer->args_slot,
-			element)) {
+
+		if (!noct_get_array_elem(env, args, buffer->args_slot, element)) {
 			return false;
 		}
+
 		if (!noct_get_packed_type(env, element, &packed_type))
 			return false;
 		if (packed_type != buffer->element_kind) {
 			rt_error(env, N_TR("Accelerator output type changed."));
 			return false;
 		}
+
 		if (!noct_get_packed_size(env, element, &element_count))
 			return false;
 		if (element_count != buffer->element_count) {
@@ -2094,34 +2007,28 @@ accel_runtime_copy_results(
 			rt_error(env, N_TR("Accelerator scalar result argument is missing."));
 			return false;
 		}
-		if (!noct_get_array_elem(
-			env,
-			args,
-			session->result[i].args_slot,
-			&previous_result[i])) {
+
+		if (!noct_get_array_elem(env,
+					 args,
+					 session->result[i].args_slot,
+					 &previous_result[i])) {
 			return false;
 		}
+
 		if (!noct_get_int(env, &previous_result[i], &result_value))
 			return false;
 
 		/* Preflights array mutability with an observably identical write. */
-		if (!noct_set_array_elem(
-			env,
-			args,
-			session->result[i].args_slot,
-			&previous_result[i])) {
+		if (!noct_set_array_elem(env,
+					 args,
+					 session->result[i].args_slot,
+					 &previous_result[i])) {
 			return false;
 		}
 
 		/* Converts the raw GPU word through its exact signed representation. */
-		memcpy(
-			&signed_result,
-			&session->result_word[i],
-			sizeof(signed_result));
-		if (!noct_make_int(
-			env,
-			&published_result[i],
-			(int)signed_result)) {
+		memcpy(&signed_result, &session->result_word[i], sizeof(signed_result));
+		if (!noct_make_int(env, &published_result[i], (int)signed_result)) {
 			return false;
 		}
 	}
@@ -2133,13 +2040,10 @@ accel_runtime_copy_results(
 			continue;
 
 		/* Reacquires each movable destination only for its immediate copy. */
-		if (!noct_get_array_elem(
-			env,
-			args,
-			buffer->args_slot,
-			element)) {
+		if (!noct_get_array_elem(env, args, buffer->args_slot, element)) {
 			return false;
 		}
+
 		if (!noct_get_packed_pointer(env, element, &pointer))
 			return false;
 		memcpy(pointer, buffer->snapshot, buffer->byte_count);
@@ -2150,21 +2054,20 @@ accel_runtime_copy_results(
 		if (!session->result[i].cpu_publication)
 			continue;
 
-		if (!noct_set_array_elem(
-			env,
-			args,
-			session->result[i].args_slot,
-			&published_result[i])) {
+		if (!noct_set_array_elem(env,
+					 args,
+					 session->result[i].args_slot,
+					 &published_result[i])) {
 			/* Restores earlier scalar slots when an unexpected write fails. */
 			for (j = 0; j < i; j++) {
 				if (!session->result[j].cpu_publication)
 					continue;
-				(void)noct_set_array_elem(
-					env,
-					args,
-					session->result[j].args_slot,
-					&previous_result[j]);
+				(void)noct_set_array_elem(env,
+							  args,
+							  session->result[j].args_slot,
+							  &previous_result[j]);
 			}
+
 			return false;
 		}
 	}
@@ -2187,21 +2090,16 @@ accel_runtime_backend_error(
 
 	/* Preserves a backend diagnostic when it supplied one. */
 	if (error[0] != '\0') {
-		rt_error(
-			env,
-			N_TR("%s accelerator %s: %s"),
-			backend_name,
-			operation,
-			error);
+		rt_error(env,
+			 N_TR("%s accelerator %s: %s"),
+			 backend_name,
+			 operation,
+			 error);
 		return;
 	}
 
 	/* Supplies a deterministic fallback for empty backend diagnostics. */
-	rt_error(
-		env,
-		N_TR("%s accelerator %s."),
-		backend_name,
-		operation);
+	rt_error(env, N_TR("%s accelerator %s."), backend_name, operation);
 }
 
 /* Pin an ordered group of GC-visible local values. */
@@ -2220,12 +2118,10 @@ accel_runtime_pin_values(
 	/* Pins values in declaration order. */
 	while (*pinned_count < value_count) {
 		if (!rt_pin_local(env, value[*pinned_count])) {
-			(void)accel_runtime_unpin_values(
-				env,
-				value,
-				pinned_count);
+			(void)accel_runtime_unpin_values(env, value, pinned_count);
 			return false;
 		}
+
 		(*pinned_count)++;
 	}
 
@@ -2253,6 +2149,7 @@ accel_runtime_unpin_values(
 			success = false;
 			break;
 		}
+
 		(*pinned_count)--;
 	}
 
@@ -2287,6 +2184,7 @@ accel_runtime_discard_session(
 			session->state = ACCEL_RUNTIME_FAILED;
 			session->context = NULL;
 		}
+
 		accel_context_state_unlock(context);
 		if (execution != NULL)
 			session->ops.destroy_execution(execution);
@@ -2308,10 +2206,9 @@ accel_runtime_fail_session_locked(
 	assert(session->context != NULL);
 
 	if (session->live.linked) {
-		accel_context_unlink_session_locked(
-			session->context,
-			&session->live);
+		accel_context_unlink_session_locked(session->context, &session->live);
 	}
+
 	execution = session->execution;
 	session->execution = NULL;
 	session->prepared = NULL;
@@ -2367,10 +2264,9 @@ accel_runtime_session_finalizer(
 	execution = NULL;
 	cleanup_claimed = false;
 	if (context != NULL) {
-		cleanup_claimed = accel_context_begin_session_cleanup(
-			context,
-			&session->live);
+		cleanup_claimed = accel_context_begin_session_cleanup(context, &session->live);
 	}
+
 	if (cleanup_claimed) {
 		accel_context_state_lock(context);
 		if (session->context == context && session->live.linked) {
@@ -2381,6 +2277,7 @@ accel_runtime_session_finalizer(
 			session->state = ACCEL_RUNTIME_ORPHANED;
 			session->context = NULL;
 		}
+
 		accel_context_state_unlock(context);
 	}
 

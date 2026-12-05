@@ -52,13 +52,12 @@ noct_register_api_console(
 		return false;
 
 	/* Registers the native Console.print function. */
-	if (!noct_register_cfunc(
-		env,
-		"Console.print",
-		1,
-		console_print_param,
-		cfunc_Console_print,
-		NULL)) {
+	if (!noct_register_cfunc(env,
+				 "Console.print",
+				 1,
+				 console_print_param,
+				 cfunc_Console_print,
+				 NULL)) {
 		return false;
 	}
 
@@ -67,11 +66,7 @@ noct_register_api_console(
 		return false;
 
 	/* Publishes the function in the Console dictionary. */
-	if (!noct_set_dict_elem_cstr(
-		env,
-		&dict,
-		"print",
-		&funcval)) {
+	if (!noct_set_dict_elem_cstr(env, &dict, "print", &funcval)) {
 		return false;
 	}
 
@@ -102,12 +97,7 @@ cfunc_Console_print(
 
 	/* Serializes the value through the existing best-effort path. */
 	memset(buf, 0, sizeof(buf));
-	(void)serialize_printer(
-		env,
-		buf,
-		sizeof(buf),
-		&value,
-		false);
+	(void)serialize_printer(env, buf, sizeof(buf), &value, false);
 
 	/* Writes the serialized value and its trailing newline. */
 	(void)console_wide_printf("%s\n", buf);
@@ -216,12 +206,7 @@ serialize_printer(
 				return false;
 
 			/* Serializes the nested array element. */
-			if (!serialize_printer(
-				env,
-				buf,
-				size,
-				&elem,
-				true)) {
+			if (!serialize_printer(env, buf, size, &elem, true)) {
 				return false;
 			}
 
@@ -245,12 +230,7 @@ serialize_printer(
 		/* Serializes every dictionary entry in storage order. */
 		for (i = 0; i < item_count; i++) {
 			/* Reads the next dictionary key and value. */
-			if (!noct_get_dict_by_index(
-				env,
-				value,
-				i,
-				&key,
-				&dict_value)) {
+			if (!noct_get_dict_by_index(env, value, i, &key, &dict_value)) {
 				return false;
 			}
 
@@ -263,12 +243,7 @@ serialize_printer(
 			strncat(buf, ": ", size - strlen(buf) - 1);
 
 			/* Serializes the value through the existing best-effort path. */
-			(void)serialize_printer(
-				env,
-				buf,
-				size,
-				&dict_value,
-				true);
+			(void)serialize_printer(env, buf, size, &dict_value, true);
 
 			/* Separates this entry from the next entry. */
 			if (i != item_count - 1) {
@@ -323,25 +298,19 @@ console_wide_printf(
 #else
 	/* Converts the UTF-8 message into the fixed Windows console buffer. */
 	memset(wide_buf, 0, sizeof(wide_buf));
-	(void)MultiByteToWideChar(
-		CP_UTF8,
-		0,
-		buf,
-		-1,
-		wide_buf,
-		(int)(sizeof(wide_buf) / sizeof(wchar_t)));
+	(void)MultiByteToWideChar(CP_UTF8,
+				  0,
+				  buf,
+				  -1,
+				  wide_buf,
+				  (int)(sizeof(wide_buf) / sizeof(wchar_t)));
 
 	/* Resolves the output console and converted character count. */
 	output = GetStdHandle(STD_OUTPUT_HANDLE);
 	wide_length = lstrlenW(wide_buf);
 
 	/* Writes the converted message through the Windows console API. */
-	(void)WriteConsoleW(
-		output,
-		wide_buf,
-		(DWORD)wide_length,
-		&written,
-		NULL);
+	(void)WriteConsoleW(output, wide_buf, (DWORD)wide_length, &written, NULL);
 
 	/* Reports the formatter's UTF-8 byte count. */
 	return size;

@@ -27,12 +27,21 @@
  * helper functions with CDECL to force stack-based argument passing.
  */
 
+/*
+ * Sixteen-byte vector lane view shared by integer and float SIMD helpers.
+ */
 union rt_vlanes {
 	uint8_t b[16];
 	int32_t i[4];
 	uint32_t u[4];
 	float f[4];
 };
+
+/* Forward declarations. */
+#if defined(__WATCOMC__) || defined(NOCT_FORCE_SOFT_FMAF)
+static float noct_fmaf32_soft(float x, float y, float z);
+#endif
+static float noct_fmaf32(float x, float y, float z);
 
 /*
  * Make a string.
@@ -47,8 +56,15 @@ noct_ex_make_string_with_hash(
 	size_t len,
 	uint32_t hash)
 {
+	bool ok;
+
 	/* Be careful: calling convention may be different. */
-	return rt_make_string_with_hash(env, val, data, len, hash);
+	ok = rt_make_string_with_hash(env, val, data, len, hash);
+	if (!ok)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }
 
 /*
@@ -61,8 +77,15 @@ noct_ex_make_empty_array(
 	NoctEnv *env,
 	NoctValue *val)
 {
+	bool ok;
+
 	/* Be careful: calling convention may be different. */
-	return rt_make_empty_array(env, val);
+	ok = rt_make_empty_array(env, val);
+	if (!ok)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }
 
 /*
@@ -75,8 +98,15 @@ noct_ex_make_empty_dict(
 	NoctEnv *env,
 	NoctValue *val)
 {
+	bool ok;
+
 	/* Be careful: calling convention may be different. */
-	return rt_make_empty_dict(env, val);
+	ok = rt_make_empty_dict(env, val);
+	if (!ok)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }
 
 /*
@@ -1131,10 +1161,53 @@ noct_ex_not_helper(
 		break;
 	case NOCT_VALUE_LONG:
 		dst_val->type = NOCT_VALUE_INT;
-		dst_val->val.l = src_val->val.l == 0 ? 1 : 0;
+		dst_val->val.i = src_val->val.l == 0 ? 1 : 0;
 		break;
 	default:
 		rt_error(env, N_TR("Value is not an integer."));
+		return false;
+	}
+
+	return true;
+}
+
+/*
+ * COND helper
+ */
+NOCT_DLL
+bool
+CDECL
+noct_ex_cond_helper(
+	NoctEnv *env,
+	int dst,
+	int src)
+{
+	struct rt_value *dst_val;
+	struct rt_value *src_val;
+
+	dst_val = &env->frame->tmpvar[dst];
+	src_val = &env->frame->tmpvar[src];
+
+	/* Evaluates the numeric condition into a 0/1 integer. */
+	switch (src_val->type) {
+	case NOCT_VALUE_INT:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.i != 0 ? 1 : 0;
+		break;
+	case NOCT_VALUE_LONG:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.l != 0 ? 1 : 0;
+		break;
+	case NOCT_VALUE_FLOAT:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.f != 0.0f ? 1 : 0;
+		break;
+	case NOCT_VALUE_DOUBLE:
+		dst_val->type = NOCT_VALUE_INT;
+		dst_val->val.i = src_val->val.lf != 0.0 ? 1 : 0;
+		break;
+	default:
+		rt_error(env, N_TR("Condition is not a number."));
 		return false;
 	}
 
@@ -1826,7 +1899,9 @@ noct_ex_eq_helper(
 	return true;
 }
 
-/* NEQ helper */
+/*
+ * Executes the NEQ instruction.
+ */
 NOCT_DLL
 bool
 CDECL
@@ -2467,9 +2542,11 @@ noct_ex_thiscall_helper(
 	/* Get a receiver object. */
 	obj_val = &env->frame->tmpvar[obj];
 
-	/* name_hash is the pre-resolved callee tmpvar for the new bytecode
+	/*
+	 * name_hash is the pre-resolved callee tmpvar for the new bytecode
 	 * layout.  The legacy argument slots are retained in this C ABI so
-	 * existing AOT/JIT call sequences need only change their decoder. */
+	 * existing AOT/JIT call sequences need only change their decoder.
+	 */
 	if (env->frame->tmpvar[name_hash].type != NOCT_VALUE_FUNC) {
 		rt_error(env, N_TR("Not a function."));
 		return false;
@@ -2519,6 +2596,11 @@ noct_ex_safepoint_helper(
 
 	return true;
 }
+
+/*
+ * Opmized Code Only
+ */
+#ifdef NOCT_USE_OPTIMIZER
 
 /*
  * PBASE helper
@@ -3083,6 +3165,8 @@ noct_ex_checktype_helper(
 	bool is_matched;
 	const char *func_name;
 	const char *type_name;
+	int i;
+	float f;
 
 	val = &env->frame->tmpvar[slot];
 
@@ -3128,8 +3212,6 @@ noct_ex_checktype_helper(
 
 		/* Allow int to long widening. */
 		if (!is_return && value_type == NOCT_VALUE_LONG && val->type == NOCT_VALUE_INT) {
-			int i;
-
 			i = val->val.i;
 			val->val.l = (int64_t)i;
 			val->type = NOCT_VALUE_LONG;
@@ -3139,8 +3221,6 @@ noct_ex_checktype_helper(
 
 		/* Allow float to double widening. */
 		if (!is_return && value_type == NOCT_VALUE_DOUBLE && val->type == NOCT_VALUE_FLOAT) {
-			float f;
-
 			f = val->val.f;
 			val->val.lf = (double)f;
 			val->type = NOCT_VALUE_DOUBLE;
@@ -3215,15 +3295,25 @@ noct_ex_condition_helper(
 	struct rt_value *v;
 
 	v = &env->frame->tmpvar[slot];
+
+	/* Evaluates the numeric condition. */
 	switch (v->type) {
 	case NOCT_VALUE_INT:
-		return v->val.i != 0;
+		if (v->val.i != 0)
+			return 1;
+		return 0;
 	case NOCT_VALUE_LONG:
-		return v->val.l != 0;
+		if (v->val.l != 0)
+			return 1;
+		return 0;
 	case NOCT_VALUE_FLOAT:
-		return v->val.f != 0.0f;
+		if (v->val.f != 0.0f)
+			return 1;
+		return 0;
 	case NOCT_VALUE_DOUBLE:
-		return v->val.lf != 0.0;
+		if (v->val.lf != 0.0)
+			return 1;
+		return 0;
 	default:
 		rt_error(env, N_TR("Condition is not a number."));
 		return -1;
@@ -3398,8 +3488,11 @@ noct_ex_ishl_helper(
 	int src1,
 	int src2)
 {
-	struct rt_value *d = &env->frame->tmpvar[dst];
-	uint32_t a = (uint32_t)env->frame->tmpvar[src1].val.i;
+	struct rt_value *d;
+	uint32_t a;
+
+	d = &env->frame->tmpvar[dst];
+	a = (uint32_t)env->frame->tmpvar[src1].val.i;
 
 	d->val.i = (int32_t)(a << ((uint32_t)src2 & 31));
 	d->type = NOCT_VALUE_INT;
@@ -3418,8 +3511,11 @@ noct_ex_ishr_helper(
 	int src1,
 	int src2)
 {
-	struct rt_value *d = &env->frame->tmpvar[dst];
-	uint32_t a = (uint32_t)env->frame->tmpvar[src1].val.i;
+	struct rt_value *d;
+	uint32_t a;
+
+	d = &env->frame->tmpvar[dst];
+	a = (uint32_t)env->frame->tmpvar[src1].val.i;
 
 	/* LOGICAL shift: matches noct_ex_shr_helper's int semantics. */
 	d->val.i = (int32_t)(a >> ((uint32_t)src2 & 31));
@@ -3439,9 +3535,13 @@ noct_ex_idiv_helper(
 	int src1,
 	int src2)
 {
-	struct rt_value *d = &env->frame->tmpvar[dst];
-	int32_t a = (int32_t)env->frame->tmpvar[src1].val.i;
-	int32_t b = (int32_t)env->frame->tmpvar[src2].val.i;
+	struct rt_value *d;
+	int32_t a;
+	int32_t b;
+
+	d = &env->frame->tmpvar[dst];
+	a = (int32_t)env->frame->tmpvar[src1].val.i;
+	b = (int32_t)env->frame->tmpvar[src2].val.i;
 
 	/* Check for zero division. */
 	if (b == 0) {
@@ -3476,9 +3576,13 @@ noct_ex_imod_helper(
 	int src1,
 	int src2)
 {
-	struct rt_value *d = &env->frame->tmpvar[dst];
-	int32_t a = (int32_t)env->frame->tmpvar[src1].val.i;
-	int32_t b = (int32_t)env->frame->tmpvar[src2].val.i;
+	struct rt_value *d;
+	int32_t a;
+	int32_t b;
+
+	d = &env->frame->tmpvar[dst];
+	a = (int32_t)env->frame->tmpvar[src1].val.i;
+	b = (int32_t)env->frame->tmpvar[src2].val.i;
 
 	if (b == 0) {
 		rt_error(env, N_TR("Division by zero."));
@@ -3810,6 +3914,10 @@ noct_ex_fgte_helper(
 }
 
 /*
+ * SIMD Optimization Only
+ */
+
+/*
  * VLOADI32X4 helper
  */
 NOCT_DLL
@@ -3822,8 +3930,8 @@ noct_ex_vloadi32x4_helper(
 	int ofs)
 {
 	const char *p;
-	struct rt_value *b = &env->frame->tmpvar[base];
-	struct rt_value *o = &env->frame->tmpvar[ofs];
+	struct rt_value *b;
+	struct rt_value *o;
 
 	b = &env->frame->tmpvar[base];
 	o = &env->frame->tmpvar[ofs];
@@ -4168,7 +4276,15 @@ noct_ex_vloadf32x4_helper(
 	int base,
 	int ofs)
 {
-	return noct_ex_vloadi32x4_helper(env, vd, base, ofs);
+	bool ok;
+
+	/* Loads four 32-bit floats from a packed buffer. */
+	ok = noct_ex_vloadi32x4_helper(env, vd, base, ofs);
+	if (!ok)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }
 
 /*
@@ -4183,7 +4299,15 @@ noct_ex_vstoref32x4_helper(
 	int ofs,
 	int vs)
 {
-	return noct_ex_vstorei32x4_helper(env, base, ofs, vs);
+	bool ok;
+
+	/* Stores four 32-bit floats into a packed buffer. */
+	ok = noct_ex_vstorei32x4_helper(env, base, ofs, vs);
+	if (!ok)
+		return false;
+
+	/* Succeeded. */
+	return true;
 }
 
 /*
@@ -4437,92 +4561,6 @@ noct_ex_vori32x4i_helper(
 }
 
 /*
- * C89 fallback derived from FreeBSD msun s_fmaf.c (also used by musl).
- * Copyright (c) 2005-2011 David Schultz <das@FreeBSD.ORG>
- * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are
- * met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
- * THE POSSIBILITY OF SUCH DAMAGE.
- *
- * A binary64 value has more than twice binary32's precision. Computing in
- * double is therefore exact enough except for the binary32 halfway cases;
- * those cases are detected and the low double bit is nudged toward the exact
- * result before the final conversion. No fenv.h dependency is used because
- * OpenWatcom 1.9 does not provide it; Noct arithmetic uses the default
- * round-to-nearest-even mode.
- */
-#if defined(__WATCOMC__) || defined(NOCT_FORCE_SOFT_FMAF)
-static float
-noct_fmaf32_soft(
-	float x,
-	float y,
-	float z)
-{
-	volatile double xy;
-	volatile double result;
-	double err;
-	union {
-		double f;
-		uint64_t i;
-	} u;
-	int e;
-	int neg;
-
-	xy = (double)x * (double)y;
-	result = xy + (double)z;
-	u.f = result;
-	e = (int)((u.i >> 52) & 0x7ffu);
-	if ((u.i & (uint64_t)0x1fffffffU) != (uint64_t)0x10000000U ||
-	    e == 0x7ff ||
-	    (result - xy == (double)z && result - (double)z == xy))
-		return (float)result;
-
-	neg = (int)(u.i >> 63);
-	if (neg == ((double)z > xy))
-		err = xy - result + (double)z;
-	else
-		err = (double)z - result + xy;
-	if (neg == (err < 0.0))
-		u.i++;
-	else
-		u.i--;
-
-	return (float)u.f;
-}
-#endif
-
-static float
-noct_fmaf32(
-	float x,
-	float y,
-	float z)
-{
-#if defined(__WATCOMC__) || defined(NOCT_FORCE_SOFT_FMAF)
-	return noct_fmaf32_soft(x, y, z);
-#else
-	return fmaf(x, y, z);
-#endif
-}
-
-/*
  * VFMAF32X4 helper
  */
 NOCT_DLL
@@ -4761,6 +4799,7 @@ noct_ex_vinductf32x4_helper(
 	union rt_vlanes out;
 	float x;
 	float delta;
+	volatile float rounded;
 	int k;
 
 	s = &env->frame->tmpvar[state];
@@ -4769,8 +4808,6 @@ noct_ex_vinductf32x4_helper(
 	delta = d->val.f;
 
 	for (k = 0; k < 4; k++) {
-		volatile float rounded;
-
 		out.f[k] = x;
 		rounded = x + delta;
 		x = rounded;
@@ -4887,3 +4924,93 @@ noct_ex_vmaxs32x4_helper(
 
 	return true;
 }
+
+/*
+ * C89 fallback derived from FreeBSD msun s_fmaf.c (also used by musl).
+ * Copyright (c) 2005-2011 David Schultz <das@FreeBSD.ORG>
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+ * THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * A binary64 value has more than twice binary32's precision. Computing in
+ * double is therefore exact enough except for the binary32 halfway cases;
+ * those cases are detected and the low double bit is nudged toward the exact
+ * result before the final conversion. No fenv.h dependency is used because
+ * OpenWatcom 1.9 does not provide it; Noct arithmetic uses the default
+ * round-to-nearest-even mode.
+ */
+#if defined(__WATCOMC__) || defined(NOCT_FORCE_SOFT_FMAF)
+/* Compute software fused multiply-add for float32. */
+static float
+noct_fmaf32_soft(
+	float x,
+	float y,
+	float z)
+{
+	volatile double xy;
+	volatile double result;
+	double err;
+	union {
+		double f;
+		uint64_t i;
+	} u;
+	int e;
+	int neg;
+
+	xy = (double)x * (double)y;
+	result = xy + (double)z;
+	u.f = result;
+	e = (int)((u.i >> 52) & 0x7ffu);
+	if ((u.i & (uint64_t)0x1fffffffU) != (uint64_t)0x10000000U ||
+	    e == 0x7ff ||
+	    (result - xy == (double)z && result - (double)z == xy))
+		return (float)result;
+
+	neg = (int)(u.i >> 63);
+	if (neg == ((double)z > xy))
+		err = xy - result + (double)z;
+	else
+		err = (double)z - result + xy;
+	if (neg == (err < 0.0))
+		u.i++;
+	else
+		u.i--;
+
+	return (float)u.f;
+}
+#endif
+
+/* Compute fused multiply-add for float32. */
+static float
+noct_fmaf32(
+	float x,
+	float y,
+	float z)
+{
+#if defined(__WATCOMC__) || defined(NOCT_FORCE_SOFT_FMAF)
+	return noct_fmaf32_soft(x, y, z);
+#else
+	return fmaf(x, y, z);
+#endif
+}
+
+#endif	/* NOCT_USE_OPTIMIZER */

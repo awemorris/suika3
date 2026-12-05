@@ -100,8 +100,10 @@ struct win32_term_state {
 	int queue_len;
 	WCHAR pending_high;	/* Pending high surrogate, or 0. */
 
-	/* Ctrl+C delivered through the console ctrl handler (see
-	 * ctrl_handler below); read on the read_key thread. */
+	/*
+	 * Ctrl+C delivered through the console ctrl handler (see
+	 * ctrl_handler below); read on the read_key thread.
+	 */
 	volatile LONG ctrl_c_count;
 	HANDLE wake;		/* Signaled by the ctrl handler. */
 
@@ -281,210 +283,194 @@ register_term_functions(
 	NoctValue *function)
 {
 	/* Registers Term.open(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.open",
-		"open",
-		0,
-		term_no_param,
-		cfunc_Term_open)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.open",
+				    "open",
+				    0,
+				    term_no_param,
+				    cfunc_Term_open)) {
 		return false;
 	}
 
 	/* Registers Term.close(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.close",
-		"close",
-		0,
-		term_no_param,
-		cfunc_Term_close)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.close",
+				    "close",
+				    0,
+				    term_no_param,
+				    cfunc_Term_close)) {
 		return false;
 	}
 
 	/* Registers Term.isTTY(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.isTTY",
-		"isTTY",
-		0,
-		term_no_param,
-		cfunc_Term_isTTY)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.isTTY",
+				    "isTTY",
+				    0,
+				    term_no_param,
+				    cfunc_Term_isTTY)) {
 		return false;
 	}
 
 	/* Registers Term.size(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.size",
-		"size",
-		0,
-		term_no_param,
-		cfunc_Term_size)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.size",
+				    "size",
+				    0,
+				    term_no_param,
+				    cfunc_Term_size)) {
 		return false;
 	}
 
 	/* Registers Term.resized(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.resized",
-		"resized",
-		0,
-		term_no_param,
-		cfunc_Term_resized)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.resized",
+				    "resized",
+				    0,
+				    term_no_param,
+				    cfunc_Term_resized)) {
 		return false;
 	}
 
 	/* Registers Term.moveTo(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.moveTo",
-		"moveTo",
-		2,
-		term_move_to_param,
-		cfunc_Term_moveTo)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.moveTo",
+				    "moveTo",
+				    2,
+				    term_move_to_param,
+				    cfunc_Term_moveTo)) {
 		return false;
 	}
 
 	/* Registers Term.write(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.write",
-		"write",
-		1,
-		term_write_param,
-		cfunc_Term_write)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.write",
+				    "write",
+				    1,
+				    term_write_param,
+				    cfunc_Term_write)) {
 		return false;
 	}
 
 	/* Registers Term.clear(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.clear",
-		"clear",
-		0,
-		term_no_param,
-		cfunc_Term_clear)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.clear",
+				    "clear",
+				    0,
+				    term_no_param,
+				    cfunc_Term_clear)) {
 		return false;
 	}
 
 	/* Registers Term.clearToEol(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.clearToEol",
-		"clearToEol",
-		0,
-		term_no_param,
-		cfunc_Term_clearToEol)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.clearToEol",
+				    "clearToEol",
+				    0,
+				    term_no_param,
+				    cfunc_Term_clearToEol)) {
 		return false;
 	}
 
 	/* Registers Term.setStyle(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.setStyle",
-		"setStyle",
-		1,
-		term_style_param,
-		cfunc_Term_setStyle)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.setStyle",
+				    "setStyle",
+				    1,
+				    term_style_param,
+				    cfunc_Term_setStyle)) {
 		return false;
 	}
 
 	/* Registers Term.showCursor(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.showCursor",
-		"showCursor",
-		1,
-		term_visible_param,
-		cfunc_Term_showCursor)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.showCursor",
+				    "showCursor",
+				    1,
+				    term_visible_param,
+				    cfunc_Term_showCursor)) {
 		return false;
 	}
 
 	/* Registers Term.flush(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.flush",
-		"flush",
-		0,
-		term_no_param,
-		cfunc_Term_flush)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.flush",
+				    "flush",
+				    0,
+				    term_no_param,
+				    cfunc_Term_flush)) {
 		return false;
 	}
 
 	/* Registers Term.syncBegin(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.syncBegin",
-		"syncBegin",
-		0,
-		term_no_param,
-		cfunc_Term_syncBegin)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.syncBegin",
+				    "syncBegin",
+				    0,
+				    term_no_param,
+				    cfunc_Term_syncBegin)) {
 		return false;
 	}
 
 	/* Registers Term.syncEnd(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.syncEnd",
-		"syncEnd",
-		0,
-		term_no_param,
-		cfunc_Term_syncEnd)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.syncEnd",
+				    "syncEnd",
+				    0,
+				    term_no_param,
+				    cfunc_Term_syncEnd)) {
 		return false;
 	}
 
 	/* Registers Term.readKey(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.readKey",
-		"readKey",
-		1,
-		term_timeout_param,
-		cfunc_Term_readKey)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.readKey",
+				    "readKey",
+				    1,
+				    term_timeout_param,
+				    cfunc_Term_readKey)) {
 		return false;
 	}
 
 	/* Registers Term.pendingInput(). */
-	if (!register_term_function(
-		env,
-		term_dict,
-		function,
-		"Term.pendingInput",
-		"pendingInput",
-		0,
-		term_no_param,
-		cfunc_Term_pendingInput)) {
+	if (!register_term_function(env,
+				    term_dict,
+				    function,
+				    "Term.pendingInput",
+				    "pendingInput",
+				    0,
+				    term_no_param,
+				    cfunc_Term_pendingInput)) {
 		return false;
 	}
 
@@ -505,13 +491,7 @@ register_term_function(
 	bool (*cfunc)(NoctEnv *env))
 {
 	/* Registers the native global function. */
-	if (!noct_register_cfunc(
-		env,
-		global_name,
-		param_count,
-		param,
-		cfunc,
-		NULL)) {
+	if (!noct_register_cfunc(env, global_name, param_count, param, cfunc, NULL)) {
 		return false;
 	}
 
@@ -520,11 +500,7 @@ register_term_function(
 		return false;
 
 	/* Publishes the function in the Term dictionary. */
-	if (!noct_set_dict_elem_cstr(
-		env,
-		term_dict,
-		field_name,
-		function)) {
+	if (!noct_set_dict_elem_cstr(env, term_dict, field_name, function)) {
 		return false;
 	}
 
@@ -546,12 +522,11 @@ register_term_constants(
 	     index < sizeof(term_consts) / sizeof(term_consts[0]);
 	     index++) {
 		/* Creates the next integer dictionary element. */
-		if (!noct_set_dict_elem_make_int(
-			env,
-			term_dict,
-			term_consts[index].name,
-			temporary,
-			term_consts[index].value)) {
+		if (!noct_set_dict_elem_make_int(env,
+						 term_dict,
+						 term_consts[index].name,
+						 temporary,
+						 term_consts[index].value)) {
 			return false;
 		}
 	}
@@ -830,13 +805,7 @@ write_utf8_run(
 		return;
 
 	/* Measures the converted UTF-16 run. */
-	wide_length = MultiByteToWideChar(
-		CP_UTF8,
-		0,
-		utf8,
-		length,
-		NULL,
-		0);
+	wide_length = MultiByteToWideChar(CP_UTF8, 0, utf8, length, NULL, 0);
 
 	/* Ignores an invalid UTF-8 run. */
 	if (wide_length <= 0)
@@ -853,13 +822,7 @@ write_utf8_run(
 	}
 
 	/* Converts the UTF-8 bytes into the selected buffer. */
-	(void)MultiByteToWideChar(
-		CP_UTF8,
-		0,
-		utf8,
-		length,
-		wide,
-		wide_length);
+	(void)MultiByteToWideChar(CP_UTF8, 0, utf8, length, wide, wide_length);
 
 	/* Writes the converted console run. */
 	write_wide(wide, (DWORD)wide_length);
@@ -907,24 +870,16 @@ apply_sgr(
 		} else if (parameter == 27) {
 			term.reverse = 0;
 		} else if (parameter >= 30 && parameter <= 37) {
-			term.cur_attr = attr_with_fg(
-				term.cur_attr,
-				parameter - 30);
+			term.cur_attr = attr_with_fg(term.cur_attr, parameter - 30);
 		} else if (parameter >= 90 && parameter <= 97) {
-			term.cur_attr = attr_with_fg(
-				term.cur_attr,
-				(parameter - 90) | 8);
+			term.cur_attr = attr_with_fg(term.cur_attr, (parameter - 90) | 8);
 		} else if (parameter == 39) {
 			term.cur_attr = (WORD)((term.cur_attr & (WORD)~0x0F) |
 					       (term.base_attr & 0x0F));
 		} else if (parameter >= 40 && parameter <= 47) {
-			term.cur_attr = attr_with_bg(
-				term.cur_attr,
-				parameter - 40);
+			term.cur_attr = attr_with_bg(term.cur_attr, parameter - 40);
 		} else if (parameter >= 100 && parameter <= 107) {
-			term.cur_attr = attr_with_bg(
-				term.cur_attr,
-				(parameter - 100) | 8);
+			term.cur_attr = attr_with_bg(term.cur_attr, (parameter - 100) | 8);
 		} else if (parameter == 49) {
 			term.cur_attr = (WORD)((term.cur_attr & (WORD)~0xF0) |
 					       (term.base_attr & 0xF0));
@@ -936,13 +891,9 @@ apply_sgr(
 			if (color >= 0) {
 				/* Applies the mapped foreground or background color. */
 				if (parameter == 38) {
-					term.cur_attr = attr_with_fg(
-						term.cur_attr,
-						color);
+					term.cur_attr = attr_with_fg(term.cur_attr, color);
 				} else {
-					term.cur_attr = attr_with_bg(
-						term.cur_attr,
-						color);
+					term.cur_attr = attr_with_bg(term.cur_attr, color);
 				}
 			}
 			i += 2;
@@ -1028,12 +979,11 @@ win32_open(
 	size.Y = (SHORT)(info.srWindow.Bottom - info.srWindow.Top + 1);
 
 	/* Creates the private screen buffer used by the terminal session. */
-	term.screen = CreateConsoleScreenBuffer(
-		GENERIC_READ | GENERIC_WRITE,
-		FILE_SHARE_READ | FILE_SHARE_WRITE,
-		NULL,
-		CONSOLE_TEXTMODE_BUFFER,
-		NULL);
+	term.screen = CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE,
+						FILE_SHARE_READ | FILE_SHARE_WRITE,
+						NULL,
+						CONSOLE_TEXTMODE_BUFFER,
+						NULL);
 
 	/* Restores the saved input mode after a failed buffer creation. */
 	if (term.screen == INVALID_HANDLE_VALUE) {
@@ -1309,21 +1259,11 @@ win32_clear(
 	cells = (DWORD)info.dwSize.X * (DWORD)info.dwSize.Y;
 
 	/* Replaces every cell with a space. */
-	(void)FillConsoleOutputCharacterW(
-		term.screen,
-		L' ',
-		cells,
-		home,
-		&written);
+	(void)FillConsoleOutputCharacterW(term.screen, L' ', cells, home, &written);
 
 	/* Applies the effective attribute to every cleared cell. */
 	attr = effective_attr();
-	(void)FillConsoleOutputAttribute(
-		term.screen,
-		attr,
-		cells,
-		home,
-		&written);
+	(void)FillConsoleOutputAttribute(term.screen, attr, cells, home, &written);
 
 	/* Returns the cursor to the screen origin. */
 	(void)SetConsoleCursorPosition(term.screen, home);
@@ -1356,21 +1296,11 @@ win32_clear_to_eol(
 	cells = (DWORD)(info.dwSize.X - info.dwCursorPosition.X);
 
 	/* Replaces the remaining line cells with spaces. */
-	(void)FillConsoleOutputCharacterW(
-		term.screen,
-		L' ',
-		cells,
-		info.dwCursorPosition,
-		&written);
+	(void)FillConsoleOutputCharacterW(term.screen, L' ', cells, info.dwCursorPosition, &written);
 
 	/* Applies the effective attribute to the cleared line cells. */
 	attr = effective_attr();
-	(void)FillConsoleOutputAttribute(
-		term.screen,
-		attr,
-		cells,
-		info.dwCursorPosition,
-		&written);
+	(void)FillConsoleOutputAttribute(term.screen, attr, cells, info.dwCursorPosition, &written);
 
 	/* Reports that both line-clear operations were issued. */
 	return 1;
@@ -1605,9 +1535,7 @@ process_key_event(
 		/* Derives uncooked Alt and Ctrl chords from the virtual key. */
 		if (alt || ctrl) {
 			/* Maps the virtual key without changing the console state. */
-			virtual_character = MapVirtualKeyW(
-				key->wVirtualKeyCode,
-				MAPVK_VK_TO_CHAR);
+			virtual_character = MapVirtualKeyW(key->wVirtualKeyCode, MAPVK_VK_TO_CHAR);
 			virtual_character &= 0x7FFFFFFF;
 
 			/* Normalizes an unshifted ASCII letter to lowercase. */
@@ -1711,9 +1639,7 @@ drain_input(
 			return;
 
 		/* Reads the number of console records currently available. */
-		count_available = GetNumberOfConsoleInputEvents(
-			term.input,
-			&available);
+		count_available = GetNumberOfConsoleInputEvents(term.input, &available);
 		if (!count_available)
 			return;
 
@@ -1722,11 +1648,7 @@ drain_input(
 			return;
 
 		/* Pulls the next bounded chunk from the console input queue. */
-		read_succeeded = ReadConsoleInputW(
-			term.input,
-			records,
-			READ_CHUNK,
-			&count);
+		read_succeeded = ReadConsoleInputW(term.input, records, READ_CHUNK, &count);
 		if (!read_succeeded)
 			return;
 
@@ -1805,11 +1727,7 @@ win32_read_key(
 			handle_count = 1;
 
 		/* Waits for console input, a control wakeup, or the deadline. */
-		wait_result = WaitForMultipleObjects(
-			handle_count,
-			handles,
-			FALSE,
-			wait);
+		wait_result = WaitForMultipleObjects(handle_count, handles, FALSE, wait);
 
 		/* Re-enters the runtime before interpreting every wait result. */
 		if (term.env != NULL)
@@ -1915,11 +1833,7 @@ get_int_arg(
 
 	/* Falls back to the common integer representation. */
 	if (!succeeded) {
-			succeeded = noct_get_arg_check_int(
-				env,
-				index,
-				&value,
-				&int_value);
+			succeeded = noct_get_arg_check_int(env, index, &value, &int_value);
 
 		/* Converts a successful integer fallback to the long form. */
 		if (succeeded)
@@ -1958,12 +1872,7 @@ read_style_field(
 		return true;
 
 	/* Reads the present integer field. */
-	if (!noct_get_dict_elem_check_int(
-		env,
-		style,
-		name,
-		temporary,
-		value)) {
+	if (!noct_get_dict_elem_check_int(env, style, name, temporary, value)) {
 		return false;
 	}
 
@@ -2054,23 +1963,13 @@ cfunc_Term_size(
 	}
 
 	/* Publishes the row count. */
-	if (!noct_set_dict_elem_make_int(
-		env,
-		&result,
-		"rows",
-		&temporary,
-		(int)rows)) {
+	if (!noct_set_dict_elem_make_int(env, &result, "rows", &temporary, (int)rows)) {
 		(void)noct_unpin_local(env, 2, &result, &temporary);
 		return false;
 	}
 
 	/* Publishes the column count. */
-	if (!noct_set_dict_elem_make_int(
-		env,
-		&result,
-		"cols",
-		&temporary,
-		(int)columns)) {
+	if (!noct_set_dict_elem_make_int(env, &result, "cols", &temporary, (int)columns)) {
 		(void)noct_unpin_local(env, 2, &result, &temporary);
 		return false;
 	}
@@ -2246,35 +2145,20 @@ cfunc_Term_setStyle(
 	}
 
 	/* Reads the optional foreground color. */
-	if (!read_style_field(
-		env,
-		&style,
-		&temporary,
-		"fg",
-		&native.foreground)) {
+	if (!read_style_field(env, &style, &temporary, "fg", &native.foreground)) {
 		(void)noct_unpin_local(env, 2, &style, &temporary);
 		return false;
 	}
 
 	/* Reads the optional background color. */
-	if (!read_style_field(
-		env,
-		&style,
-		&temporary,
-		"bg",
-		&native.background)) {
+	if (!read_style_field(env, &style, &temporary, "bg", &native.background)) {
 		(void)noct_unpin_local(env, 2, &style, &temporary);
 		return false;
 	}
 
 	/* Reads the optional bold flag. */
 	value = native.bold;
-	if (!read_style_field(
-		env,
-		&style,
-		&temporary,
-		"bold",
-		&value)) {
+	if (!read_style_field(env, &style, &temporary, "bold", &value)) {
 		(void)noct_unpin_local(env, 2, &style, &temporary);
 		return false;
 	}
@@ -2282,12 +2166,7 @@ cfunc_Term_setStyle(
 
 	/* Reads the optional reverse-video flag. */
 	value = native.reverse;
-	if (!read_style_field(
-		env,
-		&style,
-		&temporary,
-		"reverse",
-		&value)) {
+	if (!read_style_field(env, &style, &temporary, "reverse", &value)) {
 		(void)noct_unpin_local(env, 2, &style, &temporary);
 		return false;
 	}
@@ -2295,12 +2174,7 @@ cfunc_Term_setStyle(
 
 	/* Reads the optional underline flag. */
 	value = native.underline;
-	if (!read_style_field(
-		env,
-		&style,
-		&temporary,
-		"underline",
-		&value)) {
+	if (!read_style_field(env, &style, &temporary, "underline", &value)) {
 		(void)noct_unpin_local(env, 2, &style, &temporary);
 		return false;
 	}

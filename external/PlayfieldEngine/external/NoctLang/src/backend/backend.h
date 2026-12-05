@@ -18,11 +18,12 @@
  * Bytecode Backend
  */
 
-/* Start the BC backend. */
+/* Set the optimization level for the BC backend. */
 NOCT_DLL
 void
 noct_bcback_set_optimize_level(int level);
 
+/* Enable or disable line info emission for the BC backend. */
 NOCT_DLL
 void
 noct_bcback_set_lineinfo(bool enable);
@@ -32,6 +33,7 @@ NOCT_DLL
 void
 noct_bcback_set_simd_info(bool enable);
 
+/* Start the BC backend. */
 NOCT_DLL
 bool
 noct_bcback_start(
@@ -53,11 +55,12 @@ noct_bcback_finalize(void);
  * C Backend
  */
 
-/* Start the C backend. */
+/* Set the optimization level for the C backend. */
 NOCT_DLL
 void
 noct_cback_set_optimize_level(int level);
 
+/* Enable or disable line info emission for the C backend. */
 NOCT_DLL
 void
 noct_cback_set_lineinfo(bool enable);
@@ -67,6 +70,7 @@ NOCT_DLL
 void
 noct_cback_set_simd_info(bool enable);
 
+/* Start the C backend. */
 NOCT_DLL
 bool
 noct_cback_start(
@@ -88,12 +92,13 @@ noct_cback_finalize(void);
  * Emacs Lisp Backend
  */
 
-/* Start EL backend. */
+/* Load the namespace map for the EL backend. */
 NOCT_DLL
 bool
 noct_elback_load_ns_map(
 	const char *fname);
 
+/* Start the EL backend. */
 NOCT_DLL
 bool
 noct_elback_start(

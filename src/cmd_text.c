@@ -38,6 +38,12 @@
 #include <math.h>
 #include <assert.h>
 
+#if defined(S3_TARGET_ANDROID) || defined(S3_TARGET_IOS) || defined(S3_TARGET_WEB)
+#define HISTORY_WHEEL_THRESHOLD		3
+#else
+#define HISTORY_WHEEL_THRESHOLD		0
+#endif
+
 /*
  * [Note]
  *  - When returning from the system GUI, we reuse the already rendered message layer as-is (gui_sys_flag)
@@ -1640,7 +1646,7 @@ frame_sysbtn(void)
 		return false;
 
 	/* History. */
-	if (s3_is_h_key_pressed() || s3_get_mouse_wheel() > 0) {
+	if (s3_is_h_key_pressed() || s3_get_mouse_wheel() > HISTORY_WHEEL_THRESHOLD) {
 		need_history_mode = true;
 		s3_clear_input_state();
 		return true;

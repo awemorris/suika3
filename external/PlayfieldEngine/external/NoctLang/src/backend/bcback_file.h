@@ -16,6 +16,10 @@
 
 #include <stdio.h>
 
+/*
+ * Open transactional output handle for writing a temporary sibling file
+ * and atomically replacing the final destination path on commit.
+ */
 struct bcback_output {
 	FILE *stream;
 	char *final_path;

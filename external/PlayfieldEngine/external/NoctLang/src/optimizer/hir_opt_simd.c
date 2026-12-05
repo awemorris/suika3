@@ -67,15 +67,15 @@
 #define SIMD_REJECT(why) do { simd_reject_reason = (why); return false; } while (0)
 #define SIMD_REJECT_I(why) do { simd_reject_reason = (why); return -1; } while (0)
 
-#define SIMD_APPEND(stmt_expr)						\
+#define SIMD_APPEND(stmt_expr)					\
 	do {							\
 		struct hir_stmt *ns_;				\
 								\
-		ns_ = (stmt_expr);					\
-		if (ns_ == NULL)					\
-			return false;					\
-		tail->next = ns_;					\
-		tail = ns_;						\
+		ns_ = (stmt_expr);				\
+		if (ns_ == NULL)				\
+			return false;				\
+		tail->next = ns_;				\
+		tail = ns_;					\
 	} while (0)
 
 /* Index shapes (mirrors the ABCE affine shapes). */
@@ -246,10 +246,9 @@ hir_opt_simd_func(
 		if (source_body != NULL &&
 		    source_body->type == HIR_BLOCK_BASIC &&
 		    source_body->stop) {
-			normalized_body = simd_mk_block(
-				HIR_BLOCK_BASIC,
-				source_body->line,
-				loops[i]);
+			normalized_body = simd_mk_block(HIR_BLOCK_BASIC,
+							source_body->line,
+							loops[i]);
 			if (normalized_body == NULL)
 				return false;
 
@@ -262,8 +261,7 @@ hir_opt_simd_func(
 				source_body->is_continue_edge;
 			normalized_body->succ = source_body->succ;
 			normalized_body->val.basic.stmt_list =
-				simd_clone_stmt_list(
-					source_body->val.basic.stmt_list);
+				simd_clone_stmt_list(source_body->val.basic.stmt_list);
 			if (source_body->val.basic.stmt_list != NULL &&
 			    normalized_body->val.basic.stmt_list == NULL)
 				return false;
@@ -302,10 +300,9 @@ hir_opt_simd_func(
 			continue;
 		}
 
-		if (!simd_build_parallel_facts(
-			    ctx,
-			    &parallel_safe,
-			    &parallel_reason)) {
+		if (!simd_build_parallel_facts(ctx,
+					       &parallel_safe,
+					       &parallel_reason)) {
 			normalized_body->val.basic.stmt_list = original_body;
 			loops[i]->val.for_.inner = source_body;
 			return false;
@@ -351,12 +348,10 @@ hir_opt_simd_func(
 		}
 
 		if (simd_info) {
-			fprintf(
-				stderr,
-				"SIMD: %s:%d: vectorized (%s)\n",
-				hir_get_file_name(),
-				loops[i]->line,
-				ctx->is_float ? "f32x4" : "i32x4");
+			printf("SIMD: %s:%d: vectorized (%s)\n",
+			       hir_get_file_name(),
+			       loops[i]->line,
+			       ctx->is_float ? "f32x4" : "i32x4");
 		}
 
 		simd_free_parallel_facts(ctx);
@@ -974,10 +969,9 @@ simd_if_convert_body(
 
 		if (b->type == HIR_BLOCK_BASIC) {
 			if (b->val.basic.stmt_list != NULL) {
-				if (!simd_append_stmt_clone(
-					    &head,
-					    &tail,
-					    b->val.basic.stmt_list)) {
+				if (!simd_append_stmt_clone(&head,
+							    &tail,
+							    b->val.basic.stmt_list)) {
 					return NULL;
 				}
 			}
@@ -1035,10 +1029,9 @@ simd_if_convert_body(
 				   s->lhs->type == HIR_EXPR_PSTOREF32) {
 				if (s->lhs->type != HIR_EXPR_PSTORE32)
 					return NULL;
-				lhs = simd_mk_mask_store(
-					simd_clone_expr(s->lhs->val.binary.expr[0]),
-					simd_clone_expr(s->lhs->val.binary.expr[1]),
-					simd_clone_expr(b->val.if_.cond));
+				lhs = simd_mk_mask_store(simd_clone_expr(s->lhs->val.binary.expr[0]),
+							 simd_clone_expr(s->lhs->val.binary.expr[1]),
+							 simd_clone_expr(b->val.if_.cond));
 				if (lhs == NULL)
 					return NULL;
 
@@ -1053,10 +1046,9 @@ simd_if_convert_body(
 
 				n = simd_mk_assign(s->line, lhs, rhs);
 			} else {
-				rhs = simd_mk_select(
-					simd_clone_expr(b->val.if_.cond),
-					simd_clone_expr(s->rhs),
-					if_false);
+				rhs = simd_mk_select(simd_clone_expr(b->val.if_.cond),
+						     simd_clone_expr(s->rhs),
+						     if_false);
 				if (rhs == NULL)
 					return NULL;
 
@@ -1257,11 +1249,10 @@ simd_expand_expr(
 		return n;
 	case HIR_EXPR_PAR:
 	case HIR_EXPR_NEG:
-		n->val.unary.expr = simd_expand_expr(
-			e->val.unary.expr,
-			names,
-			defs,
-			count);
+		n->val.unary.expr = simd_expand_expr(e->val.unary.expr,
+						     names,
+						     defs,
+						     count);
 		if (n->val.unary.expr == NULL)
 			return NULL;
 
@@ -1270,65 +1261,58 @@ simd_expand_expr(
 
 		/* Expand every call argument in source order. */
 		for (i = 0; i < e->val.call.arg_count; i++) {
-			n->val.call.arg[i] = simd_expand_expr(
-				e->val.call.arg[i],
-				names,
-				defs,
-				count);
+			n->val.call.arg[i] = simd_expand_expr(e->val.call.arg[i],
+							      names,
+							      defs,
+							      count);
 			if (n->val.call.arg[i] == NULL)
 				return NULL;
 		}
 		return n;
 	case HIR_EXPR_SELECT:
-		n->val.select.cond = simd_expand_expr(
-			e->val.select.cond,
-			names,
-			defs,
-			count);
+		n->val.select.cond = simd_expand_expr(e->val.select.cond,
+						      names,
+						      defs,
+						      count);
 		if (n->val.select.cond == NULL)
 			return NULL;
 
-		n->val.select.if_true = simd_expand_expr(
-			e->val.select.if_true,
-			names,
-			defs,
-			count);
+		n->val.select.if_true = simd_expand_expr(e->val.select.if_true,
+							 names,
+							 defs,
+							 count);
 		if (n->val.select.if_true == NULL)
 			return NULL;
 
-		n->val.select.if_false = simd_expand_expr(
-			e->val.select.if_false,
-			names,
-			defs,
-			count);
+		n->val.select.if_false = simd_expand_expr(e->val.select.if_false,
+							  names,
+							  defs,
+							  count);
 		if (n->val.select.if_false == NULL)
 			return NULL;
 
 		return n;
 	case HIR_EXPR_PGATHER32:
-		n->val.gather.index = simd_expand_expr(
-			e->val.gather.index,
-			names,
-			defs,
-			count);
+		n->val.gather.index = simd_expand_expr(e->val.gather.index,
+						       names,
+						       defs,
+						       count);
 		if (n->val.gather.index == NULL)
 			return NULL;
 
 		return n;
 	default:
-		n->val.binary.expr[0] = simd_expand_expr(
-			e->val.binary.expr[0],
-			names,
-			defs,
-			count);
+		n->val.binary.expr[0] = simd_expand_expr(e->val.binary.expr[0],
+							 names,
+							 defs,
+							 count);
 		if (n->val.binary.expr[0] == NULL)
 			return NULL;
 
-		n->val.binary.expr[1] = simd_expand_expr(
-			e->val.binary.expr[1],
-			names,
-			defs,
-			count);
+		n->val.binary.expr[1] = simd_expand_expr(e->val.binary.expr[1],
+							 names,
+							 defs,
+							 count);
 		if (n->val.binary.expr[1] == NULL)
 			return NULL;
 
@@ -1553,9 +1537,8 @@ simd_inline_temps(
 
 		/* Reject duplicate temporary definitions. */
 		for (i = 0; i < count; i++) {
-			if (strcmp(
-				    names[i],
-				    s->lhs->val.term.term->val.symbol) == 0) {
+			if (strcmp(names[i],
+				   s->lhs->val.term.term->val.symbol) == 0) {
 				return NULL;
 			}
 		}
@@ -2068,9 +2051,8 @@ simd_normalize_fp_inductions(
 			break;
 		state = u->lhs->val.term.term->val.symbol;
 		step = r->val.binary.expr[1]->val.term.term->val.symbol;
-		if (strcmp(
-			    state,
-			    r->val.binary.expr[0]->val.term.term->val.symbol) != 0) {
+		if (strcmp(state,
+			   r->val.binary.expr[0]->val.term.term->val.symbol) != 0) {
 			break;
 		}
 		if (simd_local_type(ctx, state) != NOCT_VALUE_FLOAT)
@@ -2139,10 +2121,9 @@ simd_check_expr(
 		/* Account for the concrete term kind. */
 		switch (e->val.term.term->type) {
 		case HIR_TERM_INT:
-			if (!simd_note_const(
-				    ctx,
-				    (uint32_t)e->val.term.term->val.i,
-				    NOCT_VALUE_INT)) {
+			if (!simd_note_const(ctx,
+					     (uint32_t)e->val.term.term->val.i,
+					     NOCT_VALUE_INT)) {
 				SIMD_REJECT_I("E8 const cap");
 			}
 
@@ -2277,15 +2258,13 @@ simd_check_expr(
 		    e->val.binary.expr[1]->val.term.term->type != HIR_TERM_SYMBOL) {
 			SIMD_REJECT_I("E6 f32 induction");
 		}
-		if (simd_local_type(
-			    ctx,
-			    e->val.binary.expr[0]->val.term.term->val.symbol) !=
+		if (simd_local_type(ctx,
+				    e->val.binary.expr[0]->val.term.term->val.symbol) !=
 		    NOCT_VALUE_FLOAT) {
 			SIMD_REJECT_I("E6 f32 induction");
 		}
-		if (simd_local_type(
-			    ctx,
-			    e->val.binary.expr[1]->val.term.term->val.symbol) !=
+		if (simd_local_type(ctx,
+				    e->val.binary.expr[1]->val.term.term->val.symbol) !=
 		    NOCT_VALUE_FLOAT) {
 			SIMD_REJECT_I("E6 f32 induction");
 		}
@@ -2555,9 +2534,8 @@ simd_find_environment(
 		/* Find the matching restricted function parameter. */
 		for (k = 0; k < ctx->func->val.func.param_count; k++) {
 			if (ctx->func->val.func.param_restricted[k] &&
-			    strcmp(
-				    ctx->func->val.func.param_name[k],
-				    ctx->bases[i].packed_sym) == 0) {
+			    strcmp(ctx->func->val.func.param_name[k],
+				   ctx->bases[i].packed_sym) == 0) {
 				ctx->bases[i].restricted = true;
 				break;
 			}
@@ -2652,11 +2630,10 @@ simd_build_parallel_facts(
 		}
 	}
 
-	if (!hir_loop_analyze(
-		    ctx->func,
-		    ctx->loop,
-		    &ctx->parallel_catalog,
-		    &ctx->parallel_summary)) {
+	if (!hir_loop_analyze(ctx->func,
+			      ctx->loop,
+			      &ctx->parallel_catalog,
+			      &ctx->parallel_summary)) {
 		return false;
 	}
 
@@ -2685,9 +2662,8 @@ simd_build_parallel_facts(
 		}
 	}
 
-	if (!hir_doall_classify_memory(
-		    ctx->parallel_summary,
-		    &ctx->parallel_memory)) {
+	if (!hir_doall_classify_memory(ctx->parallel_summary,
+				       &ctx->parallel_memory)) {
 		return false;
 	}
 
@@ -2807,9 +2783,8 @@ simd_rewrite_expr(
 		struct hir_expr *idx;
 		int i;
 
-		base = simd_find_base(
-			ctx,
-			e->val.mask_store.base->val.term.term->val.symbol);
+		base = simd_find_base(ctx,
+				      e->val.mask_store.base->val.term.term->val.symbol);
 
 		assert(base != NULL);
 
@@ -2853,9 +2828,8 @@ simd_rewrite_expr(
 		struct hir_expr *idx;
 		int i;
 
-		base = simd_find_base(
-			ctx,
-			e->val.binary.expr[0]->val.term.term->val.symbol);
+		base = simd_find_base(ctx,
+				      e->val.binary.expr[0]->val.term.term->val.symbol);
 
 		assert(base != NULL);
 
@@ -2920,16 +2894,14 @@ simd_vectorize(
 	line = F->line;
 
 	/* Names and locals. */
-	snprintf(
-		ctx->mid_name,
-		sizeof(ctx->mid_name),
-		"$simd%d_mid",
-		simd_loop_seq);
-	snprintf(
-		ctx->vg_name,
-		sizeof(ctx->vg_name),
-		"$simd%d_vg",
-		simd_loop_seq);
+	snprintf(ctx->mid_name,
+		 sizeof(ctx->mid_name),
+		 "$simd%d_mid",
+		 simd_loop_seq);
+	snprintf(ctx->vg_name,
+		 sizeof(ctx->vg_name),
+		 "$simd%d_vg",
+		 simd_loop_seq);
 	if (!hir_add_local(ctx->func, ctx->mid_name))
 		return false;
 	if (!hir_add_local(ctx->func, ctx->vg_name))
@@ -2947,13 +2919,12 @@ simd_vectorize(
 				base->off[j].sb_name[0] = '\0';
 				continue;
 			}
-			snprintf(
-				base->off[j].sb_name,
-				sizeof(base->off[j].sb_name),
-				"$simd%d_sb%d_%d",
-				simd_loop_seq,
-				i,
-				j);
+			snprintf(base->off[j].sb_name,
+				 sizeof(base->off[j].sb_name),
+				 "$simd%d_sb%d_%d",
+				 simd_loop_seq,
+				 i,
+				 j);
 			if (!hir_add_local(ctx->func, base->off[j].sb_name))
 				return false;
 		}
@@ -3244,10 +3215,9 @@ simd_collect_loops(
 			/* Visit every branch in the conditional chain. */
 			while (c != NULL) {
 				if (c->val.if_.inner != NULL) {
-					simd_collect_loops(
-						c->val.if_.inner,
-						loops,
-						count);
+					simd_collect_loops(c->val.if_.inner,
+							   loops,
+							   count);
 				}
 
 				c = c->val.if_.chain_next;
@@ -3259,18 +3229,16 @@ simd_collect_loops(
 				loops[(*count)++] = b;
 			}
 			if (b->val.for_.inner != NULL) {
-				simd_collect_loops(
-					b->val.for_.inner,
-					loops,
-					count);
+				simd_collect_loops(b->val.for_.inner,
+						   loops,
+						   count);
 			}
 			break;
 		case HIR_BLOCK_WHILE:
 			if (b->val.while_.inner != NULL) {
-				simd_collect_loops(
-					b->val.while_.inner,
-					loops,
-					count);
+				simd_collect_loops(b->val.while_.inner,
+						   loops,
+						   count);
 			}
 			break;
 		default:

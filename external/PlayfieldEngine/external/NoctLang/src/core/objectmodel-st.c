@@ -21,6 +21,7 @@
 /* False Assertion */
 #define NO_SPACE_FOR_DICTIONARY		(0)
 
+/* Forward Declarations */
 static INLINE bool expand_array(struct rt_env *env, struct rt_value *arr_val, struct rt_array *arr, size_t size);
 static INLINE bool expand_dict(struct rt_env *env, struct rt_value *dict_val, struct rt_dict *dict, size_t size);
 
@@ -31,7 +32,7 @@ static INLINE bool expand_dict(struct rt_env *env, struct rt_value *dict_val, st
  */
 
 /*
- * Make an empty array.
+ * Makes an empty array.
  */
 bool
 om_make_array(
@@ -41,22 +42,23 @@ om_make_array(
 	struct rt_array *arr;
 	const uint32_t START_SIZE = 16;
 
-	/** Allocate an array. This may occur GC. */
+	/* Allocates an array; this may trigger GC. */
 	arr = rt_gc_alloc_array(env, START_SIZE);
 	if (arr == NULL) {
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/* Setup a value. */
+	/* Initializes the output array value. */
 	val->type = NOCT_VALUE_ARRAY;
 	val->val.arr = arr;
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Get the size of an array.
+ * Gets the size of an array.
  */
 bool
 om_get_array_size(
@@ -68,19 +70,20 @@ om_get_array_size(
 
 	UNUSED_PARAMETER(env);
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest array generation. */
 	arr = arr_val->val.arr;
 	while (arr->newer != NULL)
 		arr = arr->newer;
 
-	/* Get the size. */
+	/* Stores the current element count. */
 	*size = arr->size;
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Read an array element.
+ * Reads an array element.
  */
 bool
 om_read_array(
@@ -91,21 +94,18 @@ om_read_array(
 {
 	struct rt_array *arr;
 
-	UNUSED_PARAMETER(env);
-
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest array generation. */
 	arr = arr_val->val.arr;
 	while (arr->newer != NULL)
 		arr = arr->newer;
 
-	/* Check for the array size. */
+	/* Rejects an out-of-range array index. */
 	if (index >= arr->size) {
-		/* Index is out-of-range. */
 		rt_error(env, N_TR("Array index %ld is out-of-range."), index);
 		return false;
 	}
 
-	/* Read. */
+	/* Reads the requested element. */
 	*val = arr->table[index];
 
 	/* Succeeded. */
@@ -113,7 +113,7 @@ om_read_array(
 }
 
 /*
- * Write an array element.
+ * Writes an array element.
  */
 bool
 om_write_array(
@@ -124,97 +124,54 @@ om_write_array(
 {
 	struct rt_array *arr;
 	size_t new_size;
+	bool expanded;
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest array generation. */
 	arr = arr_val->val.arr;
 	while (arr->newer != NULL)
 		arr = arr->newer;
 
-	/* In case expand is required. */
+	/* Expands the array when the target index exceeds allocated capacity. */
 	if (index >= arr->alloc_size) {
-		/* Array expansion is required. Determine the new size. */
+		/* Doubles capacity until it covers the target index. */
 		new_size = arr->alloc_size * 2;
 		while (new_size < index) {
+			/* Refuses a capacity that would overflow size_t. */
 			if (new_size > SIZE_MAX / 2) {
 				rt_out_of_memory(env);
 				return false;
 			}
+
 			new_size *= 2;
 		}
 
-		/* Try expanding. */
-		if (!expand_array(env, arr_val, arr, new_size)) {
-			/* Out-of-memory error. */
+		/* Expands the backing storage to the new capacity. */
+		expanded = expand_array(env, arr_val, arr, new_size);
+		if (!expanded) {
 			rt_out_of_memory(env);
 			return false;
 		}
 
-		/* Track the newer chain. */
+		/* Re-resolves the newest array generation after expansion. */
 		arr = arr_val->val.arr;
 		while (arr->newer != NULL)
 			arr = arr->newer;
 	}
 
-	/* Write. */
+	/* Writes the element and updates the logical size if extended. */
 	arr->table[index] = *val;
 	if (index >= arr->size)
 		arr->size = index + 1;
 
-	/* Write barrier for the remember set. */
+	/* Notifies the GC write barrier for the remembered set. */
 	rt_gc_array_write_barrier(env, arr, index, val);
 
 	/* Succeeded. */
 	return true;
 }
 
-/* Helper: Expand an array. */
-static INLINE bool
-expand_array(
-	struct rt_env *env,
-	struct rt_value *arr_val,
-	struct rt_array *arr,
-	size_t new_alloc_size)
-{
-	struct rt_array *new_arr;
-	size_t copy_size, i;
-
-	/* Allocate the new array. */
-	new_arr = rt_gc_alloc_array(env, new_alloc_size);
-	if (new_arr == NULL) {
-		/*
-		 * Error: out-of-memory.
-		 */
-		rt_out_of_memory(env);
-		return false;
-	}
-
-	/* Get the array pointer. */
-	arr = arr_val->val.arr;
-	while (arr->newer != NULL)
-		arr = arr->newer;
-
-	/* Do copy. */
-	if (new_alloc_size < arr->size)
-		copy_size = new_alloc_size;
-	else
-		copy_size = arr->size;
-	for (i = 0; i < copy_size; i++) {
-		/* Copy an entry. */
-		new_arr->table[i] = arr->table[i];
-		new_arr->size++;
-
-		/* Write barrier for the remember set. */
-		rt_gc_array_write_barrier(env, new_arr, i, &new_arr->table[i]);
-	}
-
-	/* Link the new object. */
-	arr->newer = new_arr;
-
-	return true;
-}
-
 /*
- * Resize an array.
+ * Resizes an array.
  */
 bool
 om_resize_array(
@@ -223,32 +180,32 @@ om_resize_array(
 	size_t req_size)
 {
 	struct rt_array *arr;
+	bool expanded;
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest array generation. */
 	arr = arr_val->val.arr;
 	while (arr->newer != NULL)
 		arr = arr->newer;
 
-	/* Try expanding. (including size reduction) */
-	if (!expand_array(env, arr_val, arr, req_size)) {
-		/* Out-of-memory error. */
+	/* Reallocates the array to the requested size (including shrinking). */
+	expanded = expand_array(env, arr_val, arr, req_size);
+	if (!expanded) {
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/* Track the newer chain. */
+	/* Re-resolves the newest array generation and sets its logical size. */
 	arr = arr_val->val.arr;
 	while (arr->newer != NULL)
 		arr = arr->newer;
-
 	arr->size = req_size;
 
-	/* Succeeded to expand. */
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Make a shallow copy of an array.
+ * Makes a shallow copy of an array.
  */
 bool
 om_copy_array(
@@ -256,44 +213,44 @@ om_copy_array(
 	struct rt_value *dst,
 	struct rt_value *src)
 {
-	struct rt_array *d, *s;
-	size_t size, i;
+	struct rt_array *d;
+	struct rt_array *s;
+	size_t size;
+	size_t i;
 
-	/* Track the newer chain for src. */
+	/* Follows the forwarding chain for the source array. */
 	s = src->val.arr;
 	while (s->newer != NULL)
 		s = s->newer;
 
-	/* Get the source array allocation size. */
+	/* Allocates the destination array with the source capacity. */
 	size = s->alloc_size;
-
-	/* Make a dictionary. */
 	d = rt_gc_alloc_array(env, size);
 	if (d == NULL) {
-		/* Out-of-memory error. */
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/* Make the dst value. */
+	/* Publishes the destination array value. */
 	dst->type = NOCT_VALUE_ARRAY;
 	dst->val.arr = d;
 
-	/* Track the newer chain for src again. */
+	/* Re-resolves the source array in case GC moved it. */
 	s = src->val.arr;
 	while (s->newer != NULL)
 		s = s->newer;
 
-	/* Copy the dictionary with write-barrier. */
+	/* Copies every element and records GC write barriers. */
 	for (i = 0; i < s->size; i++) {
-		/* Copy an item. */
+		/* Copies one element into the destination array. */
 		d->table[i] = s->table[i];
 		d->size++;
 
-		/* Write barrier. */
+		/* Notifies the GC write barrier for the copied slot. */
 		rt_gc_array_write_barrier(env, d, i, &d->table[i]);
 	}
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -304,7 +261,7 @@ om_copy_array(
  */
 
 /*
- * Make an empty array.
+ * Makes an empty dictionary.
  */
 bool
 om_make_dict(
@@ -314,23 +271,23 @@ om_make_dict(
 	struct rt_dict *dict;
 	const uint32_t START_SIZE = 16;
 
-	/* Allocate a dictionary. This may occur GC. */
+	/* Allocates a dictionary; this may trigger GC. */
 	dict = rt_gc_alloc_dict(env, START_SIZE);
 	if (dict == NULL) {
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/* Setup a value. */
+	/* Initializes the output dictionary value. */
 	val->type = NOCT_VALUE_DICT;
 	val->val.dict = dict;
 
+	/* Succeeded. */
 	return true;
-
 }
 
 /*
- * Get the size of a dictionary.
+ * Gets the size of a dictionary.
  */
 bool
 om_get_dict_size(
@@ -342,19 +299,20 @@ om_get_dict_size(
 
 	UNUSED_PARAMETER(env);
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
 
-	/* Get the allocated size. */
+	/* Stores the active entry count. */
 	*size = dict->size;
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Get the allocation size of a dictionary.
+ * Gets the allocation size of a dictionary.
  */
 bool
 om_get_dict_alloc_size(
@@ -366,19 +324,20 @@ om_get_dict_alloc_size(
 
 	UNUSED_PARAMETER(env);
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
 
-	/* Get the allocated size. */
+	/* Stores the allocated slot count. */
 	*size = dict->alloc_size;
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Check if a key exists in a dictionary.
+ * Checks if a key exists in a dictionary.
  */
 bool
 om_check_dict_key(
@@ -388,51 +347,52 @@ om_check_dict_key(
 	bool *ret)
 {
 	struct rt_dict *dict;
-	size_t size, index, i, n;
+	size_t size;
+	size_t index;
+	size_t i;
+	size_t n;
 
 	UNUSED_PARAMETER(env);
 
-	/* Make sure the key has a cached hash. */
+	/* Ensures the key string has a cached hash. */
 	rt_cache_string_hash(key->val.str);
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = dict_val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
 
-	/* Get the dictionary allocation size. */
+	/* Probes every slot at most once starting at the hashed index. */
 	size = dict->alloc_size;
-
-	/* Search for the key. Probe every slot at most once. */
 	index = key->val.str->hash & (uint32_t)(size - 1);
 	*ret = false;
 	i = index;
 	for (n = 0; n < size; n++, i = (i + 1) & ((uint32_t)size - 1)) {
-		/* Skip if a removed slot. (tombstone) */
+		/* Skips tombstone slots left by erased entries. */
 		if (dict->key[i].type == NOCT_VALUE_FLOAT)
 			continue;
 
-		/* Stop if an empty slot. */
+		/* Stops on an empty slot since the key cannot appear later. */
 		if (dict->key[i].type == NOCT_VALUE_INT) {
-			/* Failed: Key not found. */
+			/* Key not found. */
 			break;
 		}
 
-		/* Get the key string pointer at the second word. */
+		/* Reports a match when length, hash, and bytes all match. */
 		if (dict->key[i].val.str->len == key->val.str->len &&
 		    dict->key[i].val.str->hash == key->val.str->hash &&
 		    strcmp(dict->key[i].val.str->data, key->val.str->data) == 0) {
-			/* Found the key. */
 			*ret = true;
 			break;
 		}
 	}
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Read a dictionary element.
+ * Reads a dictionary element.
  */
 bool
 om_read_dict(
@@ -441,22 +401,27 @@ om_read_dict(
 	struct rt_value *key,
 	struct rt_value *val)
 {
-	/* Make sure the key has a cached hash. */
+	bool ok;
+
+	/* Ensures the key string has a cached hash. */
 	rt_cache_string_hash(key->val.str);
 
-	if (!om_read_dict_with_hash(env,
+	/* Looks up the key using its cached hash. */
+	ok = om_read_dict_with_hash(env,
 				    dict_val,
 				    key->val.str->data,
 				    key->val.str->len,
 				    key->val.str->hash,
-				    val))
+				    val);
+	if (!ok)
 		return false;
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Read a dictionary element.
+ * Reads a dictionary element using a precomputed hash.
  */
 bool
 om_read_dict_with_hash(
@@ -468,45 +433,45 @@ om_read_dict_with_hash(
 	struct rt_value *val)
 {
 	struct rt_dict *dict;
-	size_t index, i, n;
+	size_t index;
+	size_t i;
+	size_t n;
 	bool found;
 
-	UNUSED_PARAMETER(env);
-
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = dict_val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
 
-	/* Search for the key. Probe every slot at most once. */
+	/* Probes every slot at most once starting at the hashed index. */
 	index = key_hash & (uint32_t)(dict->alloc_size - 1);
 	found = false;
 	i = index;
 	for (n = 0;
 	     n < dict->alloc_size;
 	     n++, i = (i + 1) & ((uint32_t)dict->alloc_size - 1)) {
-		/* Skip if a removed slot. (tombstone) */
+		/* Skips tombstone slots left by erased entries. */
 		if (dict->key[i].type == NOCT_VALUE_FLOAT)
 			continue;
 
-		/* Stop if an empty slot. */
+		/* Stops on an empty slot since the key cannot appear later. */
 		if (dict->key[i].type == NOCT_VALUE_INT) {
 			/* Key not found. */
 			break;
 		}
 
+		/* Copies the value when the key matches. */
 		if (dict->key[i].val.str->len == key_len &&
 		    dict->key[i].val.str->hash == key_hash &&
 		    strcmp(dict->key[i].val.str->data, key) == 0) {
-			/* Found the key. */
 			*val = dict->value[i];
 			found = true;
 			break;
 		}
 	}
 
+	/* Reports an error if the key does not exist. */
 	if (!found) {
-		/* Failed: Key not found. */
 		rt_error(env, N_TR("Dictionary key \"%s\" not found."), key);
 		return false;
 	}
@@ -516,7 +481,7 @@ om_read_dict_with_hash(
 }
 
 /*
- * Read a dictionary element by a slot index. (for traverse)
+ * Reads a dictionary element by slot index for traversal.
  */
 bool
 om_read_dict_index(
@@ -527,45 +492,49 @@ om_read_dict_index(
 	struct rt_value *val)
 {
 	struct rt_dict *dict;
-	size_t i, items;
+	size_t i;
+	size_t items;
 
-	UNUSED_PARAMETER(env);
-
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = dict_val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
 
-	/* Check for the size. */
+	/* Rejects an out-of-range traversal index. */
 	if (index >= dict->size) {
-		/* Index is out-of-bound. */
 		rt_error(env, N_TR("Dictionary index %ld is out-of-range."), index);
 		return false;
 	}
 
-	/* Search. */
+	/* Scans slots until the requested active entry index is reached. */
 	items = 0;
-	for (i = 0 ; i < dict->alloc_size; i++) {
+	for (i = 0; i < dict->alloc_size; i++) {
+		/* Skips empty and tombstone slots. */
 		if (dict->key[i].type != NOCT_VALUE_STRING)
 			continue;
+
+		/* Captures the matching entry and stops scanning. */
 		if (items == index) {
 			*val = dict->value[i];
 			*key = dict->key[i];
 			break;
 		}
+
 		items++;
 	}
+
+	/* Reports an error if the entry could not be located. */
 	if (i == dict->alloc_size) {
-		/* Failed. */
 		rt_error(env, N_TR("Dictionary index %ld is out-of-range."), index);
 		return false;
 	}
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Write a dictionary element.
+ * Writes a dictionary element.
  */
 bool
 om_write_dict(
@@ -574,48 +543,47 @@ om_write_dict(
 	struct rt_value *key,
 	struct rt_value *val)
 {
+	struct rt_dict *frz;
 	struct rt_dict *dict;
 	size_t new_size;
-	size_t index, i, n;
+	size_t index;
+	size_t i;
+	size_t n;
 	bool is_insertion;
 	bool found_tombstone;
 	bool found_slot;
 	size_t first_tombstone_index;
+	bool expanded;
 
-	/* Reject writes to a frozen dictionary. */
-	{
-		struct rt_dict *frz = dict_val->val.dict;
-		while (frz->newer != NULL)
-			frz = frz->newer;
-		if (frz->is_frozen) {
-			rt_error(env, N_TR("Dictionary is frozen."));
-			return false;
-		}
+	/* Rejects writes to a frozen dictionary. */
+	frz = dict_val->val.dict;
+	while (frz->newer != NULL)
+		frz = frz->newer;
+	if (frz->is_frozen) {
+		rt_error(env, N_TR("Dictionary is frozen."));
+		return false;
 	}
 
-	UNUSED_PARAMETER(env);
-
-	/* Make sure the key has a cached hash. */
+	/* Ensures the key string has a cached hash. */
 	rt_cache_string_hash(key->val.str);
 
 retry:
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = dict_val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
 
-	/* If 75% of the space is used, go to the expand phase. */
+	/* Expands the table once load reaches 75%. */
 	if (dict->size >= dict->alloc_size / 4 * 3)
 		goto expand_phase;
 
-	/* Make sure we have at least one space. */
+	/* Ensures at least one free slot remains. */
 	if (dict->size == dict->alloc_size) {
-		/* No space. */
 		assert(NO_SPACE_FOR_DICTIONARY);
 		goto expand_phase;
 	}
 
-	/* Search an index for in-place write. Probe every slot at most once. */
+	/* Probes every slot at most once for an existing key or insertion slot. */
 	index = key->val.str->hash & (uint32_t)(dict->alloc_size - 1);
 	found_tombstone = false;
 	found_slot = false;
@@ -624,39 +592,34 @@ retry:
 	for (n = 0;
 	     n < dict->alloc_size;
 	     n++, i = (i + 1) & ((uint32_t)dict->alloc_size - 1)) {
-		/*
-		 * Found a tombstone for a removed slot.
-		 * Skip for now with a  mark.
-		 */
+		/* Records the first tombstone so a new key can reuse it later. */
 		if (dict->key[i].type == NOCT_VALUE_FLOAT) {
 			if (!found_tombstone) {
 				found_tombstone = true;
 				first_tombstone_index = i;
 			}
+
 			continue;
 		}
 
-		/*
-		 * Found an empty slot. Proceed to the expand phase if 75% of
-		 * the space is used.
-		 */
+		/* Stops on an empty slot and marks this write as an insertion. */
 		if (dict->key[i].type == NOCT_VALUE_INT) {
-			/* Proceed to write. (insertion) */
 			is_insertion = true;
 			found_slot = true;
 			break;
 		}
 
-		/* Found the same key. Proceed to write. */
+		/* Stops on a matching key and marks this write as an update. */
 		if (dict->key[i].val.str->len == key->val.str->len &&
 		    dict->key[i].val.str->hash == key->val.str->hash &&
 		    strcmp(dict->key[i].val.str->data, key->val.str->data) == 0) {
-			/* Proceed to write. (non-insertion) */
 			is_insertion = false;
 			found_slot = true;
 			break;
 		}
 	}
+
+	/* Resolves the final target slot, reusing a tombstone only for insertions. */
 	if (found_slot && is_insertion && found_tombstone) {
 		/*
 		 * Insert into the first tombstone slot instead of the empty
@@ -666,23 +629,23 @@ retry:
 		i = first_tombstone_index;
 	} else if (!found_slot) {
 		if (found_tombstone) {
-			/* Reuse the tombstone slot for insertion. */
+			/* Reuses the first tombstone slot for insertion. */
 			i = first_tombstone_index;
 			is_insertion = true;
 		} else {
-			/* The table is completely full. Expand and retry. */
+			/* Expands and retries when the table is completely full. */
 			goto expand_phase;
 		}
 	}
 
-	/* Execute an in-place write */
+	/* Executes the in-place write. */
 	dict->value[i] = *val;
 	if (is_insertion) {
 		dict->key[i] = *key;
 		dict->size++;
 	}
 
-	/* Write barrier for the remember set. */
+	/* Notifies the GC write barrier for the updated value and inserted key. */
 	rt_gc_dict_write_barrier(env, dict, val);
 	if (is_insertion)
 		rt_gc_dict_write_barrier(env, dict, key);
@@ -690,100 +653,20 @@ retry:
 	/* Succeeded. */
 	return true;
 
-	/*
-	 * Expand phase.
-	 */
 expand_phase:
-	/* Determine the new size. */
+	/* Doubles the dictionary capacity and retries the write. */
 	new_size = dict->alloc_size * 2;
-
-	/* Try expanding. */
-	if (!expand_dict(env, dict_val, dict, new_size)) {
-		/* Out-of-memory error.	 */
+	expanded = expand_dict(env, dict_val, dict, new_size);
+	if (!expanded) {
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/* Succeeded to expand. Restart from the beginning. */
 	goto retry;
 }
 
-/* Helper: Expand an array. */
-static INLINE bool
-expand_dict(
-	struct rt_env *env,
-	struct rt_value *dict_val,
-	struct rt_dict *dict,
-	size_t size)
-{
-	struct rt_dict *new_dict;
-	size_t old_alloc_size;
-	size_t i, j, index;
-
-	/* Allocate the new dictionary. */
-	new_dict = rt_gc_alloc_dict(env, size);
-	if (new_dict == NULL) {
-		/* Error: out-of-memory. */
-		rt_out_of_memory(env);
-		return false;
-	}
-
-	/* Get the dictionary pointer again. */
-	dict = dict_val->val.dict;
-	while (dict->newer != NULL)
-		dict = dict->newer;
-
-	/* Do copy/rehash. */
-	old_alloc_size = dict->alloc_size;
-	for (i = 0; i < old_alloc_size; i++) {
-		/* SKip if an empty slot. */
-		if (dict->key[i].type == NOCT_VALUE_INT)
-			continue;
-
-		/* SKip if a removed slot. (tombstone) */
-		if (dict->key[i].type == NOCT_VALUE_FLOAT)
-			continue;
-
-		/* Do an in-place write. */
-		index = rt_string_hash(dict->key[i].val.str->data) & ((uint32_t)new_dict->alloc_size - 1);
-		for (j = index;
-		     j != ((index - 1 + new_dict->alloc_size) & (new_dict->alloc_size - 1));
-		     j = (j + 1) & ((uint32_t)new_dict->alloc_size - 1)) {
-			/* If an empty entry. */
-			if (new_dict->key[j].type == NOCT_VALUE_INT) {
-				/* Copy the key and the value. */
-				new_dict->key[j] = dict->key[i];
-				new_dict->value[j] = dict->value[i];
-
-				/* Write barriers for the key and the value. */
-				rt_gc_dict_write_barrier(env, new_dict, &new_dict->key[j]);
-				rt_gc_dict_write_barrier(env, new_dict, &new_dict->value[j]);
-
-				break;
-			}
-		}
-	}
-	new_dict->size = dict->size;
-
-	/*
-	 * Carry over the native pointer: a handle dictionary must keep
-	 * its control block across an expansion.
-	 */
-	new_dict->native_pointer = dict->native_pointer;
-	new_dict->native_finalizer = dict->native_finalizer;
-	new_dict->is_frozen = dict->is_frozen;
-
-	/* Link the new object, that is, do copy-publish. */
-	dict->newer = new_dict;
-	dict->native_pointer = NULL;
-	dict->native_finalizer = NULL;
-
-	/* Restarting from the beginning of the transaction is required. */
-	return true;
-}
-
 /*
- * Write a dictionary element.
+ * Writes a dictionary element using a precomputed hash.
  */
 bool
 om_write_dict_with_hash(
@@ -795,28 +678,36 @@ om_write_dict_with_hash(
 	struct rt_value *val)
 {
 	struct rt_value s;
+	bool ok;
 
+	/* Pins a local string value for the key. */
 	s.type = NOCT_VALUE_INT;
 	s.val.i = 0;
 	rt_pin_local(env, &s);
 
-	if (!rt_make_string_with_hash(env, &s, key, len, hash)) {
+	/* Allocates the key string using the precomputed hash. */
+	ok = rt_make_string_with_hash(env, &s, key, len, hash);
+	if (!ok) {
 		rt_unpin_local(env, &s);
 		return false;
 	}
 
-	if (!om_write_dict(env, dict_val, &s, val)) {
+	/* Writes the entry into the dictionary. */
+	ok = om_write_dict(env, dict_val, &s, val);
+	if (!ok) {
 		rt_unpin_local(env, &s);
 		return false;
 	}
 
+	/* Unpins the temporary local key value. */
 	rt_unpin_local(env, &s);
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Write a dictionary element.
+ * Erases a dictionary entry.
  */
 bool
 om_erase_dict_entry(
@@ -824,65 +715,61 @@ om_erase_dict_entry(
 	struct rt_value *dict_val,
 	struct rt_value *key)
 {
+	struct rt_dict *frz;
 	struct rt_dict *dict;
-	size_t index, i, n;
+	size_t index;
+	size_t i;
+	size_t n;
 	bool is_not_found;
 
-	/* Reject removal from a frozen dictionary. */
-	{
-		struct rt_dict *frz = dict_val->val.dict;
-		while (frz->newer != NULL)
-			frz = frz->newer;
-		if (frz->is_frozen) {
-			rt_error(env, N_TR("Dictionary is frozen."));
-			return false;
-		}
+	/* Rejects removal from a frozen dictionary. */
+	frz = dict_val->val.dict;
+	while (frz->newer != NULL)
+		frz = frz->newer;
+	if (frz->is_frozen) {
+		rt_error(env, N_TR("Dictionary is frozen."));
+		return false;
 	}
 
-	UNUSED_PARAMETER(env);
-
-	/* Make sure the key has a cached hash. */
+	/* Ensures the key string has a cached hash. */
 	rt_cache_string_hash(key->val.str);
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = dict_val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
 
-	/* Search an index for in-place write. Probe every slot at most once. */
+	/* Probes every slot at most once to locate the entry. */
 	index = key->val.str->hash & (uint32_t)(dict->alloc_size - 1);
 	is_not_found = true;
 	i = index;
 	for (n = 0;
 	     n < dict->alloc_size;
 	     n++, i = (i + 1) & ((uint32_t)dict->alloc_size - 1)) {
-		/*
-		 * Found a tombstone for a removed slot.
-		 * Skip for now with a mark.
-		 */
+		/* Skips tombstone slots left by earlier removals. */
 		if (dict->key[i].type == NOCT_VALUE_FLOAT)
 			continue;
 
-		/* Stop if an empty slot. */
+		/* Stops on an empty slot since the key cannot appear later. */
 		if (dict->key[i].type == NOCT_VALUE_INT)
 			break;
 
-		/* Found the same key. Proceed to write. */
+		/* Marks the matching slot for erasure. */
 		if (dict->key[i].val.str->len == key->val.str->len &&
 		    dict->key[i].val.str->hash == key->val.str->hash &&
 		    strcmp(dict->key[i].val.str->data, key->val.str->data) == 0) {
-			/* Proceed to write. (non-insertion) */
 			is_not_found = false;
 			break;
 		}
 	}
+
+	/* Reports an error if the key was not found. */
 	if (is_not_found) {
-		/* Failed: Key not found. */
 		rt_error(env, N_TR("Dictionary key \"%s\" not found."), key);
 		return false;
 	}
 
-	/* Execute an in-place write. */
+	/* Replaces the erased key with a float tombstone and clears the value. */
 	dict->key[i].type = NOCT_VALUE_FLOAT;
 	dict->key[i].val.f = 0.0f;
 	dict->value[i].type = NOCT_VALUE_INT;
@@ -894,7 +781,7 @@ om_erase_dict_entry(
 }
 
 /*
- * Make a shallow copy of a dictionary.
+ * Makes a shallow copy of a dictionary.
  */
 bool
 om_copy_dict(
@@ -902,55 +789,55 @@ om_copy_dict(
 	struct rt_value *dst,
 	struct rt_value *src)
 {
-	struct rt_dict *d, *s;
-	size_t size, i;
+	struct rt_dict *d;
+	struct rt_dict *s;
+	size_t size;
+	size_t i;
 
-	/* Track the newer chain. */
+	/* Follows the forwarding chain for the source dictionary. */
 	s = src->val.dict;
 	while (s->newer != NULL)
 		s = s->newer;
 
-	/* Get the source dictionary allocation size. */
+	/* Allocates the destination dictionary with the source capacity. */
 	size = s->alloc_size;
-
-	/* Make a dictionary. */
 	d = rt_gc_alloc_dict(env, size);
 	if (d == NULL) {
-		/* Out-of-memory error. */
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/* Make a dst value. */
+	/* Publishes the destination dictionary value. */
 	dst->type = NOCT_VALUE_DICT;
 	dst->val.dict = d;
 
-	/* Track the newer chain again. */
+	/* Re-resolves the source dictionary in case GC moved it. */
 	s = src->val.dict;
 	while (s->newer != NULL)
 		s = s->newer;
 
-	/* Copy the dictionary with write-barrier. */
+	/* Copies every active entry and records GC write barriers. */
 	for (i = 0; i < size; i++) {
-		/* Skip an empty or removed entry. */
+		/* Skips empty and tombstone slots. */
 		if (s->key[i].type != NOCT_VALUE_STRING)
 			continue;
 
-		/* Copy an item. */
+		/* Copies one key-value pair into the destination dictionary. */
 		d->key[i] = s->key[i];
 		d->value[i] = s->value[i];
 		d->size++;
 
-		/* Write barrier. */
+		/* Notifies the GC write barrier for the copied key and value. */
 		rt_gc_dict_write_barrier(env, d, &d->key[i]);
 		rt_gc_dict_write_barrier(env, d, &d->value[i]);
 	}
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Merges a dictionary.
+ * Merges two dictionaries.
  */
 bool
 om_merge_dict(
@@ -959,12 +846,20 @@ om_merge_dict(
 	struct rt_value *src1,
 	struct rt_value *src2)
 {
-	struct rt_dict *d, *s1, *s2;
-	size_t src1_size, src2_size, dst_size;
-	size_t i, j, k, index;
+	struct rt_dict *d;
+	struct rt_dict *s1;
+	struct rt_dict *s2;
+	struct rt_dict *sn;
+	size_t src1_size;
+	size_t src2_size;
+	size_t dst_size;
+	size_t i;
+	size_t j;
+	size_t k;
+	size_t index;
 	bool is_insert;
 
-	/* Track the newer chains. */
+	/* Follows the forwarding chains for both source dictionaries. */
 	s1 = src1->val.dict;
 	while (s1->newer != NULL)
 		s1 = s1->newer;
@@ -972,37 +867,35 @@ om_merge_dict(
 	while (s2->newer != NULL)
 		s2 = s2->newer;
 
-	/* Get the source dictionary item sizes. */
-	src1_size = s1->size;
-	src2_size = s2->size;
-
-	/* Determine the destination size. */
 	/*
 	 * All entries may be distinct, so reserve for src1_size + src2_size
 	 * entries and keep the load factor under 75%.
 	 */
+	src1_size = s1->size;
+	src2_size = s2->size;
 	dst_size = 1;
 	while (dst_size - dst_size / 4 < src1_size + src2_size) {
+		/* Refuses a capacity that would overflow size_t. */
 		if (dst_size > SIZE_MAX / 2) {
 			rt_out_of_memory(env);
 			return false;
 		}
+
 		dst_size *= 2;
 	}
 
-	/* Make a dictionary. */
+	/* Allocates the destination dictionary. */
 	d = rt_gc_alloc_dict(env, dst_size);
 	if (d == NULL) {
-		/* Out-of-memory error. */
 		rt_out_of_memory(env);
 		return false;
 	}
 
-	/* Make the dst value. */
+	/* Publishes the destination dictionary value. */
 	dst->type = NOCT_VALUE_DICT;
 	dst->val.dict = d;
 
-	/* Start a source dictionary read again. */
+	/* Re-resolves both source dictionaries in case GC moved them. */
 	s1 = src1->val.dict;
 	while (s1->newer != NULL)
 		s1 = s1->newer;
@@ -1010,30 +903,31 @@ om_merge_dict(
 	while (s2->newer != NULL)
 		s2 = s2->newer;
 
-	/* Copy the dictionary with write-barrier. */
+	/* Copies entries from src1 then src2, letting src2 overwrite duplicates. */
 	for (i = 0; i < 2; i++) {
-		struct rt_dict *sn;
+		/* Selects the source dictionary for this pass. */
 		if (i == 0)
 			sn = s1;
 		else
 			sn = s2;
-			
+
+		/* Inserts every active entry from the selected source dictionary. */
 		for (j = 0; j < sn->alloc_size; j++) {
-			/* Skip an empty or removed entry. */
+			/* Skips empty and tombstone slots. */
 			if (sn->key[j].type != NOCT_VALUE_STRING)
 				continue;
 
-			/* In-place write. */
+			/* Finds either an empty slot or an existing matching key. */
 			is_insert = true;
 			index = sn->key[j].val.str->hash & (uint32_t)(d->alloc_size - 1);
 			for (k = index;
 			     k != ((index - 1 + d->alloc_size) & (d->alloc_size - 1));
 			     k = (k + 1) & ((uint32_t)d->alloc_size - 1)) {
-				/* Skip an empty slot. */
+				/* Stops on an empty slot for insertion. */
 				if (d->key[k].type != NOCT_VALUE_STRING)
 					break;
 
-				/* Found the same key. */
+				/* Reuses the slot when the key already exists. */
 				if (d->key[k].val.str->len == sn->key[j].val.str->len &&
 				    d->key[k].val.str->hash == sn->key[j].val.str->hash &&
 				    strcmp(d->key[k].val.str->data, sn->key[j].val.str->data) == 0) {
@@ -1042,19 +936,20 @@ om_merge_dict(
 				}
 			}
 
-			/* Copy an item. */
+			/* Writes the value and inserts the key if new. */
 			d->value[k] = sn->value[j];
 			if (is_insert) {
 				d->key[k] = sn->key[j];
 				d->size++;
 			}
 
-			/* Write barrier. */
+			/* Notifies the GC write barrier for the written key and value. */
 			rt_gc_dict_write_barrier(env, d, &d->key[k]);
 			rt_gc_dict_write_barrier(env, d, &d->value[k]);
 		}
 	}
 
+	/* Succeeded. */
 	return true;
 }
 
@@ -1065,7 +960,7 @@ om_merge_dict(
  */
 
 /*
- * Enter a GC execution.
+ * Enters a GC execution.
  */
 bool
 om_enter_gc(
@@ -1074,18 +969,24 @@ om_enter_gc(
 {
 	UNUSED_PARAMETER(gc_level);
 
+	/*
+	 * Increments the active-GC counter so nested or observing code
+	 * knows a collection is currently in progress.
+	 */
 	env->vm->gc_in_progress_counter++;
 
+	/* Succeeded. */
 	return true;
 }
 
 /*
- * Leave a GC execution.
+ * Leaves a GC execution.
  */
 void
 om_leave_gc(
 	struct rt_env *env)
 {
+	/* Decrements the active-GC counter as collection finishes. */
 	env->vm->gc_in_progress_counter--;
 }
 
@@ -1096,7 +997,7 @@ om_leave_gc(
  */
 
 /*
- * Make a safepoint.
+ * Marks a safepoint.
  */
 void
 om_safepoint(
@@ -1112,7 +1013,7 @@ om_safepoint(
  */
 
 /*
- * Make thread in-flight for thread creation.
+ * Initializes an environment for thread creation.
  */
 void
 om_init_env(
@@ -1122,7 +1023,7 @@ om_init_env(
 }
 
 /*
- * Enter a blocking native region. (No-op in the single-threaded model.)
+ * Enters a blocking native region. (No-op in the single-threaded model.)
  */
 void
 om_enter_blocking(
@@ -1132,7 +1033,7 @@ om_enter_blocking(
 }
 
 /*
- * Leave a blocking native region. (No-op in the single-threaded model.)
+ * Leaves a blocking native region. (No-op in the single-threaded model.)
  */
 void
 om_leave_blocking(
@@ -1142,7 +1043,7 @@ om_leave_blocking(
 }
 
 /*
- * Freeze a dictionary (make it read-only).
+ * Freezes a dictionary to make it read-only.
  */
 bool
 om_freeze_dict(
@@ -1153,10 +1054,143 @@ om_freeze_dict(
 
 	UNUSED_PARAMETER(env);
 
+	/* Follows the forwarding chain to the newest dictionary generation. */
 	dict = dict_val->val.dict;
 	while (dict->newer != NULL)
 		dict = dict->newer;
+
+	/* Marks the dictionary as frozen so subsequent writes are rejected. */
 	dict->is_frozen = true;
 
+	/* Succeeded. */
+	return true;
+}
+
+/*
+ * ===========================================================================
+ *  Static Helpers
+ * ===========================================================================
+ */
+
+/* Expands an array to a new allocation size. */
+static INLINE bool
+expand_array(
+	struct rt_env *env,
+	struct rt_value *arr_val,
+	struct rt_array *arr,
+	size_t new_alloc_size)
+{
+	struct rt_array *new_arr;
+	size_t copy_size;
+	size_t i;
+
+	/* Allocates the new backing array. */
+	new_arr = rt_gc_alloc_array(env, new_alloc_size);
+	if (new_arr == NULL) {
+		rt_out_of_memory(env);
+		return false;
+	}
+
+	/* Re-resolves the newest array generation in case GC moved it. */
+	arr = arr_val->val.arr;
+	while (arr->newer != NULL)
+		arr = arr->newer;
+
+	/* Determines how many existing elements fit in the new allocation. */
+	if (new_alloc_size < arr->size)
+		copy_size = new_alloc_size;
+	else
+		copy_size = arr->size;
+
+	/* Copies existing elements and records GC write barriers. */
+	for (i = 0; i < copy_size; i++) {
+		/* Copies one element into the new array. */
+		new_arr->table[i] = arr->table[i];
+		new_arr->size++;
+
+		/* Notifies the GC write barrier for the copied slot. */
+		rt_gc_array_write_barrier(env, new_arr, i, &new_arr->table[i]);
+	}
+
+	/* Links the new array generation onto the forwarding chain. */
+	arr->newer = new_arr;
+
+	/* Succeeded. */
+	return true;
+}
+
+/* Expands and rehashes a dictionary to a new allocation size. */
+static INLINE bool
+expand_dict(
+	struct rt_env *env,
+	struct rt_value *dict_val,
+	struct rt_dict *dict,
+	size_t size)
+{
+	struct rt_dict *new_dict;
+	size_t old_alloc_size;
+	size_t i;
+	size_t j;
+	size_t index;
+
+	/* Allocates the new dictionary backing table. */
+	new_dict = rt_gc_alloc_dict(env, size);
+	if (new_dict == NULL) {
+		rt_out_of_memory(env);
+		return false;
+	}
+
+	/* Re-resolves the newest dictionary generation in case GC moved it. */
+	dict = dict_val->val.dict;
+	while (dict->newer != NULL)
+		dict = dict->newer;
+
+	/* Rehashes all active entries into the new dictionary. */
+	old_alloc_size = dict->alloc_size;
+	for (i = 0; i < old_alloc_size; i++) {
+		/* Skips empty slots. */
+		if (dict->key[i].type == NOCT_VALUE_INT)
+			continue;
+
+		/* Skips tombstone slots left by erased entries. */
+		if (dict->key[i].type == NOCT_VALUE_FLOAT)
+			continue;
+
+		/* Probes for the first empty slot in the new table. */
+		index = rt_string_hash(dict->key[i].val.str->data) & ((uint32_t)new_dict->alloc_size - 1);
+		for (j = index;
+		     j != ((index - 1 + new_dict->alloc_size) & (new_dict->alloc_size - 1));
+		     j = (j + 1) & ((uint32_t)new_dict->alloc_size - 1)) {
+			/* Inserts the entry into the empty slot. */
+			if (new_dict->key[j].type == NOCT_VALUE_INT) {
+				new_dict->key[j] = dict->key[i];
+				new_dict->value[j] = dict->value[i];
+
+				/* Notifies the GC write barrier for the rehashed entry. */
+				rt_gc_dict_write_barrier(env, new_dict, &new_dict->key[j]);
+				rt_gc_dict_write_barrier(env, new_dict, &new_dict->value[j]);
+
+				break;
+			}
+		}
+	}
+
+	/* Preserves the active entry count and handle metadata. */
+	new_dict->size = dict->size;
+
+	/*
+	 * Carry over the native pointer: a handle dictionary must keep
+	 * its control block across an expansion.
+	 */
+	new_dict->native_pointer = dict->native_pointer;
+	new_dict->native_finalizer = dict->native_finalizer;
+	new_dict->is_frozen = dict->is_frozen;
+
+	/* Links the new dictionary generation and clears old handle ownership. */
+	dict->newer = new_dict;
+	dict->native_pointer = NULL;
+	dict->native_finalizer = NULL;
+
+	/* Succeeded. */
 	return true;
 }
