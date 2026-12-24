@@ -1,0 +1,16 @@
+// Grows an array again and again, and drops every one.  No object of the old
+// region is alive between two rounds, and the free blocks there are all too
+// small for the next array until a compaction joins them.
+func main() {
+    var sum = 0;
+    for (n in 30..120) {
+        sum = sum + big(n * 100);
+    }
+    print("sum " + sum);
+}
+
+func big(n) {
+    var a = [];
+    Array.resize(a, n);
+    return Array.size(a);
+}

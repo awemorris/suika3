@@ -52,23 +52,20 @@
 
 #else
 
+/*
+ * The global table lock is a test-and-test-and-set spin lock.  Waiters spin
+ * on relaxed loads and never write the lock word, so the holder's release is
+ * always observed as zero.  An add-then-undo try lock does not have this
+ * property: with several contenders the word can stay nonzero forever.
+ */
 #define ACQUIRE_GLOBAL()								\
 	do {										\
-		int old;								\
-											\
-		while (1) {								\
-			old = atomic_fetch_add_acquire_int(				\
-				&env->vm->global_var_counter, 1);			\
-			if (old == 0)							\
-				break;							\
-			atomic_fetch_sub_release_int(					\
-				&env->vm->global_var_counter, 1);			\
-		}									\
+		atomic_spin_lock(&env->vm->global_var_counter);				\
 	} while (0)
 
 #define RELEASE_GLOBAL()								\
 	do {										\
-		atomic_fetch_sub_release_int(&env->vm->global_var_counter, 1);		\
+		atomic_spin_unlock(&env->vm->global_var_counter);			\
 	} while (0)
 
 #endif
@@ -80,6 +77,9 @@ static void rt_leave_frame(struct rt_env *env);
 static struct rt_dict *rt_get_latest_dict(struct rt_env *env, struct rt_value *dict);
 static bool rt_init_global(struct rt_env *env);
 static void rt_cleanup_global(struct rt_env *env);
+#if defined(NOCT_USE_MULTITHREAD)
+static bool rt_stop_thread_envs(struct rt_vm *vm);
+#endif
 static bool rt_expand_global(struct rt_env *env);
 static bool rt_validate_lir(const struct lir_func *function);
 static void rt_set_error_file(struct rt_env *env, const char *file_name);
@@ -190,6 +190,17 @@ rt_destroy_vm(
 
 	jit_cleanup_succeeded = true;
 
+#if defined(NOCT_USE_MULTITHREAD)
+	/*
+	 * Threads that were never joined may still run on the VM heap and
+	 * the JIT code. Parks them first. If any of them is still attached,
+	 * it keeps referencing the VM, so the VM is left allocated and the
+	 * threads stay parked until the process exits.
+	 */
+	if (!rt_stop_thread_envs(vm))
+		return true;
+#endif
+
 #if defined(NOCT_USE_JIT)
 	/* Releases the JIT code region when JIT execution was enabled. */
 	if (vm->config.jit_enable) {
@@ -236,6 +247,45 @@ rt_destroy_vm(
 	/* Succeeded: all VM resources were released cleanly. */
 	return true;
 }
+
+/*
+ * Stops the other threads and reports whether the VM can be released.
+ */
+#if defined(NOCT_USE_MULTITHREAD)
+static bool
+rt_stop_thread_envs(
+	struct rt_vm *vm)
+{
+	struct rt_env *env;
+	struct rt_env *default_env;
+	int attached;
+
+	/* Finds the default environment, which is created first and kept last. */
+	default_env = vm->env_list;
+	while (default_env->next != NULL)
+		default_env = default_env->next;
+
+	/* Parks every other thread at a safepoint. */
+	om_stop_threads(default_env);
+
+	/* Counts the environments that are not parked on the free list. */
+	atomic_spin_lock(&vm->env_free_lock);
+	attached = -1;
+	for (env = vm->env_list; env != NULL; env = env->next)
+		attached++;
+	for (env = vm->env_free_list; env != NULL; env = env->free_next)
+		attached--;
+	atomic_spin_unlock(&vm->env_free_lock);
+
+	/* Keeps the world stopped while another thread is attached. */
+	if (attached > 0)
+		return false;
+
+	/* Succeeded: no other thread references the VM. */
+	om_resume_threads(default_env);
+	return true;
+}
+#endif
 
 /*
  * Creates an execution environment for a secondary thread.

@@ -373,12 +373,12 @@ static const char *fragment_shader_src_melt =
 	"varying vec2 v_texCoord1;                                          \n"
 	"varying vec2 v_texCoord2;                                          \n"
 	"varying float v_alpha;                                             \n"
-	"uniform sampler2D s_texture;                                       \n"
-	"uniform sampler2D s_rule;                                          \n"
+	"uniform sampler2D s_texture1;                                      \n"
+	"uniform sampler2D s_texture2;                                      \n"
 	"void main()                                                        \n"
 	"{                                                                  \n"
-        "  vec4 tex = texture2D(s_texture, v_texCoord1);                    \n"
-	"  vec4 rule = texture2D(s_rule, v_texCoord1);                      \n"
+        "  vec4 tex = texture2D(s_texture1, v_texCoord1);                   \n"
+	"  vec4 rule = texture2D(s_texture2, v_texCoord2);                  \n"
         "  tex.a = clamp((1.0 - rule.b) + (v_alpha * 2.0 - 1.0), 0.0, 1.0); \n"
 	"  gl_FragColor = tex;                                              \n"
 	"}                                                                  \n";
@@ -1564,7 +1564,7 @@ draw_elements_3d(
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_normal);
 		glEnable(GL_BLEND);
 		glBlendEquation(GL_FUNC_ADD);
-		glBlendFunc(GL_ONE, GL_ONE);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE);
 		break;
 	case PIPELINE_SUB:
 		glUseProgram(program_normal);
@@ -1572,8 +1572,10 @@ draw_elements_3d(
 		glBindBuffer(GL_ARRAY_BUFFER, vbo_normal);
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_normal);
 		glEnable(GL_BLEND);
-		glBlendEquation(GL_FUNC_SUBTRACT);
-		glBlendFunc(GL_ONE, GL_ONE);
+		/* Subtract the source from the destination, but keep the destination alpha. */
+		glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
 		break;
 	case PIPELINE_DIM:
 		glUseProgram(program_dim);
@@ -1629,6 +1631,10 @@ draw_elements_3d(
 
 	/* Render primitives. */
 	glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_SHORT, 0);
+
+	/* Restore the color mask because it also affects glClear(). */
+	if (pipeline == PIPELINE_SUB)
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 }
 
 /* Upload a texture. */

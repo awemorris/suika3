@@ -123,6 +123,10 @@ cli_module_get_root_artifact(
 	uint32_t index);
 
 const char *
+cli_module_get_display_path(
+	const char *source);
+
+const char *
 cli_module_get_error(void);
 
 #endif

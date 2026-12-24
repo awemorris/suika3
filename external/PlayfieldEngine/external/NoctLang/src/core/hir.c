@@ -4522,8 +4522,15 @@ hir_defer_anon_func(
 	char **symbol)
 {
 	char name[1024];
+	int length;
 
-	snprintf(name, sizeof(name), "$anon.%s.%d", hir_file_name, hir_anon_func_count);
+	/* A cut name could be the same as that of another anonymous function. */
+	length = snprintf(name, sizeof(name), "$anon.%s.%d", hir_file_name, hir_anon_func_count);
+	if (length < 0 || (size_t)length >= sizeof(name)) {
+		hir_fatal(hir_error_line, N_TR("Anonymous function name is too long."));
+		return false;
+	}
+
 	*symbol = hir_strdup(name);
 	if (*symbol == NULL) {
 		hir_out_of_memory();

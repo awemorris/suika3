@@ -1,0 +1,117 @@
+// A dictionary that has no empty slot must keep every entry when a
+// collection moves it to the tenure region.
+
+// Merges two dictionaries that have na and nb entries.
+func make(id, na, nb) {
+    var a = {};
+    var b = {};
+    for (i in 0..na)
+        a["a" + id + "_" + i] = i;
+    for (i in 0..nb)
+        b["b" + (id * 7) + "_" + (i * 3)] = 100 + i;
+    return Dict.merge(a, b);
+}
+
+// Counts the entries that are missing or have a wrong value.
+func missing(d, id, na, nb) {
+    var n = 0;
+    for (i in 0..na) {
+        var ka = "a" + id + "_" + i;
+        if (!Dict.hasKey(d, ka))
+            n = n + 1;
+        else if (d[ka] != i)
+            n = n + 1;
+    }
+    for (i in 0..nb) {
+        var kb = "b" + (id * 7) + "_" + (i * 3);
+        if (!Dict.hasKey(d, kb))
+            n = n + 1;
+        else if (d[kb] != 100 + i)
+            n = n + 1;
+    }
+    return n;
+}
+
+// Counts the entries that are visited by an iteration.
+func visited(d) {
+    var n = 0;
+    for (k, v in d)
+        n = n + 1;
+    return n;
+}
+
+func promote() {
+    GC.youngGC();
+    GC.youngGC();
+    GC.youngGC();
+}
+
+func main() {
+    // One entry from each side fills a table of two slots.
+    var pairs = [];
+    for (i in 0..40)
+        pairs[i] = make(i, 1, 1);
+    var before = 0;
+    for (i in 0..40)
+        before = before + missing(pairs[i], i, 1, 1);
+    promote();
+    var after = 0;
+    var count = 0;
+    for (i in 0..40) {
+        after = after + missing(pairs[i], i, 1, 1);
+        count = count + visited(pairs[i]);
+    }
+    print("pairs " + before + " " + after + " " + count);
+
+    // The sizes around every capacity that a merge can choose.
+    var sized = [];
+    for (n in 0..26) {
+        for (i in 0..8)
+            sized[n * 8 + i] = make(i, n, 1);
+    }
+    promote();
+    var line = "sizes";
+    for (n in 0..26) {
+        var m = 0;
+        for (i in 0..8) {
+            m = m + missing(sized[n * 8 + i], i, n, 1);
+            if (visited(sized[n * 8 + i]) != n + 1)
+                m = m + 1;
+        }
+        line = line + " " + m;
+    }
+    print(line);
+
+    // Entries added after the move, and moved once more.
+    var bad = 0;
+    for (i in 0..20) {
+        var d = pairs[i];
+        for (j in 0..5)
+            d["n" + j] = j;
+        bad = bad + missing(d, i, 1, 1);
+        if (Dict.size(d) != 7)
+            bad = bad + 1;
+        if (visited(d) != 7)
+            bad = bad + 1;
+    }
+    promote();
+    for (i in 0..20)
+        bad = bad + missing(pairs[i], i, 1, 1);
+    print("added " + bad);
+
+    // Entries erased after the move.
+    bad = 0;
+    for (i in 20..40) {
+        var e = pairs[i];
+        if (Dict.hasKey(e, "a" + i + "_0"))
+            Dict.remove(e, "a" + i + "_0");
+        else
+            bad = bad + 1;
+        bad = bad + missing(e, i, 0, 1);
+        if (visited(e) != 1)
+            bad = bad + 1;
+        e["a" + i + "_0"] = 0;
+        bad = bad + missing(e, i, 1, 1);
+    }
+    print("erased " + bad);
+}

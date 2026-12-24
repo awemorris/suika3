@@ -2182,7 +2182,7 @@ jit_visit_call_op(
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(func);
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 	for (i = 0; i < arg_count; i++) {
 		CONSUME_TMPVAR(arg_tmp);
 		arg[i] = arg_tmp;
@@ -2197,8 +2197,7 @@ jit_visit_call_op(
 		}
 		arg_addr = (uint64_t)(intptr_t)ctx->code;
 		for (i = 0; i < arg_count; i++) {
-                        *(uint32_t *)ctx->code = (uint32_t)arg[i];
-			ctx->code = (uint32_t *)ctx->code + 1;
+			IW(jit_ppc_iw((uint32_t)arg[i]));
 		}
 	} else {
 		arg_addr = 0;
@@ -2299,7 +2298,7 @@ jit_visit_thiscall_op(
 	symbol = NULL;
 	len = 0;
 	hash = (uint32_t)arg_tmp;
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 	for (i = 0; i < arg_count; i++) {
 		CONSUME_TMPVAR(arg_tmp);
 		arg[i] = arg_tmp;
@@ -2314,8 +2313,7 @@ jit_visit_thiscall_op(
 		}
 		arg_addr = (uint64_t)(intptr_t)ctx->code;
 		for (i = 0; i < arg_count; i++) {
-                        *(uint32_t *)ctx->code = (uint32_t)arg[i];
-			ctx->code = (uint32_t *)ctx->code + 1;
+			IW(jit_ppc_iw((uint32_t)arg[i]));
 		}
 	} else {
 		arg_addr = 0;

@@ -1458,7 +1458,7 @@ elback_visit_call_expr(
 	assert(expr != NULL);
 	assert(expr->type == HIR_EXPR_CALL);
 	assert(expr->val.call.func != NULL);
-	assert(expr->val.call.arg_count < HIR_PARAM_SIZE);
+	assert(expr->val.call.arg_count <= HIR_PARAM_SIZE);
 
 	/* Captures the argument count for the trailing argument loop. */
 	arg_count = expr->val.call.arg_count;
@@ -1525,7 +1525,7 @@ elback_visit_thiscall_expr(
 	assert(expr != NULL);
 	assert(expr->type == HIR_EXPR_THISCALL);
 	assert(expr->val.thiscall.func != NULL);
-	assert(expr->val.thiscall.arg_count < HIR_PARAM_SIZE);
+	assert(expr->val.thiscall.arg_count <= HIR_PARAM_SIZE);
 
 	/* Captures the explicit method argument count. */
 	arg_count = expr->val.thiscall.arg_count;

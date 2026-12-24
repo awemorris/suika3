@@ -1,0 +1,29 @@
+// Threads instantiate a class owned by the main thread, so dictionary
+// merges race with shared promotions and young collections.
+
+func worker(param) {
+    var total = 0;
+    for (i in 0..2000) {
+        var obj = new Counter { start: param.base };
+        total = total + obj.add(i);
+    }
+    return total;
+}
+
+func main() {
+    Counter = class {
+        start: 0,
+        add: (this, x) => {
+            return this.start + x;
+        }
+    };
+    var ths = [];
+    for (t in 0..8) {
+        ths[t] = Thread.createThread(worker, {base: t});
+    }
+    var total = 0;
+    for (t in 0..8) {
+        total = total + Thread.joinThread(ths[t]);
+    }
+    print(total);
+}

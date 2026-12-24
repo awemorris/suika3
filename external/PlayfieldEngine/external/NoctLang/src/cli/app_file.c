@@ -39,17 +39,44 @@ struct bcback_app_blob {
 	uint32_t size;
 };
 
+/*
+ * The prefixes of the link names that carry the source path of one bytecode
+ * module, and their replacements.
+ *
+ * A replacement has the length of the text it replaces, so no offset inside
+ * the bytecode moves and no instruction has to be decoded.
+ */
+struct bcback_app_rename {
+	char *old_anon;		/* "$anon.<source>." */
+	char *new_anon;
+	char *old_static;	/* "$static.<hex of source>." */
+	char *new_static;
+};
+
+/* What one link name says about the source path. */
+enum bcback_app_name_kind {
+	BCBACK_APP_NAME_PLAIN,		/* carries no source path */
+	BCBACK_APP_NAME_ANON,		/* "$anon." name of this module */
+	BCBACK_APP_NAME_STATIC,		/* "$static." name of this module */
+	BCBACK_APP_NAME_UNKNOWN		/* "$anon." or "$static." name of another form */
+};
+
 static bool bcback_app_array_size_valid(uint32_t count, size_t item_size);
 static bool bcback_app_source_is_portable(const char *source);
 static bool bcback_app_keep_embedded_source(const struct bytecode_file_module *module);
 static bool bcback_app_prepare_source(const struct bcback_app_module *input, const char *temporary_base, struct bcback_app_blob *blob);
-static bool bcback_app_prepare_bytecode(const struct bcback_app_module *input, const char *temporary_base, struct bcback_app_blob *blob);
-static bool bcback_app_serialize_inspected_module(const struct bytecode_file_module *module, const char *logical_source, const char *temporary_base, uint8_t **data, uint32_t *size);
-static bool bcback_app_build_inspected_function(const struct bytecode_file_function *function, const char *logical_source, const char *module_source, bool rewrite_source, struct lir_func *lir_function);
+static bool bcback_app_prepare_bytecode(const struct bcback_app_module *input, uint32_t module_index, const char *temporary_base, struct bcback_app_blob *blob);
+static bool bcback_app_serialize_inspected_module(const struct bytecode_file_module *module, uint32_t module_index, const char *logical_source, const char *temporary_base, uint8_t **data, uint32_t *size);
+static bool bcback_app_build_inspected_function(const struct bytecode_file_function *function, const char *logical_source, const char *module_source, const struct bcback_app_rename *rename, struct lir_func *lir_function);
 static void bcback_app_cleanup_inspected_functions(const struct bytecode_file_module *module, struct lir_func lir_function[]);
-static bool bcback_app_contains_bytes(const uint8_t *data, uint32_t size, const char *needle);
+static bool bcback_app_make_rename(const char *source, uint32_t module_index, struct bcback_app_rename *rename);
+static char *bcback_app_make_prefix(const char *head, const char *source, bool hex_encoded);
+static void bcback_app_cleanup_rename(struct bcback_app_rename *rename);
+static enum bcback_app_name_kind bcback_app_classify_name(const char *name, const struct bcback_app_rename *rename);
+static void bcback_app_rename_name(char *name, enum bcback_app_name_kind kind, const struct bcback_app_rename *rename);
+static bool bcback_app_rename_bytecode(uint8_t *data, uint32_t size, const struct bcback_app_rename *rename);
 static bool bcback_app_inspected_needs_rewrite(const struct bytecode_file_module *module, const char *logical_source);
-static bool bcback_app_inspected_safe_to_rewrite(const struct bytecode_file_module *module);
+static bool bcback_app_inspected_safe_to_rewrite(const struct bytecode_file_module *module, const struct bcback_app_rename *rename);
 static void bcback_app_cleanup_blobs(uint32_t count, struct bcback_app_blob blob[]);
 static bool bcback_app_write_stream(FILE *stream, uint32_t module_count, const struct bcback_app_blob module[], uint32_t binding_count, const struct bcback_app_binding binding[], uint32_t root_count, const uint32_t root[]);
 static bool bcback_app_stream_to_blob(FILE *stream, uint8_t **data, uint32_t *size);
@@ -151,7 +178,7 @@ bcback_write_app(
 				goto cleanup;
 
 			/* Validates and canonically re-serializes the bytecode module. */
-			prepared = bcback_app_prepare_bytecode(&module[i], output_path, &module_blob[i]);
+			prepared = bcback_app_prepare_bytecode(&module[i], i, output_path, &module_blob[i]);
 			if (!prepared) {
 				printf(N_TR("Error: Cannot prepare application module %s.\n"), module[i].logical_source);
 				goto cleanup;
@@ -373,6 +400,7 @@ bcback_app_prepare_source(
 static bool
 bcback_app_prepare_bytecode(
 	const struct bcback_app_module *input,
+	uint32_t module_index,
 	const char *temporary_base,
 	struct bcback_app_blob *blob)
 {
@@ -403,6 +431,7 @@ bcback_app_prepare_bytecode(
 	/* Re-serializes the inspected module into canonical 1.1 format. */
 	if (succeeded) {
 		succeeded = bcback_app_serialize_inspected_module(&module,
+								  module_index,
 								  logical_source,
 								  temporary_base,
 								  &blob->data,
@@ -424,6 +453,7 @@ bcback_app_prepare_bytecode(
 static bool
 bcback_app_serialize_inspected_module(
 	const struct bytecode_file_module *module,
+	uint32_t module_index,
 	const char *logical_source,
 	const char *temporary_base,
 	uint8_t **data,
@@ -432,7 +462,9 @@ bcback_app_serialize_inspected_module(
 	struct bcback_module canonical_module;
 	struct lir_func *lir_function;
 	struct lir_func **function_pointer;
+	struct bcback_app_rename rename;
 	bool rewrite_source;
+	bool renamed;
 	bool portable;
 	bool safe_to_rewrite;
 	bool valid;
@@ -447,6 +479,7 @@ bcback_app_serialize_inspected_module(
 
 	/* Clears output pointers and cleanup-owned allocations. */
 	memset(&canonical_module, 0, sizeof(canonical_module));
+	memset(&rename, 0, sizeof(rename));
 	lir_function = NULL;
 	function_pointer = NULL;
 	succeeded = false;
@@ -465,9 +498,15 @@ bcback_app_serialize_inspected_module(
 	/* Checks whether rewriting the source identity is needed and safe. */
 	rewrite_source = bcback_app_inspected_needs_rewrite(module, logical_source);
 	if (rewrite_source) {
-		safe_to_rewrite = bcback_app_inspected_safe_to_rewrite(module);
-		if (!safe_to_rewrite)
+		renamed = bcback_app_make_rename(module->source, module_index, &rename);
+		if (!renamed)
 			goto cleanup;
+
+		safe_to_rewrite = bcback_app_inspected_safe_to_rewrite(module, &rename);
+		if (!safe_to_rewrite) {
+			printf(N_TR("Error: Cannot remove the source path from bytecode.\n"));
+			goto cleanup;
+		}
 	}
 
 	/* Allocates the LIR function descriptor tables when functions exist. */
@@ -507,7 +546,7 @@ bcback_app_serialize_inspected_module(
 		built = bcback_app_build_inspected_function(&module->function[i],
 							    logical_source,
 							    module->source,
-							    rewrite_source,
+							    rewrite_source ? &rename : NULL,
 							    &lir_function[i]);
 		if (!built)
 			goto cleanup;
@@ -519,8 +558,9 @@ bcback_app_serialize_inspected_module(
 	succeeded = bcback_serialize_module(&canonical_module, temporary_base, data, size);
 
 cleanup:
-	/* Releases temporary LIR descriptors and rewritten initializer names. */
+	/* Releases temporary LIR descriptors and their rewritten copies. */
 	bcback_app_cleanup_inspected_functions(module, lir_function);
+	bcback_app_cleanup_rename(&rename);
 	noct_free(function_pointer);
 	noct_free(lir_function);
 
@@ -538,12 +578,15 @@ bcback_app_build_inspected_function(
 	const struct bytecode_file_function *function,
 	const char *logical_source,
 	const char *module_source,
-	bool rewrite_source,
+	const struct bcback_app_rename *rename,
 	struct lir_func *lir_function)
 {
+	enum bcback_app_name_kind kind;
 	char *rewritten_name;
 	size_t source_size;
+	size_t name_size;
 	uint32_t i;
+	bool renamed;
 	int cmp;
 
 	assert(function != NULL);
@@ -558,8 +601,8 @@ bcback_app_build_inspected_function(
 	if (function->param_count > LIR_PARAM_SIZE)
 		return false;
 
-	/* Rewrites module initializer names when canonicalizing source identity. */
-	if (rewrite_source) {
+	/* Rewrites link names when canonicalizing source identity. */
+	if (rename != NULL) {
 		cmp = strncmp(function->name, "$init.", 6);
 		if (cmp == 0) {
 			/* Rejects initializers that do not match the module source. */
@@ -581,7 +624,20 @@ bcback_app_build_inspected_function(
 			memcpy(rewritten_name + 6, logical_source, source_size + 1);
 			lir_function->func_name = rewritten_name;
 		} else {
-			lir_function->func_name = function->name;
+			kind = bcback_app_classify_name(function->name, rename);
+			if (kind == BCBACK_APP_NAME_PLAIN) {
+				lir_function->func_name = function->name;
+			} else {
+				/* Copies the name and replaces the source path in it. */
+				name_size = strlen(function->name) + 1;
+				rewritten_name = noct_malloc(name_size);
+				if (rewritten_name == NULL)
+					return false;
+
+				memcpy(rewritten_name, function->name, name_size);
+				bcback_app_rename_name(rewritten_name, kind, rename);
+				lir_function->func_name = rewritten_name;
+			}
 		}
 	} else {
 		lir_function->func_name = function->name;
@@ -615,11 +671,25 @@ bcback_app_build_inspected_function(
 	lir_function->bytecode = (uint8_t *)function->bytecode.data;
 	lir_function->bytecode_size = function->bytecode.size;
 
+	/* Replaces the source path in a copy of the bytecode. */
+	if (rename != NULL && function->bytecode.size > 0) {
+		lir_function->bytecode = noct_malloc(function->bytecode.size);
+		if (lir_function->bytecode == NULL)
+			return false;
+
+		memcpy(lir_function->bytecode, function->bytecode.data, function->bytecode.size);
+		renamed = bcback_app_rename_bytecode(lir_function->bytecode, lir_function->bytecode_size, rename);
+		if (!renamed) {
+			printf(N_TR("Error: Cannot remove the source path from bytecode.\n"));
+			return false;
+		}
+	}
+
 	/* Succeeded: the LIR function descriptor is populated. */
 	return true;
 }
 
-/* Release names allocated while converting inspected functions. */
+/* Release the copies made while converting inspected functions. */
 static void
 bcback_app_cleanup_inspected_functions(
 	const struct bytecode_file_module *module,
@@ -631,40 +701,277 @@ bcback_app_cleanup_inspected_functions(
 	if (lir_function == NULL)
 		return;
 
-	/* Releases only initializer names rewritten for the portable source. */
+	/* Releases only the names and bytecode rewritten for the portable source. */
 	for (i = 0; i < module->function_count; i++) {
 		if (lir_function[i].func_name != module->function[i].name)
 			noct_free(lir_function[i].func_name);
+		if (lir_function[i].bytecode != (uint8_t *)module->function[i].bytecode.data)
+			noct_free(lir_function[i].bytecode);
 	}
 }
 
-/* Search one bytecode span for a fixed non-empty ASCII token. */
+/*
+ * Make the replacement names of one module.
+ *
+ * The source path gives way to "#" and the module number, zero padded to the
+ * length of the path, so that two modules of an application never share a
+ * replaced name.
+ */
 static bool
-bcback_app_contains_bytes(
-	const uint8_t *data,
-	uint32_t size,
-	const char *needle)
+bcback_app_make_rename(
+	const char *source,
+	uint32_t module_index,
+	struct bcback_app_rename *rename)
 {
-	size_t needle_size;
-	uint32_t i;
-	int cmp;
+	char *token;
+	uint32_t value;
+	size_t length;
+	size_t digits;
+	size_t pos;
 
-	/* Measures the token length and handles empty or oversized needles. */
-	needle_size = strlen(needle);
-	if (needle_size == 0)
-		return true;
-	if ((size_t)size < needle_size)
+	assert(source != NULL);
+	assert(rename != NULL);
+
+	/* Counts the decimal digits of the module number. */
+	digits = 1;
+	for (value = module_index; value >= 10; value /= 10)
+		digits++;
+
+	/* Rejects a source path with no room for "#" and the module number. */
+	length = strlen(source);
+	if (length < digits + 1) {
+		printf(N_TR("Error: Cannot remove the source path from bytecode.\n"));
 		return false;
-
-	/* Compares the token at every possible byte offset. */
-	for (i = 0; (size_t)i <= (size_t)size - needle_size; i++) {
-		cmp = memcmp(data + i, needle, needle_size);
-		if (cmp == 0)
-			return true;
 	}
 
-	/* Reports that the token was not found in the bytecode span. */
-	return false;
+	/* Keeps the size of the hex encoded prefix within size_t. */
+	if (length > (SIZE_MAX - 16) / 2)
+		return false;
+
+	/* Formats the token that stands in for the source path. */
+	token = noct_malloc(length + 1);
+	if (token == NULL)
+		return false;
+
+	token[0] = '#';
+	memset(token + 1, '0', length - 1);
+	token[length] = '\0';
+	value = module_index;
+	for (pos = length; pos > length - digits; pos--) {
+		token[pos - 1] = (char)('0' + value % 10);
+		value /= 10;
+	}
+
+	/* Builds both prefixes with the path and with the token. */
+	rename->old_anon = bcback_app_make_prefix("$anon.", source, false);
+	rename->new_anon = bcback_app_make_prefix("$anon.", token, false);
+	rename->old_static = bcback_app_make_prefix("$static.", source, true);
+	rename->new_static = bcback_app_make_prefix("$static.", token, true);
+	noct_free(token);
+
+	/* Reports a failed allocation; the caller releases what was made. */
+	if (rename->old_anon == NULL || rename->new_anon == NULL ||
+	    rename->old_static == NULL || rename->new_static == NULL)
+		return false;
+
+	/* Succeeded: the replacement names are ready. */
+	return true;
+}
+
+/* Build one "<head><source>." prefix, with the source optionally hex encoded. */
+static char *
+bcback_app_make_prefix(
+	const char *head,
+	const char *source,
+	bool hex_encoded)
+{
+	static const char hex[] = "0123456789abcdef";
+	char *prefix;
+	char *p;
+	size_t head_length;
+	size_t length;
+	size_t i;
+	unsigned char c;
+
+	/* Allocates room for the longer, hex encoded form of the source. */
+	head_length = strlen(head);
+	length = strlen(source);
+	prefix = noct_malloc(head_length + length * 2 + 2);
+	if (prefix == NULL)
+		return NULL;
+
+	/* Writes the head, the source, and the separator. */
+	memcpy(prefix, head, head_length);
+	p = prefix + head_length;
+	for (i = 0; i < length; i++) {
+		c = (unsigned char)source[i];
+		if (hex_encoded) {
+			*p++ = hex[c >> 4];
+			*p++ = hex[c & 15];
+		} else {
+			*p++ = (char)c;
+		}
+	}
+	*p++ = '.';
+	*p = '\0';
+
+	/* Succeeded. */
+	return prefix;
+}
+
+/* Release the replacement names of one module. */
+static void
+bcback_app_cleanup_rename(
+	struct bcback_app_rename *rename)
+{
+	noct_free(rename->old_anon);
+	noct_free(rename->new_anon);
+	noct_free(rename->old_static);
+	noct_free(rename->new_static);
+}
+
+/*
+ * Tell what one link name says about the source path.
+ *
+ * Only the two forms that the compiler writes are recognized: an anonymous
+ * function name ends in a decimal number, and a static name ends in the hex
+ * encoded symbol name.
+ */
+static enum bcback_app_name_kind
+bcback_app_classify_name(
+	const char *name,
+	const struct bcback_app_rename *rename)
+{
+	const char *tail;
+	size_t length;
+	size_t tail_length;
+	int cmp;
+
+	/* Recognizes "$anon.<source>.<number>". */
+	cmp = strncmp(name, "$anon.", 6);
+	if (cmp == 0) {
+		length = strlen(rename->old_anon);
+		cmp = strncmp(name, rename->old_anon, length);
+		if (cmp != 0)
+			return BCBACK_APP_NAME_UNKNOWN;
+
+		tail = name + length;
+		tail_length = strspn(tail, "0123456789");
+		if (tail_length == 0 || tail[tail_length] != '\0')
+			return BCBACK_APP_NAME_UNKNOWN;
+
+		return BCBACK_APP_NAME_ANON;
+	}
+
+	/* Recognizes "$static.<hex of source>.<hex of name>". */
+	cmp = strncmp(name, "$static.", 8);
+	if (cmp == 0) {
+		length = strlen(rename->old_static);
+		cmp = strncmp(name, rename->old_static, length);
+		if (cmp != 0)
+			return BCBACK_APP_NAME_UNKNOWN;
+
+		tail = name + length;
+		tail_length = strspn(tail, "0123456789abcdef");
+		if (tail_length == 0 || tail_length % 2 != 0 || tail[tail_length] != '\0')
+			return BCBACK_APP_NAME_UNKNOWN;
+
+		return BCBACK_APP_NAME_STATIC;
+	}
+
+	/* Every other name carries no source path. */
+	return BCBACK_APP_NAME_PLAIN;
+}
+
+/* Replace the source path in one recognized link name, in place. */
+static void
+bcback_app_rename_name(
+	char *name,
+	enum bcback_app_name_kind kind,
+	const struct bcback_app_rename *rename)
+{
+	if (kind == BCBACK_APP_NAME_ANON)
+		memcpy(name, rename->new_anon, strlen(rename->new_anon));
+	else if (kind == BCBACK_APP_NAME_STATIC)
+		memcpy(name, rename->new_static, strlen(rename->new_static));
+}
+
+/*
+ * Replace the source path in the symbol names of one bytecode span.
+ *
+ * A string operand is a 4 byte length that counts the NUL, a 4 byte hash, and
+ * the characters.  OP_LOADSYMBOL and OP_SCONST put a 2 byte slot between the
+ * opcode and the string, so the opcode is 11 bytes before the characters and
+ * tells a symbol name from a value of the program.  OP_STORESYMBOL puts the
+ * string right after the opcode.
+ *
+ * The span may come from a damaged file, so nothing is read before the frame
+ * of a string is known to lie inside it.
+ */
+static bool
+bcback_app_rename_bytecode(
+	uint8_t *data,
+	uint32_t size,
+	const struct bcback_app_rename *rename)
+{
+	enum bcback_app_name_kind kind;
+	const uint8_t *end;
+	uint8_t opcode;
+	uint32_t length;
+	uint32_t hash;
+	uint32_t i;
+
+	/* Looks at every offset where the characters of a string can start. */
+	for (i = 9; i < size; i++) {
+		/* Passes over bytes that cannot start a link name of this kind. */
+		if (data[i] != '$')
+			continue;
+
+		/* Requires a length that matches a string ending inside the span. */
+		length = ((uint32_t)data[i - 8] << 24) |
+			 ((uint32_t)data[i - 7] << 16) |
+			 ((uint32_t)data[i - 6] << 8) |
+			 (uint32_t)data[i - 5];
+		if (length == 0 || length > size - i)
+			continue;
+		end = memchr(data + i, '\0', length);
+		if (end != data + i + length - 1)
+			continue;
+
+		/* Passes over names that carry no source path. */
+		kind = bcback_app_classify_name((const char *)(data + i), rename);
+		if (kind == BCBACK_APP_NAME_PLAIN)
+			continue;
+
+		/*
+		 * A "$static." name is replaced wherever it stands, because a
+		 * static "let" passes its name to Global.markConst() as a string
+		 * constant; a program that spells that whole name out in a string
+		 * of its own has it replaced too.  A "$anon." name is only ever
+		 * loaded as a symbol.
+		 */
+		opcode = i >= 11 ? data[i - 11] : OP_NOP;
+		if (kind != BCBACK_APP_NAME_STATIC &&
+		    !(kind == BCBACK_APP_NAME_ANON && opcode == OP_LOADSYMBOL)) {
+			/* Leaves a string constant of the program as it is. */
+			if (opcode == OP_SCONST)
+				continue;
+
+			/* Refuses a symbol name that would keep the source path. */
+			return false;
+		}
+
+		/* Replaces the path and renews the hash that precedes the string. */
+		bcback_app_rename_name((char *)(data + i), kind, rename);
+		hash = noct_string_hash((const char *)(data + i));
+		data[i - 4] = (uint8_t)(hash >> 24);
+		data[i - 3] = (uint8_t)(hash >> 16);
+		data[i - 2] = (uint8_t)(hash >> 8);
+		data[i - 1] = (uint8_t)hash;
+	}
+
+	/* Succeeded: no symbol name of the span carries the source path. */
+	return true;
 }
 
 /* Test whether any serialized source identity needs canonicalization. */
@@ -692,27 +999,24 @@ bcback_app_inspected_needs_rewrite(
 	return false;
 }
 
-/* Reject source rewrites that would require a bytecode symbol relinker. */
+/* Reject source rewrites that would leave the path in a function name. */
 static bool
 bcback_app_inspected_safe_to_rewrite(
-	const struct bytecode_file_module *module)
+	const struct bytecode_file_module *module,
+	const struct bcback_app_rename *rename)
 {
 	const struct bytecode_file_function *function;
+	enum bcback_app_name_kind kind;
 	uint32_t i;
-	bool has_static;
 	int cmp;
 
-	/* Inspects every link name and raw opcode span conservatively. */
+	/* Inspects every link name; the bytecode is checked while rewritten. */
 	for (i = 0; i < module->function_count; i++) {
 		function = &module->function[i];
 
-		/* Rejects modules with static-qualified function names. */
-		if (strstr(function->name, "$static.") != NULL)
-			return false;
-
-		/* Rejects modules whose bytecode references static-qualified symbols. */
-		has_static = bcback_app_contains_bytes(function->bytecode.data, function->bytecode.size, "$static.");
-		if (has_static)
+		/* Rejects names that hold a path in a form that is not replaced. */
+		kind = bcback_app_classify_name(function->name, rename);
+		if (kind == BCBACK_APP_NAME_UNKNOWN)
 			return false;
 
 		/* Rejects initializers that do not match the module source name. */

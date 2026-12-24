@@ -107,6 +107,13 @@ main(void)
 		return 1;
 	}
 
+#if defined(NOCT_USE_MULTITHREAD)
+	if (!noct_register_api_thread(env)) {
+		printf("Failed to register the Thread API.\n");
+		return 1;
+	}
+#endif
+
 	if (!init_aot_code(env)) {
 		printf("Failed to register AOT functions.\n");
 		return 1;

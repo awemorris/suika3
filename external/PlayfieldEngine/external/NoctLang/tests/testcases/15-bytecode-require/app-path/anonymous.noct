@@ -1,0 +1,4 @@
+func main() {
+    var f = (x) => { var g = (y) => { return y * 3; }; return g(x) + 1; };
+    print(f(4));
+}

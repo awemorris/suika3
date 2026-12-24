@@ -402,6 +402,9 @@ msgstr "作用中的 Vulkan 緩衝區沒有儲存空間。"
 msgid "An inactive Vulkan buffer requested a transfer."
 msgstr "非作用中的 Vulkan 緩衝區要求傳輸。"
 
+msgid "Anonymous function name is too long."
+msgstr "匿名函式名稱過長。"
+
 msgid "Application container cannot be used as a module: %s"
 msgstr "應用程式容器不能用作模組：%s"
 
@@ -864,11 +867,17 @@ msgstr "錯誤：無法組譯應用程式記錄。\n"
 msgid "Error: Cannot prepare application module %s.\n"
 msgstr "錯誤：無法準備應用程式模組 %s。\n"
 
+msgid "Error: Cannot remove the source path from bytecode.\n"
+msgstr "錯誤：無法從位元組碼中移除來源路徑。\n"
+
 msgid "Error: Invalid application at byte %lu: %s\n"
 msgstr "錯誤：應用程式在位元組 %lu 處無效：%s\n"
 
 msgid "Error: Invalid application source name.\n"
 msgstr "錯誤：應用程式來源名稱無效。\n"
+
+msgid "Error: Invalid bytecode function name.\n"
+msgstr "錯誤：位元組碼函式名稱無效。\n"
 
 msgid "Error: Invalid bytecode source name.\n"
 msgstr "錯誤：位元組碼來源名稱無效。\n"
@@ -2933,9 +2942,6 @@ msgstr "超出大小運算式限制"
 
 msgid "sparse runtime argument namespace"
 msgstr "稀疏的執行階段環境引數命名空間"
-
-msgid "static declarations require a relative source path."
-msgstr "static 宣告需要相對原始碼路徑。"
 
 msgid "the Direct3D 12 device was removed"
 msgstr "Direct3D 12 裝置已移除"

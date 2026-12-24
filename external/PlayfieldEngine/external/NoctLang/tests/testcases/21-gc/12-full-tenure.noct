@@ -1,0 +1,15 @@
+// Fills the tenure region up to a few percent of its end with live objects.
+func main() {
+    var n = 4000;
+    var keep = [];
+    for (i in 0..n) {
+        keep[i] = ["k" + i, i];
+    }
+    var bad = 0;
+    for (i in 0..n) {
+        if (keep[i][0] != "k" + i || keep[i][1] != i) {
+            bad = bad + 1;
+        }
+    }
+    print("bad " + bad);
+}

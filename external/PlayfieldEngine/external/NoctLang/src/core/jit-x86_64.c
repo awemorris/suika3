@@ -395,7 +395,7 @@ jit_put_qword(
 	    /* call *%rax */                 IB(0xff); IB(0xd0);                                                    \
 	    /* addq %rsp, 32 */              IB(0x48); IB(0x83); IB(0xc4); IB(0x20);                                \
 														    \
-	    /* testl %eax, %eax */           IB(0x83); IB(0xF8); IB(0x00);                                          \
+	    /* testb %al, %al */             IB(0x84); IB(0xc0); IB(0x90);                                          \
 	    /* jne 8 <next> */               IB(0x75); IB(0x03);                                                    \
 	    /* jmp *%r13 */                  IB(0x41); IB(0xFF); IB(0xE5);                                          \
 	/* next: */                                                                                                 \
@@ -414,7 +414,7 @@ jit_put_qword(
 	    /* movabs f -> %rax */           IB(0x48); IB(0xb8); IQ((uint64_t)f);                                   \
 	    /* call *%rax */                 IB(0xff); IB(0xd0);                                                    \
 														    \
-	    /* testl %eax, %eax */           IB(0x83); IB(0xF8); IB(0x00);                                          \
+	    /* testb %al, %al */             IB(0x84); IB(0xc0); IB(0x90);                                          \
 	    /* jne 8 <next> */               IB(0x75); IB(0x03);                                                    \
 	    /* jmp *%r13 */                  IB(0x41); IB(0xff); IB(0xe5);                                          \
 	    /* next: */                                                                                             \
@@ -437,7 +437,7 @@ jit_put_qword(
 	    /* call *%rax */                 IB(0xff); IB(0xd0);                                                    \
 	    /* addq %rsp, 32 */              IB(0x48); IB(0x83); IB(0xc4); IB(0x20);                                \
 														    \
-	    /* testl %eax, %eax */           IB(0x83); IB(0xf8); IB(0x00);                                          \
+	    /* testb %al, %al */             IB(0x84); IB(0xc0); IB(0x90);                                          \
 	    /* jne 8 <next> */               IB(0x75); IB(0x03);                                                    \
 	    /* jmp *%r13 */                  IB(0x41); IB(0xff); IB(0xe5);                                          \
 	    /* next:*/                                                                                              \
@@ -456,7 +456,7 @@ jit_put_qword(
 	    /* movabs f -> %r8 */            IB(0x49); IB(0xb8); IQ((uint64_t)f);                                   \
 	    /* call *%r8 */                  IB(0x41); IB(0xff); IB(0xd0);                                          \
 														    \
-	    /* testl %eax, %eax */           IB(0x83); IB(0xf8); IB(0x00);                                          \
+	    /* testb %al, %al */             IB(0x84); IB(0xc0); IB(0x90);                                          \
 	    /* jne 8 <next> */               IB(0x75); IB(0x03);                                                    \
 	    /* jmp *%r13 */                  IB(0x41); IB(0xff); IB(0xe5);                                          \
 	/* next:*/                                                                                                  \
@@ -712,10 +712,12 @@ jit_visit_iconst_op(
 	int dst;
 	uint32_t val;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int reg;
 	int slot;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_IMM32(val);
@@ -941,7 +943,7 @@ jit_visit_sconst_op(
 
 			/* addq %rsp, $64 */                           IB(0x48); IB(0x83); IB(0xc4); IB(0x40);
 
-			/* testl %eax, %eax */                         IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                           IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                             IB(0x75); IB(0x03);
 
@@ -972,7 +974,7 @@ jit_visit_sconst_op(
 
 			/* call *%rax */                               IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                         IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                           IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                             IB(0x75); IB(0x03);
 
@@ -1017,7 +1019,7 @@ jit_visit_aconst_op(
 
 			/* add %rsp, 32 */                        IB(0x48); IB(0x83); IB(0xc4); IB(0x20);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -1042,7 +1044,7 @@ jit_visit_aconst_op(
 
 			/* call *%rax */                          IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -1087,7 +1089,7 @@ jit_visit_dconst_op(
 
 			/* addq %rsp, 32 */                     IB(0x48); IB(0x83); IB(0xc4); IB(0x20);
 
-			/* testl %eax, %eax */                  IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                    IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                      IB(0x75); IB(0x03);
 
@@ -1112,7 +1114,7 @@ jit_visit_dconst_op(
 
 			/* call *%r8 */                         IB(0x41); IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                  IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                    IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                      IB(0x75); IB(0x03);
 
@@ -2247,7 +2249,9 @@ jit_visit_vindex_hint_op(
 	int base_ofs;
 	uint32_t imm_value;
 	int portable_force;
+#ifdef DEBUG_DUMP
 	int native;
+#endif
 	bool scanned;
 
 	CONSUME_TMPVAR(a);
@@ -2388,7 +2392,6 @@ jit_visit_subjnz_op(
 	int value;
 	int decrement;
 	uint32_t target_lpc;
-	bool hinted;
 	int ofs;
 	int index_ofs;
 	int stop_ofs;
@@ -3850,7 +3853,7 @@ jit_visit_loadsymbol_op(
 
 			/* addq %rsp, 64 */                       IB(0x48); IB(0x83); IB(0xc4); IB(0x40);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -3879,7 +3882,7 @@ jit_visit_loadsymbol_op(
 
 			/* call *%rax */                          IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -3931,7 +3934,7 @@ jit_visit_storesymbol_op(
 
 			/* addq %rsp, $64 */                       IB(0x48); IB(0x83); IB(0xc4); IB(0x40);
 
-			/* testl %eax, %eax */                     IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                       IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                         IB(0x75); IB(0x03);
 
@@ -3960,7 +3963,7 @@ jit_visit_storesymbol_op(
 
 			/* call *%rax */                           IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                     IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                       IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                         IB(0x75); IB(0x03);
 
@@ -4017,7 +4020,7 @@ jit_visit_loaddot_op(
 
 			/* addq %rsp, $64 */                      IB(0x48); IB(0x83); IB(0xc4); IB(0x40);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -4048,7 +4051,7 @@ jit_visit_loaddot_op(
 
 			/* call *%rax */                          IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -4105,7 +4108,7 @@ jit_visit_storedot_op(
 
 			/* addq %rsp, $64 */                     IB(0x48); IB(0x83); IB(0xc4); IB(0x40);
 
-			/* testl %eax, %eax */                   IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                     IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                       IB(0x75); IB(0x03);
 
@@ -4136,7 +4139,7 @@ jit_visit_storedot_op(
 
 			/* call *%rax */                         IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                   IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                     IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                       IB(0x75); IB(0x03);
 
@@ -4164,7 +4167,7 @@ jit_visit_call_op(
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(func);
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 	for (i = 0; i < arg_count; i++) {
 		CONSUME_TMPVAR(arg_tmp);
 		arg[i] = arg_tmp;
@@ -4180,8 +4183,7 @@ jit_visit_call_op(
 
 		arg_addr = (uint64_t)(intptr_t)ctx->code;
 		for (i = 0; i < arg_count; i++) {
-			memcpy(ctx->code, &arg[i], sizeof(arg[i]));
-			ctx->code = (uint8_t *)ctx->code + 4;
+			ID((uint32_t)arg[i]);
 		}
 	} else {
 		arg_addr = 0;
@@ -4214,7 +4216,7 @@ jit_visit_call_op(
 
 			/* addq %rsp, $64 */                     IB(0x48); IB(0x83); IB(0xC4); IB(0x40);
 
-			/* test eax, eax */                      IB(0x83); IB(0xF8); IB(0x00);
+			/* testb %al, %al */                     IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                       IB(0x75); IB(0x03);
 
@@ -4243,7 +4245,7 @@ jit_visit_call_op(
 
 			/* call *%rax */                         IB(0xFF); IB(0xD0);
 
-			/* cmpl $0, %eax */                      IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                     IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                       IB(0x75); IB(0x03);
 
@@ -4278,7 +4280,7 @@ jit_visit_thiscall_op(
 	symbol = NULL;
 	symbol_len = 0;
 	symbol_hash = (uint32_t)arg_tmp;
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 	for (i = 0; i < arg_count; i++) {
 		CONSUME_TMPVAR(arg_tmp);
 		arg[i] = arg_tmp;
@@ -4293,8 +4295,7 @@ jit_visit_thiscall_op(
 
 	arg_addr = (uint64_t)(intptr_t)ctx->code;
 	for (i = 0; i < arg_count; i++) {
-		memcpy(ctx->code, &arg[i], sizeof(arg[i]));
-		ctx->code = (uint8_t *)ctx->code + 4;
+		ID((uint32_t)arg[i]);
 	}
 
 	if (IS_MSABI) {
@@ -4330,7 +4331,7 @@ jit_visit_thiscall_op(
 
 			/* addq %rsp, $64 */                           IB(0x48); IB(0x83); IB(0xc4); IB(0x40);
 
-			/* testl %eax, %eax */                         IB(0x83); IB(0xF8); IB(0x00);
+			/* testb %al, %al */                           IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                             IB(0x75); IB(0x03);
 
@@ -4371,7 +4372,7 @@ jit_visit_thiscall_op(
 
 			/* add %rsp, 32 */                            IB(0x48); IB(0x83); IB(0xc4); IB(0x20);
 
-			/* testl %eax, %eax */                         IB(0x83); IB(0xF8); IB(0x00);
+			/* testb %al, %al */                           IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                            IB(0x75); IB(0x03);
 
@@ -4552,7 +4553,7 @@ jit_visit_safepoint_op(
 
 			/* addq %rsp, $32 */                      IB(0x48); IB(0x83); IB(0xc4); IB(0x20);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -4573,7 +4574,7 @@ jit_visit_safepoint_op(
 
 			/* call *%rax */                          IB(0xff); IB(0xd0);
 
-			/* testl %eax, %eax */                    IB(0x83); IB(0xf8); IB(0x00);
+			/* testb %al, %al */                      IB(0x84); IB(0xc0); IB(0x90);
 
 			/* jne 8 <next> */                        IB(0x75); IB(0x03);
 
@@ -4761,9 +4762,11 @@ jit_visit_pload8u_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
 	uint32_t next_use;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
@@ -4891,8 +4894,10 @@ jit_visit_pstore8_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
+#endif
 
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
@@ -5046,9 +5051,11 @@ jit_visit_pload8s_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
 	uint32_t next_use;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
@@ -5175,9 +5182,11 @@ jit_visit_pload16u_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
 	uint32_t next_use;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
@@ -5304,9 +5313,11 @@ jit_visit_pload16s_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
 	uint32_t next_use;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
@@ -5433,9 +5444,11 @@ jit_visit_pload32_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
 	uint32_t next_use;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(base);
@@ -5593,8 +5606,10 @@ jit_visit_pstore16_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
+#endif
 
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
@@ -5688,8 +5703,10 @@ jit_visit_pstore32_op(
 	int32_t byte_disp;
 	uint8_t mod;
 #endif
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool cursor_ok;
+#endif
 
 	CONSUME_TMPVAR(base);
 	CONSUME_TMPVAR(ofs);
@@ -5856,6 +5873,7 @@ jit_visit_iadd_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -5872,6 +5890,7 @@ jit_visit_iadd_op(
 	int32_t imm;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6024,6 +6043,7 @@ jit_visit_isub_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -6040,6 +6060,7 @@ jit_visit_isub_op(
 	int32_t imm;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6184,6 +6205,7 @@ jit_visit_imul_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -6192,6 +6214,7 @@ jit_visit_imul_op(
 	int32_t imm;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6329,12 +6352,14 @@ jit_visit_idiv_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
 	unsigned pins;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6431,12 +6456,14 @@ jit_visit_imod_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
 	unsigned pins;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6536,6 +6563,7 @@ jit_visit_iand_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -6550,6 +6578,7 @@ jit_visit_iand_op(
 	int32_t imm;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6702,6 +6731,7 @@ jit_visit_ior_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -6710,6 +6740,7 @@ jit_visit_ior_op(
 	int32_t imm;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6846,6 +6877,7 @@ jit_visit_ixor_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -6854,6 +6886,7 @@ jit_visit_ixor_op(
 	int32_t imm;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -6990,11 +7023,13 @@ jit_visit_ishl_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int rd;
 	unsigned pins;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7092,11 +7127,13 @@ jit_visit_ishr_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int rd;
 	unsigned pins;
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7194,8 +7231,10 @@ jit_visit_ilt_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7254,8 +7293,10 @@ jit_visit_ilte_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7314,8 +7355,10 @@ jit_visit_igt_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7374,8 +7417,10 @@ jit_visit_igte_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7434,8 +7479,10 @@ jit_visit_fadd_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7496,8 +7543,10 @@ jit_visit_fsub_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7558,8 +7607,10 @@ jit_visit_fmul_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7620,8 +7671,10 @@ jit_visit_fdiv_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7682,8 +7735,10 @@ jit_visit_flt_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7743,8 +7798,10 @@ jit_visit_flte_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7804,8 +7861,10 @@ jit_visit_fgt_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7864,8 +7923,10 @@ jit_visit_fgte_op(
 	int dst_tmp;
 	int result_type;
 	bool write_tag;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool ok;
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -7932,6 +7993,7 @@ jit_visit_idiv_checked_op(
 	uint8_t *store_target;
 	uint8_t *cold_target;
 	uint8_t *done_target;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -7940,8 +8002,11 @@ jit_visit_idiv_checked_op(
 	int32_t min2;
 	int32_t max2;
 	bool proven;
+#endif
 	bool ok;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -8093,6 +8158,7 @@ jit_visit_imod_checked_op(
 	uint8_t *store_target;
 	uint8_t *cold_target;
 	uint8_t *done_target;
+#if defined(NOCT_USE_OPTIMIZER)
 	int r1;
 	int r2;
 	int rd;
@@ -8101,8 +8167,11 @@ jit_visit_imod_checked_op(
 	int32_t min2;
 	int32_t max2;
 	bool proven;
+#endif
 	bool ok;
+#if defined(NOCT_USE_OPTIMIZER)
 	bool elided;
+#endif
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(src1);
@@ -8255,7 +8324,7 @@ static uint32_t
 jit_detect_simd_caps(
 	void)
 {
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__ZCC__)
 	uint32_t a, b, c, d;
 	uint32_t xcr0_lo, xcr0_hi;
 	uint32_t caps;

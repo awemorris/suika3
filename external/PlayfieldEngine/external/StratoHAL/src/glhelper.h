@@ -148,12 +148,16 @@ extern void (APIENTRY *glActiveTexture)(GLenum texture);
 #define glDeleteTextures q_glDeleteTextures
 #define glEnable q_glEnable
 #define glBlendFunc q_glBlendFunc
+#define glBlendEquation q_glBlendEquation
+#define glColorMask q_glColorMask
 #define glDrawElements q_glDrawElements
 void q_glViewport(GLint x, GLint y, GLsizei width, GLsizei height);
 void q_glClear(GLbitfield mask);
 void q_glClearColor(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 void q_glEnable(GLenum cap);
 void q_glBlendFunc(GLenum sfactor, GLenum dfactor);
+void q_glBlendEquation(GLenum mode);
+void q_glColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
 void q_glFlush(void);
 void q_glGenTextures(GLsizei n, GLuint *textures);
 void q_glActiveTexture(GLenum texture);

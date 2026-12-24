@@ -212,6 +212,21 @@ om_merge_dict(
 
 /*
  * ===========================================================================
+ *  Identity
+ * ===========================================================================
+ */
+
+/*
+ * Check if two values of a reference type refer to the same object.
+ */
+bool
+om_is_same_object(
+	struct rt_env *env,
+	struct rt_value *a,
+	struct rt_value *b);
+
+/*
+ * ===========================================================================
  *  GC
  * ===========================================================================
  */
@@ -277,5 +292,24 @@ om_enter_blocking(
 void
 om_leave_blocking(
 	struct rt_env *env);
+
+#if defined(NOCT_USE_MULTITHREAD)
+/*
+ * Stop every other thread before the VM is destroyed.
+ *
+ * The calling thread becomes the STW executor. Other threads park at their
+ * next safepoint, and stay parked until om_resume_threads() is called.
+ */
+void
+om_stop_threads(
+	struct rt_env *env);
+
+/*
+ * Resume the threads stopped by om_stop_threads().
+ */
+void
+om_resume_threads(
+	struct rt_env *env);
+#endif
 
 #endif

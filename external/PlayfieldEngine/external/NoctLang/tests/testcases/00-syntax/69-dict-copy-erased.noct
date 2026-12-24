@@ -1,0 +1,101 @@
+// A copy must keep every entry that remains after erasures.
+
+// Makes a dictionary of 60 entries and erases 40 of them.
+func make() {
+    var d = {};
+    for (i in 0..60)
+        d["r" + i] = i;
+    for (i in 0..60) {
+        if (i % 3 != 0)
+            Dict.remove(d, "r" + i);
+    }
+    return d;
+}
+
+// Counts the remaining entries that are found with their own values.
+func found(d) {
+    var n = 0;
+    for (i in 0..60) {
+        if (i % 3 == 0) {
+            if (Dict.hasKey(d, "r" + i)) {
+                if (d["r" + i] == i)
+                    n = n + 1;
+            }
+        }
+    }
+    return n;
+}
+
+// Counts the erased entries that are still found.
+func ghosts(d) {
+    var n = 0;
+    for (i in 0..60) {
+        if (i % 3 != 0) {
+            if (Dict.hasKey(d, "r" + i))
+                n = n + 1;
+        }
+    }
+    return n;
+}
+
+// Counts the entries that are visited by an iteration.
+func visited(d) {
+    var n = 0;
+    for (k, v in d)
+        n = n + 1;
+    return n;
+}
+
+func show(name, d) {
+    print(name + " " + Dict.size(d) + " " + found(d) + " " + ghosts(d) + " " + visited(d));
+}
+
+func main() {
+    // The copy shows the 20 remaining entries and no erased one.
+    var src = make();
+    show("source", src);
+    show("copy", Dict.copy(src));
+
+    // Entries added to a copy take the erased slots, then expand it.
+    var added = Dict.copy(src);
+    for (i in 0..200)
+        added["n" + i] = i;
+    var n = 0;
+    for (i in 0..200) {
+        if (added["n" + i] == i)
+            n = n + 1;
+    }
+    print("added " + Dict.size(added) + " " + found(added) + " " + n);
+    show("source", src);
+
+    // Entries erased from a copy stay in the source.
+    var erased = Dict.copy(src);
+    for (i in 0..30) {
+        if (i % 3 == 0)
+            Dict.remove(erased, "r" + i);
+    }
+    show("erased", erased);
+    show("source", src);
+
+    // Changes to the source do not reach the copy.
+    var copy = Dict.copy(src);
+    for (i in 0..60) {
+        if (i % 3 == 0)
+            Dict.remove(src, "r" + i);
+    }
+    src.r0 = 1000;
+    src.other = 1;
+    show("copy", copy);
+    print(copy.r0);
+    print(Dict.hasKey(copy, "other"));
+
+    // A copy of a copy, and a copy that lives through collections.
+    var again = Dict.copy(copy);
+    GC.youngGC();
+    GC.youngGC();
+    GC.youngGC();
+    GC.oldGC();
+    GC.compactGC();
+    show("again", again);
+    show("copy", copy);
+}

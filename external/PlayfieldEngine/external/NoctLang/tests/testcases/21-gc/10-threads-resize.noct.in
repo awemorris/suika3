@@ -1,0 +1,41 @@
+// One thread resizes an array while the others write to it and copy it.
+// Only one thread changes the size, so it must see each size it asked for.
+func resizer(p) {
+    var bad = 0;
+    for (i in 0..STEPS) {
+        var n = 16 + (i * 7) % 180;
+        Array.resize(p.a, n);
+        if (Array.size(p.a) != n) bad = bad + 1;
+        var last = p.a[n - 1];
+        if (n > 8 && last != 0 && last != n - 1) bad = bad + 1;
+    }
+    return bad;
+}
+func writer(p) {
+    for (i in 0..STEPS) p.a[i % 8] = i;
+    return 0;
+}
+func copier(p) {
+    var bad = 0;
+    for (i in 0..STEPS) {
+        var c = Array.copy(p.a);
+        var g = [i, i, i];
+        var n = Array.size(c);
+        if (n < 16 || n > 195) bad = bad + 1;
+        if (g[2] != i) bad = bad + 1;
+    }
+    return bad;
+}
+func main() {
+    var a = [];
+    for (i in 0..16) a[i] = i;
+    var p = {a: a};
+    var t = [];
+    t[0] = Thread.createThread(resizer, p);
+    t[1] = Thread.createThread(writer, p);
+    t[2] = Thread.createThread(copier, p);
+    t[3] = Thread.createThread(copier, p);
+    var bad = 0;
+    for (i in 0..4) bad = bad + Thread.joinThread(t[i]);
+    print(bad);
+}

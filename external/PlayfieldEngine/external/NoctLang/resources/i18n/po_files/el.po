@@ -402,6 +402,9 @@ msgstr "Μια ενεργή ενδιάμεση μνήμη Vulkan δεν έχει
 msgid "An inactive Vulkan buffer requested a transfer."
 msgstr "Μια ανενεργή ενδιάμεση μνήμη Vulkan ζήτησε μεταφορά."
 
+msgid "Anonymous function name is too long."
+msgstr "Το όνομα της ανώνυμης συνάρτησης είναι πολύ μεγάλο."
+
 msgid "Application container cannot be used as a module: %s"
 msgstr "Ο περιέκτης της εφαρμογής δεν μπορεί να χρησιμοποιηθεί ως μονάδα: %s"
 
@@ -864,11 +867,17 @@ msgstr "Σφάλμα: Δεν είναι δυνατή η συναρμολόγησ
 msgid "Error: Cannot prepare application module %s.\n"
 msgstr "Σφάλμα: Δεν είναι δυνατή η προετοιμασία της μονάδας εφαρμογής %s.\n"
 
+msgid "Error: Cannot remove the source path from bytecode.\n"
+msgstr "Σφάλμα: δεν είναι δυνατή η αφαίρεση της διαδρομής πηγής από τον bytecode.\n"
+
 msgid "Error: Invalid application at byte %lu: %s\n"
 msgstr "Σφάλμα: Μη έγκυρη εφαρμογή στο byte %lu: %s\n"
 
 msgid "Error: Invalid application source name.\n"
 msgstr "Σφάλμα: Μη έγκυρο όνομα πηγής εφαρμογής.\n"
+
+msgid "Error: Invalid bytecode function name.\n"
+msgstr "Σφάλμα: μη έγκυρο όνομα συνάρτησης bytecode.\n"
 
 msgid "Error: Invalid bytecode source name.\n"
 msgstr "Σφάλμα: Μη έγκυρο όνομα πηγής bytecode.\n"
@@ -2933,9 +2942,6 @@ msgstr "υπέρβαση ορίου εκφράσεων μεγέθους"
 
 msgid "sparse runtime argument namespace"
 msgstr "αραιός χώρος ονομάτων ορισμάτων περιβάλλοντος εκτέλεσης"
-
-msgid "static declarations require a relative source path."
-msgstr "Οι δηλώσεις static απαιτούν σχετική διαδρομή πηγαίου κώδικα."
 
 msgid "the Direct3D 12 device was removed"
 msgstr "η συσκευή Direct3D 12 αφαιρέθηκε"

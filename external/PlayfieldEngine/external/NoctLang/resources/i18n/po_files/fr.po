@@ -402,6 +402,9 @@ msgstr "Un tampon Vulkan actif n’a pas de stockage."
 msgid "An inactive Vulkan buffer requested a transfer."
 msgstr "Un tampon Vulkan inactif a demandé un transfert."
 
+msgid "Anonymous function name is too long."
+msgstr "Le nom de la fonction anonyme est trop long."
+
 msgid "Application container cannot be used as a module: %s"
 msgstr "Le conteneur de l’application ne peut pas être utilisé comme module : %s"
 
@@ -864,11 +867,17 @@ msgstr "Erreur : impossible d’assembler les enregistrements de l’application
 msgid "Error: Cannot prepare application module %s.\n"
 msgstr "Erreur : impossible de préparer le module d’application %s.\n"
 
+msgid "Error: Cannot remove the source path from bytecode.\n"
+msgstr "Erreur : impossible de retirer le chemin source du bytecode.\n"
+
 msgid "Error: Invalid application at byte %lu: %s\n"
 msgstr "Erreur : application non valide à l’octet %lu : %s\n"
 
 msgid "Error: Invalid application source name.\n"
 msgstr "Erreur : nom de source d’application non valide.\n"
+
+msgid "Error: Invalid bytecode function name.\n"
+msgstr "Erreur : nom de fonction de bytecode non valide.\n"
 
 msgid "Error: Invalid bytecode source name.\n"
 msgstr "Erreur : nom de source de bytecode non valide.\n"
@@ -2933,9 +2942,6 @@ msgstr "limite d’expressions de taille dépassée"
 
 msgid "sparse runtime argument namespace"
 msgstr "espace de noms d’arguments de l’environnement d’exécution clairsemé"
-
-msgid "static declarations require a relative source path."
-msgstr "Les déclarations static exigent un chemin de code source relatif."
 
 msgid "the Direct3D 12 device was removed"
 msgstr "le périphérique Direct3D 12 a été supprimé"

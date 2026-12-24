@@ -14,7 +14,7 @@
 
 #define CPU_RELAX_BASE_INITIALIZER	((uint64_t)(int64_t)-1)
 
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__ZCC__)
 
 /* Atomically loads an integer with relaxed ordering. */
 static INLINE int
@@ -191,6 +191,14 @@ cpu_relax(
 #elif defined(__powerpc__) || defined(__ppc__) || defined(__PPC__)
 	/* Spin Loop Hint */
 	__asm__ __volatile__("or 27,27,27");
+#elif defined(__riscv)
+#if defined(__riscv_zihintpause) || defined(__ZCC__)
+	/* PAUSE */
+	__asm__ __volatile__("pause");
+#else
+	/* PAUSE (FENCE W,0) for assemblers without Zihintpause */
+	__asm__ __volatile__(".insn i 0x0F, 0, x0, x0, 0x010");
+#endif
 #endif
 }
 

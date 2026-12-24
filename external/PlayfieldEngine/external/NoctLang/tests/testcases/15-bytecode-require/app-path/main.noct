@@ -1,0 +1,7 @@
+require first;
+require other;
+func main() {
+    print(get_first());
+    print(get_first());
+    print(get_other());
+}

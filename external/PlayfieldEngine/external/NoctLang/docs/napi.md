@@ -131,6 +131,13 @@ A value may be initialized by the `NOCT_ZERO` macro.
 NoctValue v = NOCT_ZERO; // NOCT_VALUE_INT, 0
 ```
 
+Do not compare the object addresses of two values.  An array or a dictionary
+gets a new address when it grows, and an older reference to it may keep the
+previous one until a garbage collection.
+
+A value of an array or a dictionary under construction may already have its
+type while its object address is still `NULL`.
+
 ### NoctFunc *
 
 The type `NoctFunc` indicates a function in a virtual machine.
@@ -261,7 +268,9 @@ This API enters the virtual machine in the current thread and invokes
 a function by name.
 
 It executes the specified function with the given arguments and stores
-the results in the provided return value slot.
+the results in the provided return value slot. A Noct function that
+ends without a `return` statement, or with a `return;` without a value,
+gives the integer `0`.
 
 ```
 bool
@@ -312,6 +321,9 @@ This API calls a function.
 
 While `noct_enter_vm()` receives a function name, `noct_call()`
 receives a function object.
+
+The result of a native function that sets no return value is
+unspecified. See `noct_set_return()`.
 
 ```
 bool
@@ -678,6 +690,10 @@ noct_get_arg(
 
 This API sets the return value for the current stack frame.
 
+A native function should set a value on every successful path when its
+caller may use the result. The result of a native function that sets no
+value is unspecified, and programs must not rely on it.
+
 ```
 bool
 noct_set_return(
@@ -772,7 +788,9 @@ noct_unpin_local(
 This API triggers a fast garbage collection pass, typically during a
 periodic pause such as VSync.
 
-This performs a collection of the young generation only.
+This performs a collection of the young generation.  It may collect the old
+generation first, when the old region is nearly full or holds many outdated
+copies of resized arrays and dictionaries.
 
 ```
 void
@@ -1443,7 +1461,7 @@ size_t noct_conf_gc_graduate_size = 256 * 1024;
 
 Tenure is the last stage region, i.e., tenure region size is the heap size.
 
-256 MB by default.
+256 MB by default, unless the build defines `NOCT_GC_TENURE_SIZE`.
 
 ```
 extern size_t noct_conf_gc_tenure_size = 256 * 1024 * 1024;

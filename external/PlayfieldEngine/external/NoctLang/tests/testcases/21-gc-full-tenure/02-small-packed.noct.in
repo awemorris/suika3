@@ -1,0 +1,28 @@
+// WIDTH live strings nearly fill the tenure region.  Then small packed buffers
+// come from reused blocks of that region, and must still start at zero.
+func main() {
+    var keep = [];
+    for (i in 0..WIDTH) {
+        keep[i] = "k" + i;
+    }
+
+    var x = 7;
+    for (i in 0..8000) {
+        var p = Packed.uint8(48);
+        for (q in 0..48) {
+            if (p[q] != 0) {
+                // Stops here, before the region is full.
+                print("bad " + p[q]);
+                return;
+            }
+        }
+        for (q in 0..48) {
+            p[q] = 255;
+        }
+
+        // Replaces a live string, so that blocks become free.
+        x = (x * 1103 + 12345) % 65521;
+        keep[x % WIDTH] = ["v" + i, i];
+    }
+    print("bad 0");
+}

@@ -266,6 +266,29 @@ owned by the zedBSD tree. Configure fails when `ZEDBSD_SOURCE_DIR` is absent or
 does not identify a complete integration tree; it never falls back to host
 headers or host libc.
 
+### Choosing the Heap Size
+
+The default sizes of the three GC regions are fixed at build time.  Define
+`NOCT_GC_NURSERY_SIZE`, `NOCT_GC_GRADUATE_SIZE` or `NOCT_GC_TENURE_SIZE` in
+bytes to change them, for example:
+
+```sh
+cmake --preset static -DCMAKE_C_FLAGS=-DNOCT_GC_TENURE_SIZE=67108864
+```
+
+The `--gc-*-size` options of the command and the members of `NoctConfig` still
+override them at run time.
+
+### Checking the Garbage Collector
+
+`-DNOCT_ENABLE_GC_CHECK=ON` builds a runtime that walks the whole heap at
+every collection and compares each reference with the remember set.  It prints
+the first mistake to stderr and aborts.  The option is off by default, and a
+build without it contains no trace of the check.  The `debug-st` and
+`debug-mt` presets turn it on.  Each check costs time in
+proportion to the tenure space, so run such a build with a small one, as in
+`--gc-tenure-size=16777216`.
+
 ### Run
 
 To run a script:
@@ -309,6 +332,12 @@ noct --compile --app --path=lib:vendor application.nap main.noct
 
 A `.nap` application does not need source files, sidecar `.nbc` files, or a
 module resolver at run time.
+
+A `.nbc` file, and the C or Emacs Lisp translation of a source, carry the
+source path as it was given in the names they define, in hexadecimal in the
+names of `static` declarations.  Build what you distribute from a relative
+path, or package it as a `.nap` application, which replaces an absolute path
+or a path with `..`.
 
 Source and `.nbc` files can load a module from the current directory or a
 colon-separated search path.  In each directory, `framework.noct` is preferred
@@ -404,7 +433,7 @@ parallel execution backend.
 ```
   --gc-nursery-size=N  ... first GC space size in bytes (default: 2MB = 2097152)
   --gc-graduate-size=N ... second GC space size in bytes (default: 256KB = 262144)
-  --gc-tenure-size=N   ... final GC space size in bytes (default: 256MB = 268435456)
+  --gc-tenure-size=N   ... final GC space size in bytes (default: 256MB = 268435456, or as built)
   --gc-lop-threshold=N ... move objects larger than N-bytes to final GC space (default: 32KB = 32768)
 ```
 

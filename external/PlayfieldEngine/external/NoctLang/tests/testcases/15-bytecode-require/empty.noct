@@ -1,0 +1,20 @@
+func none() {}
+func some(a, b) {}
+class Base { method: (this) => {} }
+
+func main() {
+    var d = { run: (this) => {}, two: (this, x) => {}, idle: () => {} };
+    var o = new Base { };
+    for (i in 0..200) {
+        none();
+        some(i, "x");
+        d.run();
+        d.two(i);
+        d.idle();
+        o.method();
+    }
+    print(none());
+    print(some(1, 2));
+    print(d.idle());
+    print("end");
+}

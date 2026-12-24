@@ -13,6 +13,12 @@
 
 #include <noct/noct.h>
 #include <stdio.h>
+#include <locale.h>
+
+/* The directory of the message catalogs, which the build gives. */
+#ifndef LOCALEDIR
+#define LOCALEDIR "/usr/local/share/locale"
+#endif
 
 /*
  * Initializes the system locale and message catalog domain.
@@ -23,7 +29,7 @@ noct_init_locale(void)
 {
 	/* Binds the libnoct message domain using UTF-8 encoding. */
 	setlocale(LC_ALL, "");
-	bindtextdomain("libnoct", "/usr/local/share/locale");
+	bindtextdomain("libnoct", LOCALEDIR);
 	bind_textdomain_codeset("libnoct", "UTF-8");
 }
 

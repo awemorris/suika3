@@ -50,6 +50,10 @@ API.
 CPU code may divide eligible loops into multiple synchronous GPU regions in
 one function. This means successive offload sessions on the selected device,
 not simultaneous use of multiple physical GPUs.
+.PP
+Whether a function is interpreted, compiled to machine code or bytecode, or
+translated to C, its parameters, local variables, and temporary values may
+use up to 127 slots together.
 .SH OPTIONS
 .TP
 .B --compile
@@ -87,6 +91,12 @@ option must be used by itself.
 .B --ansic \fIout.c in_files...\fR
 Transpile the specified input source files into a single ANSI C source file
 \fIout.c\fR. The generated C file can be compiled with the Noct runtime.
+The runtime must be the same version as the translator or a later one.
+A generated file that does not call noct_ex_reserve_tmpvar_helper() is from
+an earlier version, which could lose local values at garbage collection, and
+must be generated again.
+A function may use up to 127 slots for its parameters, local variables,
+and temporary values together; a larger one is rejected.
 .TP
 .B --elisp \fIout.el in_files...\fR
 Transpile the specified input source files into a single Emacs Lisp file

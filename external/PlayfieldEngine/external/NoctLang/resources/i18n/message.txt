@@ -1594,6 +1594,18 @@ zh:非活动的 Vulkan 缓冲区请求了传输。
 tw:非作用中的 Vulkan 緩衝區要求傳輸。
 ja:非アクティブな Vulkan バッファが転送を要求しました。
 ---
+ID:Anonymous function name is too long.
+en:Anonymous function name is too long.
+es:El nombre de la función anónima es demasiado largo.
+fr:Le nom de la fonction anonyme est trop long.
+de:Der Name der anonymen Funktion ist zu lang.
+it:Il nome della funzione anonima è troppo lungo.
+el:Το όνομα της ανώνυμης συνάρτησης είναι πολύ μεγάλο.
+ru:Имя анонимной функции слишком длинное.
+zh:匿名函数名过长。
+tw:匿名函式名稱過長。
+ja:無名関数の名前が長すぎます。
+---
 ID:Application container cannot be used as a module: %s
 en:Application container cannot be used as a module: %s
 es:El contenedor de la aplicación no puede usarse como módulo: %s
@@ -3442,6 +3454,18 @@ zh:错误：无法准备应用程序模块 %s。\n
 tw:錯誤：無法準備應用程式模組 %s。\n
 ja:エラー: アプリケーションモジュール %s を準備できません。\n
 ---
+ID:Error: Cannot remove the source path from bytecode.\n
+en:Error: Cannot remove the source path from bytecode.\n
+es:Error: No se puede quitar la ruta de origen del bytecode.\n
+fr:Erreur : impossible de retirer le chemin source du bytecode.\n
+de:Fehler: Der Quellpfad kann nicht aus dem Bytecode entfernt werden.\n
+it:Errore: impossibile rimuovere il percorso sorgente dal bytecode.\n
+el:Σφάλμα: δεν είναι δυνατή η αφαίρεση της διαδρομής πηγής από τον bytecode.\n
+ru:Ошибка: не удаётся удалить путь к исходному файлу из байт-кода.\n
+zh:错误：无法从字节码中移除源路径。\n
+tw:錯誤：無法從位元組碼中移除來源路徑。\n
+ja:エラー: バイトコードからソースのパスを取り除けません。\n
+---
 ID:Error: Invalid application at byte %lu: %s\n
 en:Error: Invalid application at byte %lu: %s\n
 es:Error: Aplicación no válida en el byte %lu: %s\n
@@ -3465,6 +3489,18 @@ ru:Ошибка: недопустимое имя источника прилож
 zh:错误：应用程序源名称无效。\n
 tw:錯誤：應用程式來源名稱無效。\n
 ja:エラー: アプリケーションのソース名が無効です。\n
+---
+ID:Error: Invalid bytecode function name.\n
+en:Error: Invalid bytecode function name.\n
+es:Error: Nombre de función de bytecode no válido.\n
+fr:Erreur : nom de fonction de bytecode non valide.\n
+de:Fehler: Ungültiger Bytecode-Funktionsname.\n
+it:Errore: nome di funzione del bytecode non valido.\n
+el:Σφάλμα: μη έγκυρο όνομα συνάρτησης bytecode.\n
+ru:Ошибка: недопустимое имя функции байт-кода.\n
+zh:错误：字节码函数名无效。\n
+tw:錯誤：位元組碼函式名稱無效。\n
+ja:エラー: バイトコードの関数名が無効です。\n
 ---
 ID:Error: Invalid bytecode source name.\n
 en:Error: Invalid bytecode source name.\n
@@ -11721,18 +11757,6 @@ ru:разреженное пространство имён аргументов
 zh:稀疏的运行时环境实参命名空间
 tw:稀疏的執行階段環境引數命名空間
 ja:実行環境引数の名前空間が疎です
----
-ID:static declarations require a relative source path.
-en:static declarations require a relative source path.
-es:Las declaraciones static requieren una ruta de código fuente relativa.
-fr:Les déclarations static exigent un chemin de code source relatif.
-de:static-Deklarationen erfordern einen relativen Quellcodepfad.
-it:Le dichiarazioni static richiedono un percorso del codice sorgente relativo.
-el:Οι δηλώσεις static απαιτούν σχετική διαδρομή πηγαίου κώδικα.
-ru:Объявления static требуют относительный путь к исходному коду.
-zh:static 声明需要相对源代码路径。
-tw:static 宣告需要相對原始碼路徑。
-ja:static宣言には相対ソースコードパスが必要です。
 ---
 ID:the Direct3D 12 device was removed
 en:the Direct3D 12 device was removed

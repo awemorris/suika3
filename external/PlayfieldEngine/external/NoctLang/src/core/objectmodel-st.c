@@ -135,7 +135,7 @@ om_write_array(
 	if (index >= arr->alloc_size) {
 		/* Doubles capacity until it covers the target index. */
 		new_size = arr->alloc_size * 2;
-		while (new_size < index) {
+		while (new_size <= index) {
 			/* Refuses a capacity that would overflow size_t. */
 			if (new_size > SIZE_MAX / 2) {
 				rt_out_of_memory(env);
@@ -818,7 +818,17 @@ om_copy_dict(
 
 	/* Copies every active entry and records GC write barriers. */
 	for (i = 0; i < size; i++) {
-		/* Skips empty and tombstone slots. */
+		/*
+		 * Keeps tombstones, because an entry stays at its source slot
+		 * and may be reachable only by probing past an erased one.
+		 */
+		if (s->key[i].type == NOCT_VALUE_FLOAT) {
+			d->key[i].type = NOCT_VALUE_FLOAT;
+			d->key[i].val.f = 0.0f;
+			continue;
+		}
+
+		/* Skips empty slots. */
 		if (s->key[i].type != NOCT_VALUE_STRING)
 			continue;
 
@@ -951,6 +961,66 @@ om_merge_dict(
 
 	/* Succeeded. */
 	return true;
+}
+
+/*
+ * ===========================================================================
+ *  Identity
+ * ===========================================================================
+ */
+
+/*
+ * Checks whether two values of a reference type refer to the same object.
+ *
+ * An array or dictionary that has grown is a chain of generations, and two
+ * references to it may hold the addresses of different ones.  A chain never
+ * branches, so both refer to the same object exactly when the newest
+ * generation of one is reached from the other.
+ */
+bool
+om_is_same_object(
+	struct rt_env *env,
+	struct rt_value *a,
+	struct rt_value *b)
+{
+	struct rt_array *arr_end;
+	struct rt_array *arr;
+	struct rt_dict *dict_end;
+	struct rt_dict *dict;
+
+	UNUSED_PARAMETER(env);
+
+	/* Compares the types first, and then the addresses themselves. */
+	if (a->type != b->type)
+		return false;
+	if (a->val.obj == b->val.obj)
+		return true;
+
+	/* Looks for the newest generation of a container in the other chain. */
+	if (a->type == NOCT_VALUE_ARRAY) {
+		arr_end = a->val.arr;
+		while (arr_end->newer != NULL)
+			arr_end = arr_end->newer;
+
+		arr = b->val.arr;
+		while (arr != NULL && arr != arr_end)
+			arr = arr->newer;
+
+		return arr != NULL;
+	} else if (a->type == NOCT_VALUE_DICT) {
+		dict_end = a->val.dict;
+		while (dict_end->newer != NULL)
+			dict_end = dict_end->newer;
+
+		dict = b->val.dict;
+		while (dict != NULL && dict != dict_end)
+			dict = dict->newer;
+
+		return dict != NULL;
+	}
+
+	/* Reports that other objects have a single address. */
+	return false;
 }
 
 /*
@@ -1115,6 +1185,9 @@ expand_array(
 	/* Links the new array generation onto the forwarding chain. */
 	arr->newer = new_arr;
 
+	/* Records an old generation in tenure, whose link the GC updates. */
+	rt_gc_newer_write_barrier(env, &arr->head);
+
 	/* Succeeded. */
 	return true;
 }
@@ -1190,6 +1263,9 @@ expand_dict(
 	dict->newer = new_dict;
 	dict->native_pointer = NULL;
 	dict->native_finalizer = NULL;
+
+	/* Records an old generation in tenure, whose link the GC updates. */
+	rt_gc_newer_write_barrier(env, &dict->head);
 
 	/* Succeeded. */
 	return true;

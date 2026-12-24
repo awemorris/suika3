@@ -84,6 +84,29 @@ rt_get_u8(
 	return true;
 }
 
+/* Reads the number of arguments of a call from the bytecode stream. */
+#define GET_ARG_COUNT(v) if (!rt_get_arg_count(env, func, pc, v)) return false
+static INLINE bool
+rt_get_arg_count(
+	struct rt_env *env,
+	struct rt_func *func,
+	uint32_t *pc,
+	int *val)
+{
+	/* Reads the count, which is an 8-bit immediate. */
+	if (!rt_get_u8(env, func, pc, val))
+		return false;
+
+	/* Rejects more arguments than the tables of a call hold. */
+	if (*val > NOCT_ARG_MAX) {
+		rt_error(env, BROKEN_BYTECODE);
+		return false;
+	}
+
+	/* Succeeded: read the number of arguments. */
+	return true;
+}
+
 /* Reads a 16-bit temporary variable index from the bytecode stream. */
 #define GET_TMPVAR(v) if (!rt_get_tmpvar(env, func, pc, v)) return false
 static INLINE bool
@@ -1227,7 +1250,7 @@ rt_visit_call_op(
 
 	GET_TMPVAR(&dst_tmpvar);
 	GET_TMPVAR(&func_tmpvar);
-	GET_U8(&arg_count);
+	GET_ARG_COUNT(&arg_count);
 
 	for (i = 0; i < arg_count; i++) {
 		GET_TMPVAR(&arg_tmpvar);
@@ -1260,7 +1283,7 @@ rt_visit_thiscall_op(
 	GET_TMPVAR(&dst_tmpvar);
 	GET_TMPVAR(&obj_tmpvar);
 	GET_TMPVAR(&func_tmpvar);
-	GET_U8(&arg_count);
+	GET_ARG_COUNT(&arg_count);
 
 	for (i = 0; i < arg_count; i++) {
 		GET_TMPVAR(&arg_tmpvar);
@@ -1389,6 +1412,7 @@ rt_visit_jmpiffalse_op(
 	return true;
 }
 
+#if defined(NOCT_USE_MULTITHREAD)
 /* Visits an OP_SAFEPOINT instruction. */
 static INLINE bool
 rt_visit_safepoint_op(
@@ -1405,7 +1429,9 @@ rt_visit_safepoint_op(
 
 	return true;
 }
+#endif /* NOCT_USE_MULTITHREAD */
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Visits an OP_PBASE instruction. */
 static INLINE bool
 rt_visit_pbase_op(
@@ -3428,6 +3454,7 @@ rt_visit_vgatheri32x4_checked_op(
 
 	return true;
 }
+#endif /* NOCT_USE_OPTIMIZER */
 
 /* Visits a single bytecode instruction. */
 static bool

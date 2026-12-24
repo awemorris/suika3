@@ -86,6 +86,47 @@
 #define IS_YOUNG_OBJ(o)		((o)->region < RT_GC_REGION_TENURE)
 
 /*
+ * Checks whether a value refers to a young object.  The address may be NULL,
+ * because a value gets its type before its object is allocated.
+ */
+#define IS_YOUNG_REF_VAL(v)							\
+	(IS_REF_VAL(v) &&							\
+	 (v)->val.obj != NULL &&						\
+	 IS_YOUNG_OBJ((v)->val.obj))
+
+/*
+ * Number of visits to superseded tenure objects that never triggers an old
+ * collection.  A checking build uses a small one, so that small tests get
+ * there.
+ */
+#if defined(NOCT_USE_GC_CHECK)
+#define SUPERSEDED_WORK_MIN	256
+#else
+#define SUPERSEDED_WORK_MIN	65536
+#endif
+
+/*
+ * Number of slots that the worklist of the young collection may hold.  A
+ * checking build uses a small one, so that every test runs the path for a
+ * worklist that cannot grow.
+ */
+#if defined(NOCT_USE_GC_CHECK)
+#define YOUNG_WORK_MAX		64
+#else
+#define YOUNG_WORK_MAX		(SIZE_MAX / 2 / sizeof(struct rt_gc_object **))
+#endif
+
+/* Checks the heap in a build that enables the GC heap check. */
+#if defined(NOCT_USE_GC_CHECK)
+#define CHECK_HEAP(env, when)							\
+	do {									\
+		rt_gc_check_heap(env, when);					\
+	} while (0)
+#else
+#define CHECK_HEAP(env, when)	do {} while (0)
+#endif
+
+/*
  * Pending native finalizer entry deferred until after a young collection
  * finishes unwinding the nursery arena.
  */
@@ -93,6 +134,45 @@ struct gc_finalize_entry {
 	void *native_pointer;
 	void (*native_finalizer)(void *native_pointer);
 };
+
+#if defined(NOCT_USE_GC_CHECK)
+
+/*
+ * Points of time at which the heap is checked.
+ */
+enum gc_check_when {
+	/* Before a young collection: finds a mistake of the mutator side. */
+	GC_CHECK_BEFORE_YOUNG,
+
+	/* After a young collection that reached its end. */
+	GC_CHECK_AFTER_YOUNG,
+
+	/* After an old collection that reached its end. */
+	GC_CHECK_AFTER_OLD,
+
+	/* After a compaction that reached its end. */
+	GC_CHECK_AFTER_COMPACT,
+};
+
+/*
+ * State of one heap check.
+ */
+struct gc_check {
+	struct rt_env *env;
+	enum gc_check_when when;
+
+	/* Open-addressing set of the objects in the tenure list. */
+	struct rt_gc_object **tenure_set;
+	size_t tenure_set_size;
+
+	/* Number of tenure objects whose remember flag is set. */
+	size_t remembered_count;
+
+	/* Number of superseded tenure objects. */
+	size_t superseded_count;
+};
+
+#endif /* defined(NOCT_USE_GC_CHECK) */
 
 /* Forward declarations. */
 static void env_gc_cleanup(struct rt_vm *vm);
@@ -104,12 +184,22 @@ static struct rt_dict *rt_gc_alloc_dict_graduate(struct rt_env *env, size_t size
 static struct rt_dict *rt_gc_alloc_dict_tenure(struct rt_env *env, size_t size);
 static struct rt_packed *rt_gc_alloc_packed_graduate(struct rt_env *env, int type, size_t size, size_t elem_size, void *preallocated, void *native_pointer, void (*native_finalizer)(void *native_pointer));
 static struct rt_packed *rt_gc_alloc_packed_tenure(struct rt_env *env, int type, size_t size, size_t elem_size, void *preallocated, void *native_pointer, void (*native_finalizer)(void *native_pointer));
-static void rt_gc_young_gc(struct rt_env *env);
-static void rt_gc_young_gc_body(struct rt_env *env);
+static bool rt_gc_young_gc(struct rt_env *env);
+static bool rt_gc_young_gc_make_room(struct rt_env *env, bool is_marked);
+static bool rt_gc_young_gc_fits(struct rt_env *env, bool is_marked);
+static bool rt_gc_young_gc_body(struct rt_env *env);
+static uint32_t rt_gc_clear_young_marks(struct rt_gc_object *list);
+static uint32_t rt_gc_detach_finalizers(struct rt_gc_object *list, struct gc_finalize_entry *table);
+static size_t rt_gc_superseded_work_max(struct rt_env *env);
+static void rt_gc_remember(struct rt_env *env, struct rt_gc_object *obj);
+static bool rt_gc_is_superseded(const struct rt_gc_object *obj);
+static bool rt_gc_has_young_reference(struct rt_gc_object *obj);
+static void rt_gc_scan_container(struct rt_env *env, struct rt_gc_object *obj);
+static void rt_gc_rescan_copies(struct rt_env *env, struct rt_gc_object *tenure_end);
 static bool rt_gc_work_push(struct rt_env *env, struct rt_gc_object **slot);
-static bool rt_gc_promoted_push(struct rt_env *env, struct rt_gc_object *obj);
-static void rt_gc_note_promoted_cross_refs(struct rt_env *env, struct rt_gc_object *obj);
-static bool rt_gc_copy_young_object(struct rt_env *env, struct rt_gc_object **root);
+static void rt_gc_young_work_push(struct rt_env *env, struct rt_gc_object **slot);
+static void rt_gc_note_cross_refs(struct rt_env *env, struct rt_gc_object *obj);
+static void rt_gc_copy_young_object(struct rt_env *env, struct rt_gc_object **root);
 static void rt_gc_array_dict_follow_newer(struct rt_env *env, struct rt_gc_object **obj);
 static struct rt_gc_object *rt_gc_promote_object(struct rt_env *env, struct rt_gc_object *obj);
 static struct rt_gc_object *rt_gc_promote_string(struct rt_env *env, struct rt_gc_object *obj);
@@ -121,8 +211,9 @@ static struct rt_gc_object *rt_gc_copy_array_to_graduate(struct rt_env *env, str
 static struct rt_gc_object *rt_gc_copy_dict_to_graduate(struct rt_env *env, struct rt_dict *old_obj);
 static struct rt_gc_object *rt_gc_copy_packed_to_graduate(struct rt_env *env, struct rt_packed *old_obj);
 static void rt_gc_old_gc(struct rt_env *env);
-static void rt_gc_old_gc_body(struct rt_env *env);
+static bool rt_gc_old_gc_body(struct rt_env *env);
 static bool rt_gc_mark_old_object(struct rt_env *env, struct rt_gc_object **obj);
+static void rt_gc_redirect_old_slot(struct rt_env *env, struct rt_gc_object *owner, struct rt_gc_object **slot);
 static void rt_gc_finalize_object(struct rt_gc_object *obj);
 static void rt_gc_free_old_object(struct rt_env *env, struct rt_gc_object *obj);
 static struct rt_gc_object *rt_gc_compact_remap(struct rt_env *env, struct rt_gc_object *obj);
@@ -136,6 +227,21 @@ static int rt_gc_tenure_bin(size_t size);
 static void rt_gc_tenure_rebuild_bins(struct rt_env *env);
 static void *rt_gc_tenure_alloc(struct rt_env *env, size_t size);
 static void rt_gc_tenure_free(struct rt_env *env, void *p);
+#if defined(NOCT_USE_GC_CHECK)
+static void rt_gc_check_heap(struct rt_env *env, enum gc_check_when when);
+static void rt_gc_check_superseded_work(const struct gc_check *check);
+static bool rt_gc_check_build_tenure_set(struct gc_check *check);
+static size_t rt_gc_check_tenure_slot(const struct gc_check *check, const struct rt_gc_object *obj);
+static bool rt_gc_check_is_in_arena(const struct arena_info *arena, const void *p);
+static void rt_gc_check_remember_set(struct gc_check *check);
+static void rt_gc_check_young_objects(struct gc_check *check, struct rt_gc_object *list);
+static void rt_gc_check_roots(struct gc_check *check);
+static void rt_gc_check_object(struct gc_check *check, struct rt_gc_object *obj);
+static void rt_gc_check_value(struct gc_check *check, struct rt_gc_object *owner, const char *place, size_t index, const struct rt_value *val);
+static void rt_gc_check_superseded(struct gc_check *check, struct rt_gc_object *obj, const struct rt_gc_object *newer);
+static void rt_gc_check_reference(struct gc_check *check, struct rt_gc_object *owner, const char *place, size_t index, const struct rt_gc_object *target);
+static void rt_gc_check_fail(const struct gc_check *check, const char *message, const struct rt_gc_object *owner, const char *place, size_t index, const struct rt_gc_object *target);
+#endif
 
 /*
  * Initializes the garbage collector and allocates its memory regions.
@@ -160,6 +266,12 @@ rt_gc_init(
 
 	vm->gc.cur_grad_from = 0;
 	vm->gc.cur_grad_to = 1;
+
+	/*
+	 * Blocks are made of whole words, and a walk over them reads one
+	 * word at a time. Drops a rest at the end that is less than a word.
+	 */
+	vm->config.gc_tenure_size &= ~(RT_GC_FREELIST_ALIGN - 1);
 
 	/* Allocates the tenure freelist region. */
 	vm->gc.tenure_freelist.top = noct_calloc(1, vm->config.gc_tenure_size);
@@ -260,7 +372,14 @@ rt_gc_alloc_string(
 					data = saved;
 				}
 
-				rt_gc_young_gc(env);
+				if (!rt_gc_young_gc(env)) {
+					/*
+					 * The young collection was skipped, so
+					 * the nursery is still full.  Goes to
+					 * the tenure region.
+					 */
+					retry = 1;
+				}
 				continue;
 			} else if (retry == 1) {
 				/*
@@ -277,12 +396,22 @@ rt_gc_alloc_string(
 				 */
 				rt_gc_old_gc(env);
 				rt_gc_compact_gc(env);
-				rt_gc_young_gc(env);
+				(void)rt_gc_young_gc(env);
 				continue;
 			} else {
+				/*
+				 * Either each collection emptied the nursery,
+				 * but other threads filled it again before
+				 * this one took its share, or the collections
+				 * were skipped because the survivors would
+				 * not fit. Allocate in the tenure region
+				 * instead: failing there, after an old
+				 * collection and a compaction, is a real
+				 * out-of-memory.
+				 */
+				rts = rt_gc_alloc_string_tenure(env, data, len, hash);
 				noct_free(saved);
-				rt_out_of_memory(env);
-				return NULL;
+				return rts;
 			}
 		}
 
@@ -371,7 +500,14 @@ rt_gc_alloc_array(
 
 			/* Retries after collecting the appropriate generations. */
 			if (retry == 0) {
-				rt_gc_young_gc(env);
+				if (!rt_gc_young_gc(env)) {
+					/*
+					 * The young collection was skipped, so
+					 * the nursery is still full.  Goes to
+					 * the tenure region.
+					 */
+					retry = 1;
+				}
 				continue;
 			} else if (retry == 1) {
 				/*
@@ -381,11 +517,11 @@ rt_gc_alloc_array(
 				 */
 				rt_gc_old_gc(env);
 				rt_gc_compact_gc(env);
-				rt_gc_young_gc(env);
+				(void)rt_gc_young_gc(env);
 				continue;
 			} else {
-				rt_out_of_memory(env);
-				return NULL;
+				/* The nursery is still full: see rt_gc_alloc_string(). */
+				return rt_gc_alloc_array_tenure(env, size);
 			}
 		}
 
@@ -473,7 +609,14 @@ rt_gc_alloc_dict(
 
 			/* Retries after collecting the appropriate generations. */
 			if (retry == 0) {
-				rt_gc_young_gc(env);
+				if (!rt_gc_young_gc(env)) {
+					/*
+					 * The young collection was skipped, so
+					 * the nursery is still full.  Goes to
+					 * the tenure region.
+					 */
+					retry = 1;
+				}
 				continue;
 			} else if (retry == 1) {
 				/*
@@ -483,11 +626,11 @@ rt_gc_alloc_dict(
 				 */
 				rt_gc_old_gc(env);
 				rt_gc_compact_gc(env);
-				rt_gc_young_gc(env);
+				(void)rt_gc_young_gc(env);
 				continue;
 			} else {
-				rt_out_of_memory(env);
-				return NULL;
+				/* The nursery is still full: see rt_gc_alloc_string(). */
+				return rt_gc_alloc_dict_tenure(env, size);
 			}
 		}
 
@@ -597,7 +740,14 @@ rt_gc_alloc_packed(
 
 			/* Retries after collecting the appropriate generations. */
 			if (retry == 0) {
-				rt_gc_young_gc(env);
+				if (!rt_gc_young_gc(env)) {
+					/*
+					 * The young collection was skipped, so
+					 * the nursery is still full.  Goes to
+					 * the tenure region.
+					 */
+					retry = 1;
+				}
 				continue;
 			} else if (retry == 1) {
 				/*
@@ -607,11 +757,17 @@ rt_gc_alloc_packed(
 				 */
 				rt_gc_old_gc(env);
 				rt_gc_compact_gc(env);
-				rt_gc_young_gc(env);
+				(void)rt_gc_young_gc(env);
 				continue;
 			} else {
-				rt_out_of_memory(env);
-				return NULL;
+				/* The nursery is still full: see rt_gc_alloc_string(). */
+				return rt_gc_alloc_packed_tenure(env,
+								 type,
+								 size,
+								 elem_size,
+								 preallocated,
+								 NULL,
+								 NULL);
 			}
 		}
 
@@ -666,15 +822,9 @@ rt_gc_array_write_barrier(
 	 * reference to a nursery or graduate object.
 	 */
 	if (arr->head.region == RT_GC_REGION_TENURE &&
-	    IS_REF_VAL(val) &&
-	    IS_YOUNG_OBJ(val->val.obj)) {
+	    IS_YOUNG_REF_VAL(val)) {
 		HEAP_LOCK(env);
-
-		if (!arr->head.rem_flg) {
-			arr->head.rem_flg = true;
-			INSERT_TO_LIST(&arr->head, env->vm->gc.remember_set, rem_prev, rem_next);
-		}
-
+		rt_gc_remember(env, &arr->head);
 		HEAP_UNLOCK(env);
 	}
 }
@@ -693,15 +843,30 @@ rt_gc_dict_write_barrier(
 	 * a reference to a nursery or graduate object.
 	 */
 	if (dict->head.region == RT_GC_REGION_TENURE &&
-	    IS_REF_VAL(val) &&
-	    IS_YOUNG_OBJ(val->val.obj)) {
+	    IS_YOUNG_REF_VAL(val)) {
 		HEAP_LOCK(env);
+		rt_gc_remember(env, &dict->head);
+		HEAP_UNLOCK(env);
+	}
+}
 
-		if (!dict->head.rem_flg) {
-			dict->head.rem_flg = true;
-			INSERT_TO_LIST(&dict->head, env->vm->gc.remember_set, rem_prev, rem_next);
-		}
-
+/*
+ * Records a superseded container in the remember set.
+ */
+void
+rt_gc_newer_write_barrier(
+	struct rt_env *env,
+	struct rt_gc_object *older)
+{
+	/*
+	 * A tenure slot may still refer to the older generation, so the link
+	 * is a reference like an element.  It is recorded also when the new
+	 * generation is in tenure, because the young collection keeps the
+	 * chain short only for the objects in the remember set.
+	 */
+	if (older->region == RT_GC_REGION_TENURE) {
+		HEAP_LOCK(env);
+		rt_gc_remember(env, older);
 		HEAP_UNLOCK(env);
 	}
 }
@@ -859,7 +1024,7 @@ void
 rt_gc_level1_gc(
 	struct rt_env *env)
 {
-	rt_gc_young_gc(env);
+	(void)rt_gc_young_gc(env);
 }
 
 /*
@@ -869,7 +1034,7 @@ void
 rt_gc_level2_gc(
 	struct rt_env *env)
 {
-	rt_gc_young_gc(env);
+	(void)rt_gc_young_gc(env);
 	rt_gc_old_gc(env);
 }
 
@@ -880,7 +1045,7 @@ void
 rt_gc_level3_gc(
 	struct rt_env *env)
 {
-	rt_gc_young_gc(env);
+	(void)rt_gc_young_gc(env);
 	rt_gc_old_gc(env);
 	rt_gc_compact_gc(env);
 }
@@ -894,9 +1059,8 @@ static void
 env_gc_cleanup(
 	struct rt_vm *vm)
 {
-	/* Frees the traversal worklists. */
+	/* Frees the traversal worklist. */
 	noct_free(vm->gc.work);
-	noct_free(vm->gc.promoted);
 
 	/* Releases the nursery arena. */
 	arena_cleanup(&vm->gc.nursery_arena);
@@ -999,6 +1163,28 @@ rt_gc_alloc_string_tenure(
 			HEAP_UNLOCK(env);
 
 			/*
+			 * Retry -- but never by running another
+			 * collection from inside one. The young GC's
+			 * promote path lands here when the tenure
+			 * region is full, and an old GC or a
+			 * compaction started at that point clears the
+			 * is_marked/forward bookkeeping the young
+			 * collection is standing on: objects lose
+			 * their marks mid-copy, get evacuated twice,
+			 * and the diverged copies leave slots
+			 * pointing at memory the young GC then
+			 * wipes. When nested, fail the allocation
+			 * instead; the caller demotes the promotion
+			 * to a graduate copy. This comes before
+			 * saving "data", so that a collection never
+			 * calls malloc here.
+			 */
+			if (env->vm->gc_in_progress_counter > 0) {
+				noct_free(saved);
+				return NULL;
+			}
+
+			/*
 			 * "data" may point into the heap we are about
 			 * to collect or compact, so save it before
 			 * doing so.
@@ -1012,26 +1198,6 @@ rt_gc_alloc_string_tenure(
 
 				memcpy(saved, data, len);
 				data = saved;
-			}
-
-			/*
-			 * Retry -- but never by running another
-			 * collection from inside one. The young GC's
-			 * promote path lands here when the tenure
-			 * region is full, and an old GC or a
-			 * compaction started at that point clears the
-			 * is_marked/forward bookkeeping the young
-			 * collection is standing on: objects lose
-			 * their marks mid-copy, get evacuated twice,
-			 * and the diverged copies leave slots
-			 * pointing at memory the young GC then
-			 * wipes. When nested, fail the allocation
-			 * instead; the caller demotes the promotion
-			 * to a graduate copy.
-			 */
-			if (env->vm->gc_in_progress_counter > 0) {
-				noct_free(saved);
-				return NULL;
 			}
 
 			/* Reclaims old objects or compacts before retrying. */
@@ -1547,6 +1713,9 @@ rt_gc_alloc_packed_tenure(
 		/* Selects the inline payload buffer or caller-supplied storage. */
 		if (preallocated == NULL) {
 			p = (char *)packed + sizeof(struct rt_packed);
+
+			/* A reused block still has the contents of its last owner. */
+			memset(p, 0, size);
 		} else {
 			p = preallocated;
 		}
@@ -1578,55 +1747,246 @@ rt_gc_alloc_packed_tenure(
 	return NULL;
 }
 
-/* Executes a young GC across all synchronized threads. */
-static void
+/*
+ * Executes a young GC across all synchronized threads.
+ *
+ * Returns false when the collection was skipped.  The nursery is then as full
+ * as before.
+ */
+static bool
 rt_gc_young_gc(
 	struct rt_env *env)
 {
-	size_t headroom;
-	size_t need;
+	bool is_marked;
+	bool has_room;
+	bool completed;
 
-	/* Ensures the tenure region has headroom before starting a young GC. */
-	if (env->vm->gc_in_progress_counter == 0) {
-		headroom = (size_t)(env->vm->gc.tenure_freelist.end -
-				    env->vm->gc.tenure_frontier);
-		need = env->vm->config.gc_nursery_size +
-		       env->vm->config.gc_graduate_size;
-		if (headroom < need) {
-			rt_gc_old_gc(env);
-			rt_gc_compact_gc(env);
+	/* Stops all threads, or returns when already inside a collection. */
+	if (!om_enter_gc(env, RT_GC_LEVEL_0))
+		return false;
+
+	/*
+	 * Refuses a nested collection here as well, because the
+	 * single-threaded model only counts it.  Also returns when the last
+	 * attempt found no room, and no old collection has run since.
+	 */
+	if (env->vm->gc_in_progress_counter > 1 ||
+	    env->vm->gc.young_gc_deferred) {
+		om_leave_gc(env);
+		return false;
+	}
+
+	CHECK_HEAP(env, GC_CHECK_BEFORE_YOUNG);
+
+	/*
+	 * Runs an old collection first when the superseded tenure objects
+	 * have cost the young collections as much as one.  All threads are
+	 * stopped here, and this collection has no state yet.
+	 */
+	is_marked = false;
+	if (env->vm->gc.superseded_work > rt_gc_superseded_work_max(env)) {
+		is_marked = rt_gc_old_gc_body(env);
+		if (is_marked)
+			CHECK_HEAP(env, GC_CHECK_AFTER_OLD);
+	}
+
+	/*
+	 * Starts only when every survivor has a destination, because a
+	 * collection cannot be undone halfway.  Tries the cheap test first.
+	 */
+	has_room = rt_gc_young_gc_fits(env, false);
+	if (!has_room)
+		has_room = rt_gc_young_gc_make_room(env, is_marked);
+
+	/* Collects, and checks the heap unless the collection was given up. */
+	completed = false;
+	if (has_room)
+		completed = rt_gc_young_gc_body(env);
+	if (completed)
+		CHECK_HEAP(env, GC_CHECK_AFTER_YOUNG);
+
+	om_leave_gc(env);
+
+	return completed;
+}
+
+/*
+ * Collects and compacts the tenure region for a young collection that may not
+ * fit.  All threads must be stopped.  is_marked tells that an old collection
+ * has completed since then.
+ *
+ * Returns false when the young collection must not run.
+ */
+static bool
+rt_gc_young_gc_make_room(
+	struct rt_env *env,
+	bool is_marked)
+{
+	bool completed;
+	bool has_room;
+
+	/* Frees the dead tenure objects, and leaves marks on the live ones. */
+	if (!is_marked) {
+		completed = rt_gc_old_gc_body(env);
+		if (!completed)
+			return false;
+
+		CHECK_HEAP(env, GC_CHECK_AFTER_OLD);
+	}
+
+	/*
+	 * Moves the free space to the end of the region.  The marks stay, and
+	 * a compaction that is given up leaves the heap as it was.
+	 */
+	completed = rt_gc_compact_gc_body(env);
+	rt_gc_tenure_rebuild_bins(env);
+	if (completed)
+		CHECK_HEAP(env, GC_CHECK_AFTER_COMPACT);
+
+	/* Measures the live young objects by the marks. */
+	has_room = rt_gc_young_gc_fits(env, true);
+	if (has_room)
+		return true;
+
+	/*
+	 * Skips the young collections until an old one has run.  Meanwhile
+	 * the allocations take tenure space, and an old collection runs when
+	 * that is used up.
+	 */
+	env->vm->gc.young_gc_deferred = true;
+	return false;
+}
+
+/*
+ * Tells whether every survivor of a young collection has room.
+ *
+ * Without marks, this is a cheap upper bound: every block in the nursery and
+ * in the graduate from-space may survive.  A copy is never larger than its
+ * source, because an array shrinks to its elements and the other objects keep
+ * their size.  A tenure block is never larger than an arena block for the
+ * same object, either.  So the survivors fit when the used part of both
+ * arenas fits behind the last tenure block.  A block that a free bin supplies
+ * only saves space there.
+ *
+ * With marks, this adds up the blocks of the marked young objects.  It must
+ * follow a completed old collection while all threads are still stopped.  The
+ * marks then cover all that the young collection can reach:  it starts from
+ * the same roots and from the remember set, and the old collection removed the
+ * dead objects from that set.  This holds only as long as the old collection
+ * frees every superseded generation, whose link would be a root as well.
+ *
+ * A promoted object tries the tenure region first and then the graduate
+ * to-space, and any other object the other way round.  When an object X finds
+ * room in neither, the earlier copies use more than (G - X) + (H - X), where G
+ * is the size of the to-space and H the space behind the last tenure block.
+ * So no copy can fail when the total does not exceed that for the largest X.
+ *
+ * A change to the size of a copy has to be made here, too.
+ */
+static bool
+rt_gc_young_gc_fits(
+	struct rt_env *env,
+	bool is_marked)
+{
+	struct rt_gc_info *gc;
+	struct rt_gc_object *obj;
+	struct arena_info *from;
+	struct rt_array *arr;
+	size_t headroom;
+	size_t used;
+	size_t total;
+	size_t largest;
+	size_t size;
+	size_t count;
+	size_t room;
+	int pass;
+
+	gc = &env->vm->gc;
+
+	/* Finds the free space behind the last tenure block. */
+	headroom = (size_t)(gc->tenure_freelist.end - gc->tenure_frontier);
+
+	/* Bounds the survivors by the used part of the young arenas. */
+	if (!is_marked) {
+		from = &gc->graduate_arena[gc->cur_grad_from];
+		used = (size_t)(gc->nursery_arena.cur - gc->nursery_arena.top) +
+		       (size_t)(from->cur - from->top);
+		return used <= headroom;
+	}
+
+	/* Adds up the arena blocks that the copies of the live objects need. */
+	total = 0;
+	largest = 0;
+	for (pass = 0; pass < 2; pass++) {
+		obj = pass == 0 ? gc->nursery_list : gc->graduate_list;
+		for (; obj != NULL; obj = obj->next) {
+			/* Skips the objects that the old collection did not reach. */
+			if (!obj->is_marked)
+				continue;
+
+			/* Finds the size of the copy; an array shrinks to its elements. */
+			size = obj->size;
+			if (obj->type == RT_GC_TYPE_ARRAY) {
+				arr = (struct rt_array *)obj;
+				count = arr->size;
+				if (count == 0)
+					count = arr->alloc_size;
+				if (count < 2)
+					count = 2;
+				size = sizeof(struct rt_array) + count * sizeof(struct rt_value);
+			}
+			size = ((size + ARENA_ALIGN - 1) & ~(ARENA_ALIGN - 1)) + HEADER_SIZE;
+
+			/* Adds the block, and keeps the largest one. */
+			total += size;
+			if (size > largest)
+				largest = size;
 		}
 	}
 
-	/* Returns immediately if another thread already ran this collection. */
-	if (!om_enter_gc(env, RT_GC_LEVEL_0))
-		return;
+	/* Adds up what both regions offer to the largest object. */
+	room = 0;
+	if (env->vm->config.gc_graduate_size > largest + ARENA_ALIGN)
+		room += env->vm->config.gc_graduate_size - largest - ARENA_ALIGN;
+	if (headroom > largest)
+		room += headroom - largest;
 
-	rt_gc_young_gc_body(env);
-
-	om_leave_gc(env);
+	return total <= room;
 }
 
-/* Executes the young generation mark-and-evacuate pass. */
-static void
+/*
+ * Executes the young generation mark-and-evacuate pass.
+ *
+ * Returns false only before the first copy, with the heap as it was.  After
+ * that the pass always reaches its end: the caller has checked that every
+ * survivor has a destination, and the slots that a full worklist drops are
+ * visited again.
+ */
+static bool
 rt_gc_young_gc_body(
 	struct rt_env *env)
 {
 	struct rt_gc_object *obj;
 	struct rt_gc_object *next;
-	struct rt_gc_object *o;
 	struct rt_frame *frame;
+	struct rt_gc_object *tenure_end;
+	struct rt_gc_object ***work;
 	struct gc_finalize_entry *finalize_table;
 	struct rt_env *e;
-	struct rt_array *arr;
-	struct rt_dict *dict;
-	struct rt_packed *packed;
 	uint32_t i;
 	int sp;
 	uint32_t finalize_size;
 	uint32_t finalize_count;
-	bool has_cross_gen_ref;
-	bool has_newer;
+
+	/* Makes sure that the worklist can always take a root slot. */
+	if (env->vm->gc.work_cap == 0) {
+		work = noct_malloc(1024 * sizeof(*work));
+		if (work == NULL)
+			return false;
+
+		env->vm->gc.work = work;
+		env->vm->gc.work_cap = 1024;
+	}
 
 	env->vm->gc.graduate_new_list = NULL;
 
@@ -1636,47 +1996,30 @@ rt_gc_young_gc_body(
 
 	/*
 	 * Clear marks.
+	 *
+	 * The marks of tenure objects stay as they are.  The trace stops at
+	 * such an object without a look at its mark, and the old collection
+	 * clears them before it uses them.
 	 */
 
-	/* Clears marks on nursery objects and counts potential finalizers. */
-	obj = env->vm->gc.nursery_list;
-	while (obj != NULL) {
-		obj->is_marked = false;
-		obj->forward = NULL;
-		if (obj->type == RT_GC_TYPE_DICT) {
-			if (((struct rt_dict *)obj)->native_finalizer != NULL)
-				finalize_size++;
-		} else if (obj->type == RT_GC_TYPE_PACKED) {
-			if (((struct rt_packed *)obj)->native_finalizer != NULL)
-				finalize_size++;
-		}
+	/* Clears marks on nursery and graduate (from-space) objects. */
+	finalize_size += rt_gc_clear_young_marks(env->vm->gc.nursery_list);
+	finalize_size += rt_gc_clear_young_marks(env->vm->gc.graduate_list);
 
-		obj = obj->next;
+	/* Allocates the table of the finalizers before the first copy. */
+	if (finalize_size > 0) {
+		finalize_table = noct_malloc(sizeof(struct gc_finalize_entry) * finalize_size);
+		if (finalize_table == NULL)
+			return false;
 	}
 
-	/* Clears marks on graduate (from-space) objects. */
-	obj = env->vm->gc.graduate_list;
-	while (obj != NULL) {
-		obj->is_marked = false;
-		obj->forward = NULL;
-		obj = obj->next;
-	}
-
-	/* Clears marks on tenure objects. */
-	obj = env->vm->gc.tenure_list;
-	while (obj != NULL) {
-		obj->is_marked = false;
-		obj->forward = NULL;
-		obj = obj->next;
-	}
-
-	/* Clears marks on any evacuees from an aborted previous collection. */
-	obj = env->vm->gc.graduate_new_list;
-	while (obj != NULL) {
-		obj->is_marked = false;
-		obj->forward = NULL;
-		obj = obj->next;
-	}
+	/*
+	 * Remembers the head of the tenure list.  The objects that this
+	 * collection places in tenure come before it, because nothing leaves
+	 * the list meanwhile.
+	 */
+	tenure_end = env->vm->gc.tenure_list;
+	env->vm->gc.work_overflow = false;
 
 	/*
 	 * Mark and Copy objects.
@@ -1691,10 +2034,8 @@ rt_gc_young_gc_body(
 		    env->vm->global[i].is_removed)
 			continue;
 
-		if (IS_REF_VAL(&env->vm->global[i].val)) {
-			if (!rt_gc_copy_young_object(env, &env->vm->global[i].val.val.obj))
-				return;
-		}
+		if (IS_REF_VAL(&env->vm->global[i].val))
+			rt_gc_copy_young_object(env, &env->vm->global[i].val.val.obj);
 	}
 
 	/* Scans all call frames across every thread environment. */
@@ -1704,146 +2045,59 @@ rt_gc_young_gc_body(
 
 			/* Scans all temporary variable slots in the frame. */
 			for (i = 0; i < frame->tmpvar_size; i++) {
-				if (IS_REF_VAL(&frame->tmpvar[i])) {
-					if (!rt_gc_copy_young_object(env, &frame->tmpvar[i].val.obj))
-						return;
-				}
+				if (IS_REF_VAL(&frame->tmpvar[i]))
+					rt_gc_copy_young_object(env, &frame->tmpvar[i].val.obj);
 			}
 
 			/* Scans all pinned C local variables in the frame. */
 			for (i = 0; i < frame->pinned_count; i++) {
-				if (IS_REF_VAL(frame->pinned[i])) {
-					if (!rt_gc_copy_young_object(env, &frame->pinned[i]->val.obj))
-						return;
-				}
+				if (IS_REF_VAL(frame->pinned[i]))
+					rt_gc_copy_young_object(env, &frame->pinned[i]->val.obj);
 			}
 		}
 	}
 
 	/* Scans all pinned C global variables. */
 	for (i = 0; i < env->vm->pinned_count; i++) {
-		if (IS_REF_VAL(env->vm->pinned[i])) {
-			if (!rt_gc_copy_young_object(env, &env->vm->pinned[i]->val.obj))
-				return;
-		}
-	}
-
-	/* Scans all objects in the remember set. */
-	obj = env->vm->gc.remember_set;
-	while (obj != NULL) {
-		/*
-		 * Save the next link first: the copy call below may
-		 * replace "o" with the newest structural generation,
-		 * whose rem_next is not a valid list link.
-		 */
-		next = obj->rem_next;
-		o = obj;
-		if (!rt_gc_copy_young_object(env, &o))
-			return;
-
-		obj = next;
+		if (IS_REF_VAL(env->vm->pinned[i]))
+			rt_gc_copy_young_object(env, &env->vm->pinned[i]->val.obj);
 	}
 
 	/*
-	 * For each remember set object, update the addresses of the
-	 * inner elements using the forwarding pointer technique.
-	 *
-	 * An object that has a newer structural generation is
-	 * skipped: its own slots are stale (the live data is in the
-	 * newest generation), so they must not be dereferenced.
+	 * Scans the objects in the remember set.  An object that is promoted
+	 * meanwhile goes to the head of the list, and needs no scan.
 	 */
 	obj = env->vm->gc.remember_set;
 	while (obj != NULL) {
-		if (obj->type == RT_GC_TYPE_ARRAY) {
-			arr = (struct rt_array *)obj;
-			if (arr->newer != NULL) {
-				obj = obj->rem_next;
-				continue;
-			}
-
-			for (i = 0; i < arr->size; i++) {
-				if (IS_REF_VAL(&arr->table[i]) &&
-				    IS_YOUNG_OBJ(arr->table[i].val.obj) &&
-				    arr->table[i].val.obj->forward != NULL) {
-					arr->table[i].val.obj = arr->table[i].val.obj->forward;
-				}
-			}
-		} else {
-			dict = (struct rt_dict *)obj;
-			if (dict->newer != NULL) {
-				obj = obj->rem_next;
-				continue;
-			}
-
-			for (i = 0; i < dict->alloc_size; i++) {
-				if (dict->key[i].type != NOCT_VALUE_STRING)
-					continue;
-
-				if (IS_YOUNG_OBJ(dict->key[i].val.obj) &&
-				    dict->key[i].val.obj->forward != NULL) {
-					dict->key[i].val.obj = dict->key[i].val.obj->forward;
-				}
-
-				if (IS_REF_VAL(&dict->value[i]) &&
-				    IS_YOUNG_OBJ(dict->value[i].val.obj) &&
-				    dict->value[i].val.obj->forward != NULL) {
-					dict->value[i].val.obj = dict->value[i].val.obj->forward;
-				}
-			}
-		}
-
-		obj = obj->rem_next;
+		next = obj->rem_next;
+		rt_gc_scan_container(env, obj);
+		obj = next;
 	}
 
+	/* Visits the slots that a full worklist has dropped. */
+	while (env->vm->gc.work_overflow)
+		rt_gc_rescan_copies(env, tenure_end);
+
+	/* Remembers the new tenure objects that refer to young ones. */
+	for (obj = env->vm->gc.tenure_list; obj != tenure_end; obj = obj->next)
+		rt_gc_note_cross_refs(env, obj);
+
 	/*
-	 * Prunes remember-set entries that no longer hold cross-generation
-	 * references or have been superseded by a newer generation.
+	 * Prunes the entries that no longer hold a young reference.  A
+	 * superseded object stays until the old collection frees it, so that
+	 * every young collection redirects its link to the newest generation.
+	 * Without that, a container that grows and is promoted again and again
+	 * leaves a chain that every read from an old slot has to follow.
 	 */
 	obj = env->vm->gc.remember_set;
 	while (obj != NULL) {
 		/* Saves the next link because UNLINK_FROM_LIST clears rem_next. */
 		next = obj->rem_next;
 
-		has_cross_gen_ref = false;
-		has_newer = false;
-		if (obj->type == RT_GC_TYPE_ARRAY) {
-			arr = (struct rt_array *)obj;
-			if (arr->newer != NULL) {
-				has_newer = true;
-			} else {
-				for (i = 0; i < arr->size; i++) {
-					if (IS_REF_VAL(&arr->table[i]) &&
-					    IS_YOUNG_OBJ(arr->table[i].val.obj)) {
-						has_cross_gen_ref = true;
-						break;
-					}
-				}
-			}
-		} else {
-			dict = (struct rt_dict *)obj;
-			if (dict->newer != NULL) {
-				has_newer = true;
-			} else {
-				for (i = 0; i < dict->alloc_size; i++) {
-					if (dict->key[i].type != NOCT_VALUE_STRING)
-						continue;
-
-					if (IS_YOUNG_OBJ(dict->key[i].val.obj)) {
-						has_cross_gen_ref = true;
-						break;
-					}
-
-					if (IS_REF_VAL(&dict->value[i]) &&
-					    IS_YOUNG_OBJ(dict->value[i].val.obj)) {
-						has_cross_gen_ref = true;
-						break;
-					}
-				}
-			}
-		}
-
-		/* Unlinks entries with no remaining young references. */
-		if (has_newer || !has_cross_gen_ref) {
+		/* Counts the visits, which the old collection has to pay off. */
+		if (rt_gc_is_superseded(obj)) {
+			env->vm->gc.superseded_work++;
+		} else if (!rt_gc_has_young_reference(obj)) {
 			obj->rem_flg = false;
 			UNLINK_FROM_LIST(obj, env->vm->gc.remember_set, rem_prev, rem_next);
 		}
@@ -1851,39 +2105,13 @@ rt_gc_young_gc_body(
 		obj = next;
 	}
 
-	/* Collects finalizers for unreachable nursery objects before unwinding. */
+	/* Collects finalizers for unreachable young objects before unwinding. */
 	if (finalize_size > 0) {
-		finalize_table = noct_malloc(sizeof(struct gc_finalize_entry) * finalize_size);
-		if (finalize_table == NULL)
-			return;
-
-		/* Scans nursery objects for unmarked entries with native finalizers. */
-		obj = env->vm->gc.nursery_list;
-		while (obj != NULL) {
-			if (!obj->is_marked &&
-			    obj->type == RT_GC_TYPE_DICT &&
-			    ((struct rt_dict *)obj)->native_finalizer != NULL) {
-				dict = (struct rt_dict *)obj;
-				finalize_table[finalize_count].native_pointer = dict->native_pointer;
-				finalize_table[finalize_count].native_finalizer = dict->native_finalizer;
-				dict->native_pointer = NULL;
-				dict->native_finalizer = NULL;
-				finalize_count++;
-			} else if (!obj->is_marked &&
-				   obj->type == RT_GC_TYPE_PACKED &&
-				   ((struct rt_packed *)obj)->native_finalizer != NULL) {
-				packed = (struct rt_packed *)obj;
-				finalize_table[finalize_count].native_pointer = packed->native_pointer;
-				finalize_table[finalize_count].native_finalizer = packed->native_finalizer;
-				packed->native_pointer = NULL;
-				packed->native_finalizer = NULL;
-				packed->packed_buffer = NULL;
-				packed->elem_size = 0;
-				finalize_count++;
-			}
-
-			obj = obj->next;
-		}
+		/* An object may die in either of the two spaces that are unwound. */
+		finalize_count += rt_gc_detach_finalizers(env->vm->gc.nursery_list,
+							  finalize_table);
+		finalize_count += rt_gc_detach_finalizers(env->vm->gc.graduate_list,
+							  finalize_table + finalize_count);
 	}
 
 	/* Reclaims the nursery and the old graduate semi-space. */
@@ -1908,6 +2136,269 @@ rt_gc_young_gc_body(
 		finalize_table[i].native_finalizer(finalize_table[i].native_pointer);
 
 	noct_free(finalize_table);
+
+	/* Succeeded: every reachable young object was evacuated. */
+	return true;
+}
+
+/*
+ * Clears the marks of a young list.  Returns the number of the objects that
+ * have a native finalizer.
+ */
+static uint32_t
+rt_gc_clear_young_marks(
+	struct rt_gc_object *list)
+{
+	struct rt_gc_object *obj;
+	uint32_t count;
+
+	/* Clears every object, and counts the possible finalizers. */
+	count = 0;
+	for (obj = list; obj != NULL; obj = obj->next) {
+		obj->is_marked = false;
+		obj->forward = NULL;
+		if (obj->type == RT_GC_TYPE_DICT) {
+			if (((struct rt_dict *)obj)->native_finalizer != NULL)
+				count++;
+		} else if (obj->type == RT_GC_TYPE_PACKED) {
+			if (((struct rt_packed *)obj)->native_finalizer != NULL)
+				count++;
+		}
+	}
+
+	/* Succeeded: returns the number of finalizers. */
+	return count;
+}
+
+/*
+ * Moves the native handles of the unmarked objects of a young list to a table.
+ * Returns the number of the entries written.
+ */
+static uint32_t
+rt_gc_detach_finalizers(
+	struct rt_gc_object *list,
+	struct gc_finalize_entry *table)
+{
+	struct rt_gc_object *obj;
+	struct rt_dict *dict;
+	struct rt_packed *packed;
+	uint32_t count;
+
+	/* Looks for dead objects that own a native handle. */
+	count = 0;
+	for (obj = list; obj != NULL; obj = obj->next) {
+		if (obj->is_marked)
+			continue;
+
+		if (obj->type == RT_GC_TYPE_DICT) {
+			dict = (struct rt_dict *)obj;
+			if (dict->native_finalizer == NULL)
+				continue;
+
+			table[count].native_pointer = dict->native_pointer;
+			table[count].native_finalizer = dict->native_finalizer;
+			dict->native_pointer = NULL;
+			dict->native_finalizer = NULL;
+			count++;
+		} else if (obj->type == RT_GC_TYPE_PACKED) {
+			packed = (struct rt_packed *)obj;
+			if (packed->native_finalizer == NULL)
+				continue;
+
+			table[count].native_pointer = packed->native_pointer;
+			table[count].native_finalizer = packed->native_finalizer;
+			packed->native_pointer = NULL;
+			packed->native_finalizer = NULL;
+			packed->packed_buffer = NULL;
+			packed->elem_size = 0;
+			count++;
+		}
+	}
+
+	/* Succeeded: returns the number of the entries. */
+	return count;
+}
+
+/*
+ * Returns the number of visits to superseded tenure objects that the young
+ * collections may make before an old collection.
+ *
+ * An old collection costs about one visit for every live tenure object.  With
+ * this limit, neither the visits nor the old collections cost more than a
+ * constant times the other.
+ */
+static size_t
+rt_gc_superseded_work_max(
+	struct rt_env *env)
+{
+	/* Keeps a small heap from collecting too often. */
+	if (env->vm->gc.tenure_live_count < SUPERSEDED_WORK_MIN)
+		return SUPERSEDED_WORK_MIN;
+
+	return env->vm->gc.tenure_live_count;
+}
+
+/*
+ * Adds a tenure object to the remember set.  The caller holds the heap lock
+ * or has stopped all threads.
+ */
+static void
+rt_gc_remember(
+	struct rt_env *env,
+	struct rt_gc_object *obj)
+{
+	assert(obj->region == RT_GC_REGION_TENURE);
+
+	/* Skips an object that is already listed. */
+	if (obj->rem_flg)
+		return;
+
+	obj->rem_flg = true;
+	INSERT_TO_LIST(obj, env->vm->gc.remember_set, rem_prev, rem_next);
+}
+
+/* Tells whether an object is an old generation of a container. */
+static bool
+rt_gc_is_superseded(
+	const struct rt_gc_object *obj)
+{
+	/* Only arrays and dictionaries have generations. */
+	if (obj->type == RT_GC_TYPE_ARRAY) {
+		if (((const struct rt_array *)obj)->newer != NULL)
+			return true;
+	} else if (obj->type == RT_GC_TYPE_DICT) {
+		if (((const struct rt_dict *)obj)->newer != NULL)
+			return true;
+	}
+
+	/* Reports that the object is current. */
+	return false;
+}
+
+/*
+ * Tells whether a container refers to a young object.  It must not be a
+ * superseded one, whose slots are stale.
+ */
+static bool
+rt_gc_has_young_reference(
+	struct rt_gc_object *obj)
+{
+	struct rt_array *arr;
+	struct rt_dict *dict;
+	size_t i;
+
+	assert(!rt_gc_is_superseded(obj));
+
+	/* Looks at every slot of an array or a dictionary. */
+	if (obj->type == RT_GC_TYPE_ARRAY) {
+		/* Looks for a young element. */
+		arr = (struct rt_array *)obj;
+		for (i = 0; i < arr->size; i++) {
+			if (IS_YOUNG_REF_VAL(&arr->table[i]))
+				return true;
+		}
+	} else if (obj->type == RT_GC_TYPE_DICT) {
+		/* Looks for a young key or value. */
+		dict = (struct rt_dict *)obj;
+		for (i = 0; i < dict->alloc_size; i++) {
+			if (dict->key[i].type != NOCT_VALUE_STRING)
+				continue;
+			if (IS_YOUNG_REF_VAL(&dict->key[i]))
+				return true;
+			if (IS_YOUNG_REF_VAL(&dict->value[i]))
+				return true;
+		}
+	}
+
+	/* Reports that no reference is young. */
+	return false;
+}
+
+/*
+ * Evacuates the young objects that a container refers to.
+ *
+ * Each slot is given to the trace as a root, and the worklist never drops a
+ * root.
+ */
+static void
+rt_gc_scan_container(
+	struct rt_env *env,
+	struct rt_gc_object *obj)
+{
+	struct rt_gc_object *newer;
+	struct rt_array *arr;
+	struct rt_dict *dict;
+	size_t i;
+
+	/*
+	 * Scans only the link of a superseded generation, because its slots
+	 * are stale.  The link then refers to the newest generation.
+	 */
+	if (obj->type == RT_GC_TYPE_ARRAY) {
+		arr = (struct rt_array *)obj;
+		if (arr->newer != NULL) {
+			newer = &arr->newer->head;
+			rt_gc_copy_young_object(env, &newer);
+			arr->newer = (struct rt_array *)newer;
+			return;
+		}
+
+		/* Scans every element. */
+		for (i = 0; i < arr->size; i++) {
+			if (IS_REF_VAL(&arr->table[i]))
+				rt_gc_copy_young_object(env, &arr->table[i].val.obj);
+		}
+	} else if (obj->type == RT_GC_TYPE_DICT) {
+		dict = (struct rt_dict *)obj;
+		if (dict->newer != NULL) {
+			newer = &dict->newer->head;
+			rt_gc_copy_young_object(env, &newer);
+			dict->newer = (struct rt_dict *)newer;
+			return;
+		}
+
+		/* Scans every used slot. */
+		for (i = 0; i < dict->alloc_size; i++) {
+			if (dict->key[i].type != NOCT_VALUE_STRING)
+				continue;
+
+			rt_gc_copy_young_object(env, &dict->key[i].val.obj);
+			if (IS_REF_VAL(&dict->value[i]))
+				rt_gc_copy_young_object(env, &dict->value[i].val.obj);
+		}
+	}
+}
+
+/*
+ * Scans the containers that the current young collection has copied, after the
+ * worklist dropped a slot.  The tenure objects before tenure_end are among
+ * them.
+ *
+ * The owner of a dropped slot is always one of these copies.  An older tenure
+ * object must not be scanned, although it may have a mark of the old
+ * collection:  a slot there may refer to a superseded generation, whose link
+ * would lead it to a young object, and the owner would not be remembered.
+ *
+ * Scanning a slot twice does no harm.  Each round copies at least one more
+ * object, or drops nothing, so the rounds come to an end.
+ */
+static void
+rt_gc_rescan_copies(
+	struct rt_env *env,
+	struct rt_gc_object *tenure_end)
+{
+	struct rt_gc_object *obj;
+
+	/* Starts a round, which may drop slots again. */
+	env->vm->gc.work_overflow = false;
+
+	/* Scans the copies in the graduate space. */
+	for (obj = env->vm->gc.graduate_new_list; obj != NULL; obj = obj->next)
+		rt_gc_scan_container(env, obj);
+
+	/* Scans the copies in tenure. */
+	for (obj = env->vm->gc.tenure_list; obj != tenure_end; obj = obj->next)
+		rt_gc_scan_container(env, obj);
 }
 
 /* Pushes a slot onto the traversal worklist. */
@@ -1941,105 +2432,64 @@ rt_gc_work_push(
 	return true;
 }
 
-/* Parks a freshly promoted object for the after-drain scan. */
-static bool
-rt_gc_promoted_push(
+/*
+ * Pushes a slot onto the worklist of the young collection.
+ *
+ * A slot is dropped when the worklist cannot grow, and the collection scans
+ * its copies again.  That is not an out-of-memory error, because the
+ * collection still reaches its end.
+ */
+static void
+rt_gc_young_work_push(
 	struct rt_env *env,
-	struct rt_gc_object *obj)
+	struct rt_gc_object **slot)
 {
 	struct rt_gc_info *gc;
 	size_t cap;
-	struct rt_gc_object **p;
+	struct rt_gc_object ***w;
 
 	gc = &env->vm->gc;
 
-	/* Grows the promoted list buffer when it reaches capacity. */
-	if (gc->promoted_top == gc->promoted_cap) {
-		cap = gc->promoted_cap == 0 ? 256 : gc->promoted_cap * 2;
-		p = noct_realloc(gc->promoted, cap * sizeof(*p));
-		if (p == NULL) {
-			rt_out_of_memory(env);
-			return false;
-		}
-
-		gc->promoted = p;
-		gc->promoted_cap = cap;
+	/* Drops the slot when the worklist may not grow any more. */
+	if (gc->work_top >= YOUNG_WORK_MAX) {
+		gc->work_overflow = true;
+		return;
 	}
 
-	gc->promoted[gc->promoted_top++] = obj;
+	/* Grows the worklist buffer when it reaches capacity. */
+	if (gc->work_top == gc->work_cap) {
+		cap = gc->work_cap == 0 ? 1024 : gc->work_cap * 2;
+		w = noct_realloc(gc->work, cap * sizeof(*w));
+		if (w == NULL) {
+			gc->work_overflow = true;
+			return;
+		}
 
-	/* Succeeded: the promoted object is queued for post-order scanning. */
-	return true;
+		gc->work = w;
+		gc->work_cap = cap;
+	}
+
+	/* Queues the slot for traversal. */
+	gc->work[gc->work_top++] = slot;
 }
 
-/* Records cross-generation references from a newly promoted container. */
+/* Remembers an object placed in tenure that refers to a young object. */
 static void
-rt_gc_note_promoted_cross_refs(
+rt_gc_note_cross_refs(
 	struct rt_env *env,
 	struct rt_gc_object *obj)
 {
-	struct rt_array *arr;
-	struct rt_dict *dict;
-	uint32_t i;
-
 	/*
-	 * A promoted object now lives in the tenure region. If it still
-	 * points at young data, the next young collection has to know, so it
-	 * goes on the remember set. Runs after the worklist drains, when
-	 * every child slot holds its final address.
+	 * The next young collection has to find the young objects that this
+	 * one refers to.  This runs after the last scan, when every slot
+	 * holds its final address.
 	 */
-	if (obj->type == RT_GC_TYPE_ARRAY) {
-		arr = (struct rt_array *)obj;
-		if (arr->head.rem_flg)
-			return;
-
-		for (i = 0; i < arr->size; i++) {
-			if (IS_REF_VAL(&arr->table[i]) &&
-			    IS_YOUNG_OBJ(arr->table[i].val.obj)) {
-				if (arr->table[i].val.obj->forward != NULL &&
-				    arr->table[i].val.obj->forward->region == RT_GC_REGION_TENURE)
-					continue;
-
-				arr->head.rem_flg = true;
-				INSERT_TO_LIST(&arr->head, env->vm->gc.remember_set, rem_prev, rem_next);
-				break;
-			}
-		}
-	} else if (obj->type == RT_GC_TYPE_DICT) {
-		dict = (struct rt_dict *)obj;
-		if (dict->head.rem_flg)
-			return;
-
-		for (i = 0; i < dict->alloc_size; i++) {
-			if (dict->key[i].type != NOCT_VALUE_STRING)
-				continue;
-
-			if (IS_YOUNG_OBJ(dict->key[i].val.obj)) {
-				if (dict->key[i].val.obj->forward != NULL &&
-				    dict->key[i].val.obj->forward->region == RT_GC_REGION_TENURE)
-					continue;
-
-				dict->head.rem_flg = true;
-				INSERT_TO_LIST(&dict->head, env->vm->gc.remember_set, rem_prev, rem_next);
-				break;
-			}
-
-			if (IS_REF_VAL(&dict->value[i]) &&
-			    IS_YOUNG_OBJ(dict->value[i].val.obj)) {
-				if (dict->value[i].val.obj->forward != NULL &&
-				    dict->value[i].val.obj->forward->region == RT_GC_REGION_TENURE)
-					continue;
-
-				dict->head.rem_flg = true;
-				INSERT_TO_LIST(&dict->head, env->vm->gc.remember_set, rem_prev, rem_next);
-				break;
-			}
-		}
-	}
+	if (!obj->rem_flg && rt_gc_has_young_reference(obj))
+		rt_gc_remember(env, obj);
 }
 
 /* Marks and copies the object graph reachable from one root slot. */
-static bool
+static void
 rt_gc_copy_young_object(
 	struct rt_env *env,
 	struct rt_gc_object **root)
@@ -2053,9 +2503,11 @@ rt_gc_copy_young_object(
 
 	gc = &env->vm->gc;
 
-	/* Seeds the iterative worklist with the root slot. */
-	if (!rt_gc_work_push(env, root))
-		goto fail;
+	assert(gc->work_top == 0);
+	assert(gc->work_cap > 0);
+
+	/* Seeds the worklist with the root slot, for which it has room. */
+	rt_gc_young_work_push(env, root);
 
 	/* Drains the worklist, evacuating or promoting each reachable object. */
 	while (gc->work_top > 0) {
@@ -2066,9 +2518,20 @@ rt_gc_copy_young_object(
 		if (*obj == NULL)
 			continue;
 
+		/*
+		 * Stops at a tenure object.  The remember set lists every one
+		 * that refers to a young object, and its slots are scanned as
+		 * roots.  This comes after the link above was followed, or a
+		 * root would keep a superseded generation, and before the mark
+		 * is read, because that of a tenure object belongs to the old
+		 * collection.
+		 */
+		if ((*obj)->region == RT_GC_REGION_TENURE)
+			continue;
+
 		/* Rewrites already-evacuated references without re-queuing children. */
 		if ((*obj)->is_marked) {
-			if (IS_YOUNG_OBJ(*obj) && (*obj)->forward != NULL)
+			if ((*obj)->forward != NULL)
 				*obj = (*obj)->forward;
 
 			continue;
@@ -2076,9 +2539,50 @@ rt_gc_copy_young_object(
 
 		/* Evacuates or promotes young objects to their target generation. */
 		new_obj = NULL;
-		if ((*obj)->region != RT_GC_REGION_TENURE) {
-			if ((*obj)->promotion_count < env->vm->config.gc_promotion_threshold) {
-				/* Copies the object to the graduate semi-space. */
+		if ((*obj)->promotion_count < env->vm->config.gc_promotion_threshold) {
+			/* Copies the object to the graduate semi-space. */
+			switch ((*obj)->type) {
+			case RT_GC_TYPE_STRING:
+				new_obj = rt_gc_copy_string_to_graduate(env, (struct rt_string *)*obj);
+				break;
+			case RT_GC_TYPE_ARRAY:
+				new_obj = rt_gc_copy_array_to_graduate(env, (struct rt_array *)*obj);
+				break;
+			case RT_GC_TYPE_DICT:
+				new_obj = rt_gc_copy_dict_to_graduate(env, (struct rt_dict *)*obj);
+				break;
+			case RT_GC_TYPE_PACKED:
+				new_obj = rt_gc_copy_packed_to_graduate(env, (struct rt_packed *)*obj);
+				break;
+			default:
+				assert(NEVER_COME_HERE);
+				break;
+			}
+
+			/*
+			 * The copy goes to tenure when the graduate space is
+			 * full, and one of them has room for it.  The heap is
+			 * beyond repair otherwise.
+			 */
+			if (new_obj == NULL) {
+				assert(NEVER_COME_HERE);
+				abort();
+			}
+
+			(*obj)->forward = new_obj;
+			new_obj->promotion_count = (*obj)->promotion_count + 1;
+		} else {
+			/* Promotes long-lived objects to the tenure region. */
+			new_obj = rt_gc_promote_object(env, *obj);
+			if (new_obj == NULL) {
+				/*
+				 * The tenure region is full, and collecting it from in
+				 * here is what the allocator now refuses to do (a nested
+				 * collection wrecks this one's own bookkeeping). Demote to an
+				 * ordinary graduate copy, the promotion count is carried
+				 * over unchanged, so the next collection simply tries
+				 * again.
+				 */
 				switch ((*obj)->type) {
 				case RT_GC_TYPE_STRING:
 					new_obj = rt_gc_copy_string_to_graduate(env, (struct rt_string *)*obj);
@@ -2097,60 +2601,21 @@ rt_gc_copy_young_object(
 					break;
 				}
 
-				if (new_obj == NULL)
-					goto fail;
+				/* One of the two regions has room, as above. */
+				if (new_obj == NULL) {
+					assert(NEVER_COME_HERE);
+					abort();
+				}
 
 				(*obj)->forward = new_obj;
-				new_obj->promotion_count = (*obj)->promotion_count + 1;
-			} else {
-				/* Promotes long-lived objects to the tenure region. */
-				new_obj = rt_gc_promote_object(env, *obj);
-				if (new_obj != NULL) {
-					if (!rt_gc_promoted_push(env, new_obj))
-						goto fail;
-				} else {
-					/*
-					 * The tenure region is full, and collecting it from in
-					 * here is what the allocator now refuses to do (a nested
-					 * collection wrecks this one's own bookkeeping). Demote to an
-					 * ordinary graduate copy, the promotion count is carried
-					 * over unchanged, so the next collection simply tries
-					 * again.
-					 */
-					switch ((*obj)->type) {
-					case RT_GC_TYPE_STRING:
-						new_obj = rt_gc_copy_string_to_graduate(env, (struct rt_string *)*obj);
-						break;
-					case RT_GC_TYPE_ARRAY:
-						new_obj = rt_gc_copy_array_to_graduate(env, (struct rt_array *)*obj);
-						break;
-					case RT_GC_TYPE_DICT:
-						new_obj = rt_gc_copy_dict_to_graduate(env, (struct rt_dict *)*obj);
-						break;
-					case RT_GC_TYPE_PACKED:
-						new_obj = rt_gc_copy_packed_to_graduate(env, (struct rt_packed *)*obj);
-						break;
-					default:
-						assert(NEVER_COME_HERE);
-						break;
-					}
-
-					if (new_obj == NULL)
-						goto fail;
-
-					(*obj)->forward = new_obj;
-					new_obj->promotion_count = (*obj)->promotion_count;
-				}
+				new_obj->promotion_count = (*obj)->promotion_count;
 			}
-
-			(*obj)->is_marked = true;
-			*obj = new_obj;
 		}
 
-		/*
-		 * Marks the destination or reached tenure object so subsequent
-		 * visits in this cycle do not evacuate or descend again.
-		 */
+		(*obj)->is_marked = true;
+		*obj = new_obj;
+
+		/* Marks the copy, so another visit neither copies nor descends. */
 		(*obj)->is_marked = true;
 
 		/* Queues inner reference slots for traversal. */
@@ -2161,10 +2626,8 @@ rt_gc_copy_young_object(
 		case RT_GC_TYPE_ARRAY:
 			arr = (struct rt_array *)*obj;
 			for (i = 0; i < arr->size; i++) {
-				if (IS_REF_VAL(&arr->table[i])) {
-					if (!rt_gc_work_push(env, &arr->table[i].val.obj))
-						goto fail;
-				}
+				if (IS_REF_VAL(&arr->table[i]))
+					rt_gc_young_work_push(env, &arr->table[i].val.obj);
 			}
 			break;
 		case RT_GC_TYPE_DICT:
@@ -2173,13 +2636,9 @@ rt_gc_copy_young_object(
 				if (dict->key[i].type != NOCT_VALUE_STRING)
 					continue;
 
-				if (!rt_gc_work_push(env, &dict->key[i].val.obj))
-					goto fail;
-
-				if (IS_REF_VAL(&dict->value[i])) {
-					if (!rt_gc_work_push(env, &dict->value[i].val.obj))
-						goto fail;
-				}
+				rt_gc_young_work_push(env, &dict->key[i].val.obj);
+				if (IS_REF_VAL(&dict->value[i]))
+					rt_gc_young_work_push(env, &dict->value[i].val.obj);
 			}
 			break;
 		default:
@@ -2187,21 +2646,6 @@ rt_gc_copy_young_object(
 			break;
 		}
 	}
-
-	/* Records cross-generation references for all newly promoted containers. */
-	for (i = 0; i < gc->promoted_top; i++)
-		rt_gc_note_promoted_cross_refs(env, gc->promoted[i]);
-
-	gc->promoted_top = 0;
-
-	/* Succeeded: all reachable young objects from root are evacuated. */
-	return true;
-
-fail:
-	/* Clears worklists so a failed collection leaves no stale state. */
-	gc->work_top = 0;
-	gc->promoted_top = 0;
-	return false;
 }
 
 /* Follows structural forwarding pointers on arrays and dictionaries. */
@@ -2356,6 +2800,7 @@ rt_gc_promote_dict(
 	uint32_t index;
 	uint32_t i;
 	uint32_t j;
+	uint32_t n;
 
 	/* Allocates the promoted dictionary in the tenure region. */
 	old_dict = (struct rt_dict *)obj;
@@ -2369,10 +2814,14 @@ rt_gc_promote_dict(
 		if (old_dict->key[i].type != NOCT_VALUE_STRING)
 			continue;
 
+		/*
+		 * Probes every slot, because a dictionary of two slots may
+		 * have no empty one, and the last slot is then needed too.
+		 */
 		index = rt_string_hash(old_dict->key[i].val.str->data) & ((uint32_t)new_dict->alloc_size - 1);
-		for (j = index;
-		     j != ((index - 1 + (uint32_t)new_dict->alloc_size) & (new_dict->alloc_size - 1));
-		     j = (j + 1) & ((uint32_t)new_dict->alloc_size - 1)) {
+		for (n = 0, j = index;
+		     n < new_dict->alloc_size;
+		     n++, j = (j + 1) & ((uint32_t)new_dict->alloc_size - 1)) {
 			if (new_dict->key[j].type != NOCT_VALUE_STRING) {
 				new_dict->key[j] = old_dict->key[i];
 				new_dict->value[j] = old_dict->value[i];
@@ -2471,7 +2920,6 @@ rt_gc_copy_array_to_graduate(
 	struct rt_array *old_obj)
 {
 	struct rt_array *new_obj;
-	uint32_t i;
 	size_t size;
 
 	assert(env != NULL);
@@ -2497,18 +2945,6 @@ rt_gc_copy_array_to_graduate(
 	new_obj->size = old_obj->size;
 	memcpy(new_obj->table, old_obj->table, old_obj->size * sizeof(struct rt_value));
 
-	/* Records cross-generation references if fallback placed it in tenure. */
-	if (new_obj->head.region == RT_GC_REGION_TENURE) {
-		for (i = 0; i < new_obj->size; i++) {
-			if (IS_REF_VAL(&new_obj->table[i]) &&
-			    IS_YOUNG_OBJ(new_obj->table[i].val.obj)) {
-				new_obj->head.rem_flg = true;
-				INSERT_TO_LIST(&new_obj->head, env->vm->gc.remember_set, rem_prev, rem_next);
-				break;
-			}
-		}
-	}
-
 #if defined(NOCT_USE_MULTITHREAD)
 	/* Preserves ownership and synchronization state across the move. */
 	new_obj->shared = old_obj->shared;
@@ -2528,7 +2964,6 @@ rt_gc_copy_dict_to_graduate(
 	struct rt_dict *old_obj)
 {
 	struct rt_dict *new_obj;
-	uint32_t i;
 	size_t size;
 
 	assert(env != NULL);
@@ -2552,30 +2987,6 @@ rt_gc_copy_dict_to_graduate(
 	new_obj->size = old_obj->size;
 	memcpy(new_obj->key, old_obj->key, old_obj->alloc_size * sizeof(struct rt_value));
 	memcpy(new_obj->value, old_obj->value, old_obj->alloc_size * sizeof(struct rt_value));
-
-	/*
-	 * Checks for cross-generation references if fallback placed it in
-	 * tenure, scanning every open-addressed slot and skipping empty ones.
-	 */
-	if (new_obj->head.region == RT_GC_REGION_TENURE) {
-		for (i = 0; i < (uint32_t)new_obj->alloc_size; i++) {
-			if (new_obj->key[i].type != NOCT_VALUE_STRING)
-				continue;
-
-			if (IS_YOUNG_OBJ(new_obj->key[i].val.obj)) {
-				new_obj->head.rem_flg = true;
-				INSERT_TO_LIST(&new_obj->head, env->vm->gc.remember_set, rem_prev, rem_next);
-				break;
-			}
-
-			if (IS_REF_VAL(&new_obj->value[i]) &&
-			    IS_YOUNG_OBJ(new_obj->value[i].val.obj)) {
-				new_obj->head.rem_flg = true;
-				INSERT_TO_LIST(&new_obj->head, env->vm->gc.remember_set, rem_prev, rem_next);
-				break;
-			}
-		}
-	}
 
 	/* Transfers native ownership and frozen state. */
 	new_obj->native_pointer = old_obj->native_pointer;
@@ -2638,17 +3049,22 @@ static void
 rt_gc_old_gc(
 	struct rt_env *env)
 {
+	bool completed;
+
 	/* Returns immediately if another thread already ran this collection. */
 	if (!om_enter_gc(env, RT_GC_LEVEL_1))
 		return;
 
-	rt_gc_old_gc_body(env);
+	/* Collects, and checks the heap unless the collection was given up. */
+	completed = rt_gc_old_gc_body(env);
+	if (completed)
+		CHECK_HEAP(env, GC_CHECK_AFTER_OLD);
 
 	om_leave_gc(env);
 }
 
 /* Executes the old generation mark-and-sweep pass. */
-static void
+static bool
 rt_gc_old_gc_body(
 	struct rt_env *env)
 {
@@ -2656,8 +3072,16 @@ rt_gc_old_gc_body(
 	struct rt_gc_object *next_obj;
 	struct rt_frame *frame;
 	struct rt_env *e;
+	size_t live_count;
 	uint32_t i;
 	int sp;
+
+	/*
+	 * Starts to count the visits to superseded objects again.  This holds
+	 * for a mark that is given up, too, or each of the next young
+	 * collections would try it again.
+	 */
+	env->vm->gc.superseded_work = 0;
 
 	/*
 	 * Clear marks.
@@ -2696,7 +3120,7 @@ rt_gc_old_gc_body(
 
 		if (IS_REF_VAL(&env->vm->global[i].val)) {
 			if (!rt_gc_mark_old_object(env, &env->vm->global[i].val.val.obj))
-				return;
+				return false;
 		}
 	}
 
@@ -2709,7 +3133,7 @@ rt_gc_old_gc_body(
 			for (i = 0; i < frame->tmpvar_size; i++) {
 				if (IS_REF_VAL(&frame->tmpvar[i])) {
 					if (!rt_gc_mark_old_object(env, &frame->tmpvar[i].val.obj))
-						return;
+						return false;
 				}
 			}
 
@@ -2717,7 +3141,7 @@ rt_gc_old_gc_body(
 			for (i = 0; i < frame->pinned_count; i++) {
 				if (IS_REF_VAL(frame->pinned[i])) {
 					if (!rt_gc_mark_old_object(env, &frame->pinned[i]->val.obj))
-						return;
+						return false;
 				}
 			}
 		}
@@ -2727,7 +3151,7 @@ rt_gc_old_gc_body(
 	for (i = 0; i < env->vm->pinned_count; i++) {
 		if (IS_REF_VAL(env->vm->pinned[i])) {
 			if (!rt_gc_mark_old_object(env, &env->vm->pinned[i]->val.obj))
-				return;
+				return false;
 		}
 	}
 
@@ -2740,16 +3164,28 @@ rt_gc_old_gc_body(
 	 * Skipping a whole old-GC cycle merely delays reclamation.
 	 */
 
-	/* Frees all unmarked objects in the tenure list. */
+	/* Frees all unmarked objects in the tenure list, and counts the rest. */
+	live_count = 0;
 	obj = env->vm->gc.tenure_list;
 	while (obj != NULL) {
 		next_obj = obj->next;
 
-		if (!obj->is_marked)
+		if (!obj->is_marked) {
 			rt_gc_free_old_object(env, obj);
+		} else {
+			live_count++;
+		}
 
 		obj = next_obj;
 	}
+
+	env->vm->gc.tenure_live_count = live_count;
+
+	/* Lets the young collections try again, as there may be room now. */
+	env->vm->gc.young_gc_deferred = false;
+
+	/* Succeeded: every unreachable tenure object was freed. */
+	return true;
 }
 
 /* Marks the object graph reachable from one root slot for the old GC. */
@@ -2788,6 +3224,7 @@ rt_gc_mark_old_object(
 			arr = (struct rt_array *)*obj;
 			for (i = 0; i < arr->size; i++) {
 				if (IS_REF_VAL(&arr->table[i])) {
+					rt_gc_redirect_old_slot(env, &arr->head, &arr->table[i].val.obj);
 					if (!rt_gc_work_push(env, &arr->table[i].val.obj))
 						goto fail;
 				}
@@ -2802,6 +3239,7 @@ rt_gc_mark_old_object(
 					goto fail;
 
 				if (IS_REF_VAL(&dict->value[i])) {
+					rt_gc_redirect_old_slot(env, &dict->head, &dict->value[i].val.obj);
 					if (!rt_gc_work_push(env, &dict->value[i].val.obj))
 						goto fail;
 				}
@@ -2816,6 +3254,28 @@ fail:
 	/* Clears the worklist so an aborted mark never leaves stale entries. */
 	gc->work_top = 0;
 	return false;
+}
+
+/*
+ * Redirects a slot to the newest generation, and remembers its owner in tenure
+ * when that generation is young.
+ *
+ * The older generation is freed by the sweep, and its entry in the remember
+ * set goes with it, so the owner has to take the entry over.
+ */
+static void
+rt_gc_redirect_old_slot(
+	struct rt_env *env,
+	struct rt_gc_object *owner,
+	struct rt_gc_object **slot)
+{
+	rt_gc_array_dict_follow_newer(env, slot);
+
+	/* Remembers the owner of a young reference. */
+	if (owner->region == RT_GC_REGION_TENURE &&
+	    *slot != NULL &&
+	    IS_YOUNG_OBJ(*slot))
+		rt_gc_remember(env, owner);
 }
 
 /* Finalizes a native owner, detaching it before invoking foreign code. */
@@ -3017,8 +3477,18 @@ rt_gc_compact_gc_body(
 		obj = obj->next;
 	}
 
-	if (env->vm->gc.compact_count == 0)
+	/*
+	 * Clears the used part of an empty region.  That joins its free
+	 * blocks, because the region has no block then.
+	 */
+	if (env->vm->gc.compact_count == 0) {
+		memset(env->vm->gc.tenure_freelist.top,
+		       0,
+		       (size_t)(env->vm->gc.tenure_frontier - env->vm->gc.tenure_freelist.top));
+
+		/* Succeeded: there is nothing to move. */
 		return true;
+	}
 
 	/* Allocates the before/after address mapping tables. */
 	env->vm->gc.compact_before = noct_malloc(env->vm->gc.compact_count * sizeof(void *));
@@ -3208,6 +3678,10 @@ rt_gc_compact_gc(
 	 */
 	rt_gc_tenure_rebuild_bins(env);
 
+	/* Checks the addresses that the compaction rewrote. */
+	if (ret)
+		CHECK_HEAP(env, GC_CHECK_AFTER_COMPACT);
+
 	om_leave_gc(env);
 
 	/* Reports whether compaction failed. */
@@ -3289,9 +3763,12 @@ rt_gc_tenure_rebuild_bins(
 	for (i = 0; i < RT_GC_TENURE_BIN_COUNT; i++)
 		gc->tenure_bins[i] = NULL;
 
-	/* Walks the tenure block headers up to the zero terminator. */
+	/*
+	 * Walks the tenure block headers up to the zero terminator, or to
+	 * the end of the region when the last block fills it exactly.
+	 */
 	cur = gc->tenure_freelist.top;
-	while (*(size_t *)cur) {
+	while (cur < gc->tenure_freelist.end && *(size_t *)cur != 0) {
 		blk_size = *(size_t *)cur;
 		is_used = (blk_size & RT_GC_FREELIST_USED_BIT) != 0;
 
@@ -3303,7 +3780,7 @@ rt_gc_tenure_rebuild_bins(
 		}
 
 		cur += sizeof(size_t) + blk_size;
-		assert(cur < gc->tenure_freelist.end);
+		assert(cur <= gc->tenure_freelist.end);
 	}
 
 	gc->tenure_frontier = cur;
@@ -3406,3 +3883,428 @@ rt_gc_tenure_free(
 	*(char **)p = env->vm->gc.tenure_bins[b];
 	env->vm->gc.tenure_bins[b] = (char *)header;
 }
+
+#if defined(NOCT_USE_GC_CHECK)
+
+/*
+ * Checks the references of the whole heap, and aborts on a mistake.
+ *
+ * The young collection finds the young objects that the tenure space holds
+ * only by the remember set.  A tenure object that is missing there loses its
+ * young objects, and that shows up much later, if at all.  This walks every
+ * tenure object instead, and reports the missing entry at the collection
+ * where it appears.  All threads must be stopped.
+ */
+static void
+rt_gc_check_heap(
+	struct rt_env *env,
+	enum gc_check_when when)
+{
+	struct gc_check check;
+	struct rt_gc_object *obj;
+	bool ok;
+
+	/* Collects the addresses of the live tenure blocks. */
+	memset(&check, 0, sizeof(check));
+	check.env = env;
+	check.when = when;
+	ok = rt_gc_check_build_tenure_set(&check);
+	if (!ok) {
+		fprintf(stderr, "noct: GC heap check skipped: out of memory.\n");
+		return;
+	}
+
+	/* Checks the remember set before its flags are relied on. */
+	rt_gc_check_remember_set(&check);
+
+	/* Checks the references that tenure objects hold. */
+	for (obj = env->vm->gc.tenure_list; obj != NULL; obj = obj->next)
+		rt_gc_check_object(&check, obj);
+
+	/* Checks the counter that triggers the old collection. */
+	rt_gc_check_superseded_work(&check);
+
+	/* Checks the slots that a collection has rewritten. */
+	if (when != GC_CHECK_BEFORE_YOUNG) {
+		rt_gc_check_young_objects(&check, env->vm->gc.nursery_list);
+		rt_gc_check_young_objects(&check, env->vm->gc.graduate_list);
+		rt_gc_check_roots(&check);
+	}
+
+	free(check.tenure_set);
+}
+
+/*
+ * Checks the number of visits to superseded objects.
+ *
+ * A mistake there leaves every value right.  The program only becomes slow,
+ * by long chains or by an old collection at every young one.
+ */
+static void
+rt_gc_check_superseded_work(
+	const struct gc_check *check)
+{
+	const struct rt_gc_info *gc;
+	size_t work;
+
+	gc = &check->env->vm->gc;
+	work = gc->superseded_work;
+
+	/* Checks that the old collection started the count again. */
+	if (check->when == GC_CHECK_AFTER_OLD && work != 0)
+		rt_gc_check_fail(check, "visits are not cleared", NULL, "superseded_work", work, NULL);
+
+	/* Checks the count at the start of the young collection. */
+	if (check->when == GC_CHECK_AFTER_YOUNG) {
+		if (work < check->superseded_count)
+			rt_gc_check_fail(check, "visits are not counted", NULL, "superseded_work", work, NULL);
+		if (work - check->superseded_count > rt_gc_superseded_work_max(check->env))
+			rt_gc_check_fail(check, "old collection is overdue", NULL, "superseded_work", work, NULL);
+	}
+}
+
+/* Builds the set of the objects in the tenure list. */
+static bool
+rt_gc_check_build_tenure_set(
+	struct gc_check *check)
+{
+	struct rt_gc_object *list;
+	struct rt_gc_object *obj;
+	size_t count;
+	size_t size;
+
+	/* Counts the tenure objects. */
+	list = check->env->vm->gc.tenure_list;
+	count = 0;
+	for (obj = list; obj != NULL; obj = obj->next)
+		count++;
+
+	/* Chooses a power of two that keeps half of the set empty. */
+	size = 1024;
+	while (size < count * 2)
+		size *= 2;
+
+	/*
+	 * Allocates the set by the C library, so that a check does not count
+	 * as an allocation of the runtime.
+	 */
+	check->tenure_set = calloc(size, sizeof(*check->tenure_set));
+	if (check->tenure_set == NULL)
+		return false;
+
+	check->tenure_set_size = size;
+
+	/* Adds every tenure object. */
+	for (obj = list; obj != NULL; obj = obj->next) {
+		check->tenure_set[rt_gc_check_tenure_slot(check, obj)] = obj;
+		if (obj->rem_flg)
+			check->remembered_count++;
+	}
+
+	/* Succeeded: the set holds every tenure object. */
+	return true;
+}
+
+/* Returns the slot that holds an address, or the empty slot for it. */
+static size_t
+rt_gc_check_tenure_slot(
+	const struct gc_check *check,
+	const struct rt_gc_object *obj)
+{
+	size_t slot;
+
+	/* Probes from the hashed slot; half of the slots are empty. */
+	slot = (((size_t)obj >> 4) * 2654435761U) & (check->tenure_set_size - 1);
+	while (check->tenure_set[slot] != NULL && check->tenure_set[slot] != obj)
+		slot = (slot + 1) & (check->tenure_set_size - 1);
+
+	/* Succeeded: returns the slot of the address. */
+	return slot;
+}
+
+/* Tells whether an address is inside an arena. */
+static bool
+rt_gc_check_is_in_arena(
+	const struct arena_info *arena,
+	const void *p)
+{
+	/* Compares the address with both ends of the arena. */
+	if ((const char *)p < arena->top)
+		return false;
+	if ((const char *)p >= arena->top + arena->size)
+		return false;
+
+	return true;
+}
+
+/* Checks that the remember set lists exactly the flagged tenure objects. */
+static void
+rt_gc_check_remember_set(
+	struct gc_check *check)
+{
+	struct rt_gc_object *obj;
+	struct rt_gc_object *prev;
+	size_t count;
+
+	/* Follows the list; the count stops a list that became a ring. */
+	prev = NULL;
+	count = 0;
+	for (obj = check->env->vm->gc.remember_set;
+	     obj != NULL;
+	     obj = obj->rem_next) {
+		if (check->tenure_set[rt_gc_check_tenure_slot(check, obj)] == NULL)
+			rt_gc_check_fail(check, "remember set lists an object outside tenure", prev, "rem_next", count, obj);
+		if (obj->region != RT_GC_REGION_TENURE)
+			rt_gc_check_fail(check, "remember set lists a young object", prev, "rem_next", count, obj);
+		if (!obj->rem_flg)
+			rt_gc_check_fail(check, "remember set lists an object without the flag", prev, "rem_next", count, obj);
+		if (obj->rem_prev != prev)
+			rt_gc_check_fail(check, "remember set has a wrong backward link", obj, "rem_prev", count, obj->rem_prev);
+
+		/*
+		 * Checks that the young collection dropped the entries that
+		 * it does not need.  They would leave every value right, and
+		 * only cost a scan at each collection.
+		 */
+		if (check->when == GC_CHECK_AFTER_YOUNG &&
+		    !rt_gc_is_superseded(obj) &&
+		    !rt_gc_has_young_reference(obj))
+			rt_gc_check_fail(check, "remember set keeps an object without a young reference", obj, "rem_next", count, obj->rem_next);
+
+		count++;
+		if (count > check->remembered_count)
+			break;
+
+		prev = obj;
+	}
+
+	/* Compares the length with the number of the flags. */
+	if (count != check->remembered_count)
+		rt_gc_check_fail(check, "remember set and the flags do not agree", NULL, "length", count, NULL);
+}
+
+/* Checks the references held by the live objects of a young list. */
+static void
+rt_gc_check_young_objects(
+	struct gc_check *check,
+	struct rt_gc_object *list)
+{
+	struct rt_gc_object *obj;
+
+	/*
+	 * Checks the marked objects only.  A young object that the last
+	 * collection did not reach stays in its list until the next young
+	 * collection, and may point at a tenure object that was freed.
+	 *
+	 * An object that another thread allocated between an old collection
+	 * and a compaction has no mark, either, so it is not checked after
+	 * the compaction.
+	 */
+	for (obj = list; obj != NULL; obj = obj->next) {
+		if (obj->is_marked)
+			rt_gc_check_object(check, obj);
+	}
+}
+
+/* Checks the references held by the roots. */
+static void
+rt_gc_check_roots(
+	struct gc_check *check)
+{
+	struct rt_vm *vm;
+	struct rt_env *e;
+	struct rt_frame *frame;
+	uint32_t i;
+	int sp;
+
+	vm = check->env->vm;
+
+	/* Checks the global variables. */
+	for (i = 0; i < (uint32_t)vm->global_alloc_size; i++) {
+		if (vm->global[i].name == NULL ||
+		    vm->global[i].is_removed)
+			continue;
+
+		rt_gc_check_value(check, NULL, "global", i, &vm->global[i].val);
+	}
+
+	/* Checks every frame of every thread. */
+	for (e = vm->env_list; e != NULL; e = e->next) {
+		for (sp = (int)e->cur_frame_index; sp >= 0; sp--) {
+			frame = &e->frame_alloc[sp];
+
+			/* Checks the temporary variables of the frame. */
+			for (i = 0; i < frame->tmpvar_size; i++)
+				rt_gc_check_value(check, NULL, "tmpvar", i, &frame->tmpvar[i]);
+
+			/* Checks the pinned C local variables of the frame. */
+			for (i = 0; i < frame->pinned_count; i++)
+				rt_gc_check_value(check, NULL, "pinned local", i, frame->pinned[i]);
+		}
+	}
+
+	/* Checks the pinned C global variables. */
+	for (i = 0; i < vm->pinned_count; i++)
+		rt_gc_check_value(check, NULL, "pinned global", i, vm->pinned[i]);
+}
+
+/* Checks the references held by an object. */
+static void
+rt_gc_check_object(
+	struct gc_check *check,
+	struct rt_gc_object *obj)
+{
+	struct rt_array *arr;
+	struct rt_dict *dict;
+	size_t i;
+
+	/*
+	 * Checks only the link of a superseded generation, because its slots
+	 * are stale and nothing reads them.
+	 */
+	if (obj->type == RT_GC_TYPE_ARRAY) {
+		arr = (struct rt_array *)obj;
+		if (arr->newer != NULL) {
+			rt_gc_check_superseded(check, obj, &arr->newer->head);
+			return;
+		}
+
+		/* Checks every element of the current generation. */
+		for (i = 0; i < arr->size; i++)
+			rt_gc_check_value(check, obj, "element", i, &arr->table[i]);
+	} else if (obj->type == RT_GC_TYPE_DICT) {
+		dict = (struct rt_dict *)obj;
+		if (dict->newer != NULL) {
+			rt_gc_check_superseded(check, obj, &dict->newer->head);
+			return;
+		}
+
+		/* Checks every used slot of the current generation. */
+		for (i = 0; i < dict->alloc_size; i++) {
+			if (dict->key[i].type != NOCT_VALUE_STRING)
+				continue;
+
+			rt_gc_check_value(check, obj, "key", i, &dict->key[i]);
+			rt_gc_check_value(check, obj, "value", i, &dict->value[i]);
+		}
+	}
+}
+
+/* Checks an old generation of a container. */
+static void
+rt_gc_check_superseded(
+	struct gc_check *check,
+	struct rt_gc_object *obj,
+	const struct rt_gc_object *newer)
+{
+	/* Checks the address first, because the header is read below. */
+	rt_gc_check_reference(check, obj, "newer", 0, newer);
+
+	/* Skips a young one, which the next young collection drops. */
+	if (obj->region != RT_GC_REGION_TENURE)
+		return;
+
+	check->superseded_count++;
+
+	/* Checks that the young collection keeps the link up to date. */
+	if (!obj->rem_flg)
+		rt_gc_check_fail(check, "superseded object is not in the remember set", obj, "newer", 0, newer);
+	if (check->when == GC_CHECK_AFTER_YOUNG && rt_gc_is_superseded(newer))
+		rt_gc_check_fail(check, "link stops before the newest generation", obj, "newer", 0, newer);
+
+	/* Checks that the old collection dropped all of them. */
+	if (check->when == GC_CHECK_AFTER_OLD)
+		rt_gc_check_fail(check, "superseded object outlived the old collection", obj, "newer", 0, newer);
+}
+
+/* Checks a value slot. */
+static void
+rt_gc_check_value(
+	struct gc_check *check,
+	struct rt_gc_object *owner,
+	const char *place,
+	size_t index,
+	const struct rt_value *val)
+{
+	/* Checks a slot that refers to a heap object. */
+	if (IS_REF_VAL(val))
+		rt_gc_check_reference(check, owner, place, index, val->val.obj);
+}
+
+/* Checks a reference.  The owner is NULL for a root. */
+static void
+rt_gc_check_reference(
+	struct gc_check *check,
+	struct rt_gc_object *owner,
+	const char *place,
+	size_t index,
+	const struct rt_gc_object *target)
+{
+	struct rt_gc_info *gc;
+	bool is_nursery;
+	bool is_graduate;
+	bool is_young;
+
+	gc = &check->env->vm->gc;
+
+	/* Skips a value whose type was set before its object was allocated. */
+	if (target == NULL)
+		return;
+
+	/*
+	 * Finds the region by the address.  The header is not read, because
+	 * a wrong address does not point at one.
+	 */
+	is_nursery = rt_gc_check_is_in_arena(&gc->nursery_arena, target);
+	is_graduate = rt_gc_check_is_in_arena(&gc->graduate_arena[gc->cur_grad_from], target);
+	is_young = is_nursery || is_graduate;
+
+	/* Checks that the block is in use. */
+	if (is_nursery && check->when == GC_CHECK_AFTER_YOUNG)
+		rt_gc_check_fail(check, "reference to the evacuated nursery", owner, place, index, target);
+	if (rt_gc_check_is_in_arena(&gc->graduate_arena[gc->cur_grad_to], target))
+		rt_gc_check_fail(check, "reference to the unused graduate space", owner, place, index, target);
+	if (!is_young && check->tenure_set[rt_gc_check_tenure_slot(check, target)] == NULL)
+		rt_gc_check_fail(check, "reference to a freed object", owner, place, index, target);
+
+	/* Checks that the young collection will find the reference. */
+	if (is_young &&
+	    owner != NULL &&
+	    owner->region == RT_GC_REGION_TENURE &&
+	    !owner->rem_flg)
+		rt_gc_check_fail(check, "tenure object is not in the remember set", owner, place, index, target);
+}
+
+/* Reports a mistake in the heap and aborts. */
+static void
+rt_gc_check_fail(
+	const struct gc_check *check,
+	const char *message,
+	const struct rt_gc_object *owner,
+	const char *place,
+	size_t index,
+	const struct rt_gc_object *target)
+{
+	static const char *const when_name[] = {
+		"before a young GC",
+		"after a young GC",
+		"after an old GC",
+		"after a compaction",
+	};
+
+	/* Names the slot by its owner, its place and its number. */
+	fprintf(stderr,
+		"noct: GC heap check failed %s: %s: owner %p (type %d) %s[%lu] -> %p\n",
+		when_name[check->when],
+		message,
+		(const void *)owner,
+		owner != NULL ? owner->type : -1,
+		place,
+		(unsigned long)index,
+		(const void *)target);
+	fflush(stderr);
+
+	abort();
+}
+
+#endif /* defined(NOCT_USE_GC_CHECK) */

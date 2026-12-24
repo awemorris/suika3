@@ -179,7 +179,7 @@ noct_cback_translate(
 	uint32_t i;
 	struct hir_block *hfunc;
 	struct lir_func *lfunc;
-	int require_count;
+	uint32_t require_count;
 	bool ok;
 
 	/* Propagate the optimization level to the compiler. */
@@ -288,6 +288,12 @@ cback_translate_func(
 		return false;
 	}
 
+	/* Reject a function whose frame the runtime would refuse at every call. */
+	if (func->tmpvar_size > LIR_TMPVAR_MAX) {
+		printf("%s: %s(): %s\n", func->file_name, func->func_name, N_TR("Too many local variables."));
+		return false;
+	}
+
 	/* Clear the staging entry before populating its metadata. */
 	memset(&entry, 0, sizeof(entry));
 
@@ -338,6 +344,10 @@ cback_translate_func(
 	/* Emit the C function header. */
 	fprintf(fp, "bool L_%s(struct rt_env *env)\n", entry.c_name);
 	fprintf(fp, "{\n");
+
+	/* Root every slot of the frame before the body touches one. */
+	fprintf(fp, "    if (!noct_ex_reserve_tmpvar_helper(env, %uu))\n", (unsigned int)func->tmpvar_size);
+	fprintf(fp, "        return false;\n");
 
 	/* Translate the bytecode stream into C statements. */
 	ok = cback_visit_bytecode(func);

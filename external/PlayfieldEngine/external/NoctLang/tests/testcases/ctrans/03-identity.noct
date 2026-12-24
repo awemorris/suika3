@@ -1,0 +1,13 @@
+// An old holder keeps the address of the generation before the growth.
+// The objects are in global variables, which every collection sees.
+func main() {
+    a = [1, 2, 3];
+    d = {k: 1};
+    p = [a, d];
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    for (i in 0..12) Array.push(a, i);
+    for (i in 0..12) d["k" + i] = i;
+    GC.youngGC();
+    print(p[0] == a); print(p[1] == d); print(p[0] != a); print(p[1] != d);
+    print(a == p[0]); print(d == p[1]); print(p[0] == p[1]);
+}

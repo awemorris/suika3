@@ -402,6 +402,9 @@ msgstr "アクティブな Vulkan バッファにストレージがありませ�
 msgid "An inactive Vulkan buffer requested a transfer."
 msgstr "非アクティブな Vulkan バッファが転送を要求しました。"
 
+msgid "Anonymous function name is too long."
+msgstr "無名関数の名前が長すぎます。"
+
 msgid "Application container cannot be used as a module: %s"
 msgstr "アプリケーションコンテナをモジュールとして使用できません: %s"
 
@@ -864,11 +867,17 @@ msgstr "エラー: アプリケーションレコードをアセンブルでき�
 msgid "Error: Cannot prepare application module %s.\n"
 msgstr "エラー: アプリケーションモジュール %s を準備できません。\n"
 
+msgid "Error: Cannot remove the source path from bytecode.\n"
+msgstr "エラー: バイトコードからソースのパスを取り除けません。\n"
+
 msgid "Error: Invalid application at byte %lu: %s\n"
 msgstr "エラー: バイト %lu に無効なアプリケーションがあります: %s\n"
 
 msgid "Error: Invalid application source name.\n"
 msgstr "エラー: アプリケーションのソース名が無効です。\n"
+
+msgid "Error: Invalid bytecode function name.\n"
+msgstr "エラー: バイトコードの関数名が無効です。\n"
 
 msgid "Error: Invalid bytecode source name.\n"
 msgstr "エラー: バイトコードのソース名が無効です。\n"
@@ -2933,9 +2942,6 @@ msgstr "サイズ式の上限を超えました"
 
 msgid "sparse runtime argument namespace"
 msgstr "実行環境引数の名前空間が疎です"
-
-msgid "static declarations require a relative source path."
-msgstr "static宣言には相対ソースコードパスが必要です。"
 
 msgid "the Direct3D 12 device was removed"
 msgstr "Direct3D 12デバイスが削除されました"

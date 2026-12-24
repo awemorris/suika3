@@ -1360,6 +1360,20 @@ void q_glBlendFunc(GLenum sfactor, GLenum dfactor)
 }
 
 extern "C"
+void q_glBlendEquation(GLenum mode)
+{
+    // Just map.
+    F->glBlendEquation(mode);
+}
+
+extern "C"
+void q_glColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha)
+{
+    // Just map.
+    F->glColorMask(red, green, blue, alpha);
+}
+
+extern "C"
 void q_glFlush(void)
 {
     // Just map.

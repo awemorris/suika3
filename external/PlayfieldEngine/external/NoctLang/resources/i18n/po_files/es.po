@@ -402,6 +402,9 @@ msgstr "Un búfer Vulkan activo no tiene almacenamiento."
 msgid "An inactive Vulkan buffer requested a transfer."
 msgstr "Un búfer Vulkan inactivo solicitó una transferencia."
 
+msgid "Anonymous function name is too long."
+msgstr "El nombre de la función anónima es demasiado largo."
+
 msgid "Application container cannot be used as a module: %s"
 msgstr "El contenedor de la aplicación no puede usarse como módulo: %s"
 
@@ -864,11 +867,17 @@ msgstr "Error: No se pueden ensamblar los registros de la aplicación.\n"
 msgid "Error: Cannot prepare application module %s.\n"
 msgstr "Error: No se puede preparar el módulo de aplicación %s.\n"
 
+msgid "Error: Cannot remove the source path from bytecode.\n"
+msgstr "Error: No se puede quitar la ruta de origen del bytecode.\n"
+
 msgid "Error: Invalid application at byte %lu: %s\n"
 msgstr "Error: Aplicación no válida en el byte %lu: %s\n"
 
 msgid "Error: Invalid application source name.\n"
 msgstr "Error: Nombre de origen de aplicación no válido.\n"
+
+msgid "Error: Invalid bytecode function name.\n"
+msgstr "Error: Nombre de función de bytecode no válido.\n"
 
 msgid "Error: Invalid bytecode source name.\n"
 msgstr "Error: Nombre de origen de bytecode no válido.\n"
@@ -2933,9 +2942,6 @@ msgstr "se superó el límite de expresiones de tamaño"
 
 msgid "sparse runtime argument namespace"
 msgstr "espacio de nombres de argumentos del entorno de ejecución disperso"
-
-msgid "static declarations require a relative source path."
-msgstr "Las declaraciones static requieren una ruta de código fuente relativa."
 
 msgid "the Direct3D 12 device was removed"
 msgstr "el dispositivo Direct3D 12 se eliminó"

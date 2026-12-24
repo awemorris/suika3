@@ -108,6 +108,84 @@ printf '%s\n' \
 printf '%s\n' 'deep' > "$TMP/deep.expected"
 diff -u "$TMP/deep.expected" "$TMP/deep.out"
 
+# A path may leave the current directory, pass through a parent component or a
+# symbolic link, and repeat separators.  Separators of both kinds are parsed on
+# every host, so a file name with backslashes covers the Windows spelling.
+mkdir "$TMP/paths" "$TMP/paths/work" "$TMP/paths/work/in" \
+    "$TMP/paths/other" "$TMP/paths/other/deep" "$TMP/paths/lib"
+printf '%s\n' 'func main() { print("ran"); }' > "$TMP/paths/other/x.noct"
+cp "$TMP/paths/other/x.noct" "$TMP/paths/work/x.noct"
+cp "$TMP/paths/other/x.noct" "$TMP/paths/work/..x.noct"
+printf '%s\n' 'require helper;' 'func main() { print(help()); }' \
+    > "$TMP/paths/other/uses.noct"
+printf '%s\n' 'func help(): string { return "ran"; }' \
+    > "$TMP/paths/lib/helper.noct"
+printf '%s\n' 'ran' > "$TMP/paths/expected"
+set -- x.noct ./x.noct .//x.noct ..x.noct in/../x.noct ../other/x.noct \
+    ..//other//x.noct ../../paths/other/x.noct "$TMP/paths/work/../other/x.noct"
+if ln -s ../other/deep "$TMP/paths/work/link" 2>/dev/null; then
+    set -- "$@" link/../x.noct
+fi
+if cp "$TMP/paths/other/x.noct" "$TMP/paths/work/..\\other\\y.noct" \
+    2>/dev/null; then
+    set -- "$@" '..\other\y.noct'
+fi
+for path in "$@"; do
+    (cd "$TMP/paths/work" && "$NOCT" -j0 "$path") > "$TMP/paths/out"
+    diff -u "$TMP/paths/expected" "$TMP/paths/out"
+    (cd "$TMP/paths/work" && \
+        "$NOCT" --compile --app "$TMP/paths/out.nap" "$path" && \
+        "$NOCT" -j0 "$TMP/paths/out.nap") > "$TMP/paths/out"
+    diff -u "$TMP/paths/expected" "$TMP/paths/out"
+done
+(cd "$TMP/paths/work" && "$NOCT" -j0 --path=../lib ../other/uses.noct) \
+    > "$TMP/paths/out"
+diff -u "$TMP/paths/expected" "$TMP/paths/out"
+
+# A diagnostic shows the path that was given, not the portable name.
+printf '%s\n' 'func main() {' '  var a = ;' '}' > "$TMP/paths/other/syntax.noct"
+printf '%s\n' 'func main() {' '  break;' '}' > "$TMP/paths/other/late.noct"
+for path in ../other/syntax.noct ../other/late.noct \
+    "$TMP/paths/other/syntax.noct" "$TMP/paths/other/late.noct"; do
+    if (cd "$TMP/paths/work" && "$NOCT" -j0 "$path") \
+        > "$TMP/paths/bad.log" 2>&1; then
+        echo "invalid program was accepted: $path" >&2
+        exit 1
+    fi
+    grep -F "$path:2: " "$TMP/paths/bad.log" >/dev/null
+done
+
+# An application stores a portable name, and never a parent component.
+(cd "$TMP/paths/work" && \
+    "$NOCT" --compile --app "$TMP/paths/two.nap" ../other/x.noct)
+grep -a -x 'roots/0/x.noct' "$TMP/paths/two.nap" >/dev/null
+if grep -a -F '../other' "$TMP/paths/two.nap" >/dev/null; then
+    echo 'application stored a physical path' >&2
+    exit 1
+fi
+
+# A path that cannot be used is not reported as a lack of memory.
+for path in .. ../other ../other/none.noct; do
+    if (cd "$TMP/paths/work" && "$NOCT" -j0 "$path") \
+        > "$TMP/paths/bad.log" 2>&1; then
+        echo "unusable path was accepted: $path" >&2
+        exit 1
+    fi
+    grep -F "Cannot read file $path." "$TMP/paths/bad.log" >/dev/null
+done
+newline_path='new
+line.noct'
+if cp "$TMP/paths/other/x.noct" "$TMP/paths/work/$newline_path" \
+    2>/dev/null; then
+    if (cd "$TMP/paths/work" && "$NOCT" -j0 "$newline_path") \
+        > "$TMP/paths/bad.log" 2>&1; then
+        echo 'path with a line break was accepted' >&2
+        exit 1
+    fi
+    grep -F 'Cannot derive a portable source name' "$TMP/paths/bad.log" \
+        >/dev/null
+fi
+
 # Empty search-path options are rejected before VM creation.
 if "$NOCT" --path= app/require/main.noct \
     > "$TMP/empty-path.log" 2>&1; then

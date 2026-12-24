@@ -1,0 +1,13 @@
+// A copy has the size of the source, not its capacity.
+func main() {
+    var a = [1, 2, 3];
+    var b = Array.copy(a);
+    print(Array.size(b));
+    Array.push(b, 4);
+    print(Array.size(b)); print(b[3]); print(Array.size(a));
+    var c = [];
+    for (i in 0..20) Array.push(c, i);
+    Array.pop(c);
+    var d = Array.copy(c);
+    print(Array.size(d)); print(d[18]);
+}

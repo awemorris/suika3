@@ -1,0 +1,11 @@
+func main() {
+    var f = (x) => { return x + 1; };
+    var exact = "$anon.../values.noct.0";
+    var keys = { "$anon.../values.noct.0": 2 };
+    print(exact);
+    print(keys["$anon.../values.noct.0"]);
+    print("see $anon.../values.noct.0");
+    print("$anon.other.0");
+    print("$static.zz");
+    print(f(1));
+}

@@ -1835,17 +1835,6 @@ hal_create_image_with_jpeg(
 
 	/* Decode each line. */
 	p = (*img)->pixels;
-#if defined(HAL_ORDER_OPENGL)
-	for (y = 0; y < height; y++) {
-		jpeg_read_scanlines(&jpeg, &line, 1);
-		for (x = 0; x < width; x++) {
-			*p++ = hal_make_pixel(255,
-					      line[x * 3 + 2],
-					      line[x * 3 + 1],
-					      line[x * 3 + 0]);
-		}
-	}
-#else
 	for (y = 0; y < height; y++) {
 		jpeg_read_scanlines(&jpeg, &line, 1);
 		for (x = 0; x < width; x++) {
@@ -1855,7 +1844,6 @@ hal_create_image_with_jpeg(
 					      line[x * 3 + 2]);
 		}
 	}
-#endif
 
 	/* Cleanup. */
 	free(line);
@@ -1921,8 +1909,6 @@ hal_create_image_with_webp(
 
         /* Copy pixels. */
         p = (*img)->pixels;
-#if !defined(HAL_ORDER_OPENGL)
-        /* Use RGBA as is. */
         for (y = 0; y < height; y++) {
                 for (x = 0; x < width; x++) {
                         *p++ = hal_make_pixel(pixels[y * width * 4 + x * 4 + 3],
@@ -1931,17 +1917,6 @@ hal_create_image_with_webp(
                                               pixels[y * width * 4 + x * 4 + 2]);
                 }
         }
-#else
-        /* Reverse the pixel order for OpenGL. (RGB -> BGR) */
-        for (y = 0; y < height; y++) {
-                for (x = 0; x < width; x++) {
-                        *p++ = hal_make_pixel(pixels[y * width * 4 + x * 4 + 3],
-                                              pixels[y * width * 4 + x * 4 + 2],
-                                              pixels[y * width * 4 + x * 4 + 1],
-                                              pixels[y * width * 4 + x * 4 + 0]);
-                }
-        }
-#endif
 
 	/* Cleanup. */
 	WebPFree(pixels);

@@ -1,0 +1,136 @@
+// Values held only by the locals of a translated function must survive
+// every kind of collection, and the slots left by an earlier call must
+// not be taken for live values.
+func main() {
+    // Locals across each collector.
+    print(keep(0));
+    print(keep(1));
+    print(keep(2));
+
+    // Locals across the collections started by ordinary allocation.
+    print(churn());
+
+    // A frame reused after its former values were collected.
+    var i = 0;
+    while (i < 20) {
+        fill();
+        collect(i % 3);
+        litter();
+        collect(0);
+        litter();
+        reuse(i % 3);
+        i = i + 1;
+    }
+    print(fill());
+
+    // Arguments and return values pass through translated frames.
+    print(depth(20).name);
+}
+
+// Runs one of the collectors.
+func collect(kind) {
+    if (kind == 0) {
+        GC.youngGC();
+    }
+    if (kind == 1) {
+        GC.oldGC();
+    }
+    if (kind == 2) {
+        GC.compactGC();
+    }
+    return 0;
+}
+
+// Reads an array, a dictionary and a string back after collections.
+func keep(kind) {
+    var a = [];
+    var d = {};
+    var s = "local-" + kind;
+    var i = 0;
+    while (i < 50) {
+        a[i] = "a" + i;
+        d["k" + i] = "d" + i;
+        i = i + 1;
+    }
+    collect(kind);
+    litter();
+    collect(kind);
+    litter();
+    i = 0;
+    while (i < 50) {
+        if (a[i] != "a" + i) {
+            return "array broken";
+        }
+        if (d["k" + i] != "d" + i) {
+            return "dictionary broken";
+        }
+        i = i + 1;
+    }
+    return s;
+}
+
+// Overwrites the memory released by a collection.
+func litter() {
+    var i = 0;
+    var x = [];
+    while (i < 2000) {
+        x = ["litter" + i, {v: "litter" + i}];
+        i = i + 1;
+    }
+    return x[0];
+}
+
+// Allocates enough to start collections without asking for them.
+func churn() {
+    var a = ["first", "second"];
+    var d = {name: "third"};
+    var s = "fou" + "rth";
+    var i = 0;
+    while (i < 200) {
+        litter();
+        i = i + 1;
+    }
+    return a[0] + a[1] + d.name + s;
+}
+
+// Leaves references in many slots of its frame.
+func fill() {
+    var a = ["a" + 1];
+    var b = ["b" + 2];
+    var c = {v: "c" + 3};
+    var d = {v: "d" + 4};
+    var e = "e" + 5;
+    var f = "f" + 6;
+    var g = ["g" + 7];
+    var h = {v: "h" + 8};
+    return a[0] + b[0] + c.v + d.v + e + f + g[0] + h.v;
+}
+
+// Collects before most slots of its frame are written.
+func reuse(kind) {
+    collect(kind);
+    litter();
+    collect(kind);
+    var a = ["a"];
+    var b = ["b"];
+    var c = {v: "c"};
+    var d = {v: "d"};
+    var e = ["e"];
+    var f = ["f"];
+    var g = {v: "g"};
+    var h = {v: "h"};
+    return a[0] + b[0] + c.v + d.v + e[0] + f[0] + g.v + h.v;
+}
+
+// Builds a value while collecting in every nested frame.
+func depth(n) {
+    var local = {name: "depth" + n};
+    if (n > 0) {
+        var inner = depth(n - 1);
+        collect(n % 3);
+        litter();
+        local.name = inner.name + "/" + n;
+    }
+    collect(n % 3);
+    return local;
+}
