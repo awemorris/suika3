@@ -1680,8 +1680,11 @@ bytecode_file_parse_function(
 		return false;
 	}
 
-	/* Records a borrowed slice over the bytecode payload and advances pos. */
-	function->bytecode.data = parser->data + parser->pos;
+	/*
+	 * Records a borrowed slice over the bytecode payload and advances pos.
+	 * The runtime takes an empty payload only as a null pointer.
+	 */
+	function->bytecode.data = value != 0 ? parser->data + parser->pos : NULL;
 	function->bytecode.size = value;
 	parser->pos += (size_t)value;
 

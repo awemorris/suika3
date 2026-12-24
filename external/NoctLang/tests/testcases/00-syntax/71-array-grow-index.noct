@@ -1,0 +1,21 @@
+// Writing one past twice the capacity must not touch the next object.
+func check(n) {
+    var a = [];
+    var b = [];
+    a[n] = n;
+    b[n] = n + 1;
+    var c = [4, 5, 6];
+    a[n * 2] = 7;
+    b[n * 2] = 8;
+    var bad = 0;
+    if (a[n] != n || b[n] != n + 1) bad = bad + 1;
+    if (a[n * 2] != 7 || b[n * 2] != 8) bad = bad + 1;
+    if (c[0] != 4 || c[1] != 5 || c[2] != 6) bad = bad + 1;
+    if (Array.size(a) != n * 2 + 1 || Array.size(b) != n * 2 + 1) bad = bad + 1;
+    return bad;
+}
+func main() {
+    var bad = 0;
+    for (n in 1..200) bad = bad + check(n);
+    print(bad);
+}

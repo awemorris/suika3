@@ -402,6 +402,9 @@ msgstr "活动的 Vulkan 缓冲区没有存储。"
 msgid "An inactive Vulkan buffer requested a transfer."
 msgstr "非活动的 Vulkan 缓冲区请求了传输。"
 
+msgid "Anonymous function name is too long."
+msgstr "匿名函数名过长。"
+
 msgid "Application container cannot be used as a module: %s"
 msgstr "应用程序容器不能用作模块：%s"
 
@@ -864,11 +867,17 @@ msgstr "错误：无法汇编应用程序记录。\n"
 msgid "Error: Cannot prepare application module %s.\n"
 msgstr "错误：无法准备应用程序模块 %s。\n"
 
+msgid "Error: Cannot remove the source path from bytecode.\n"
+msgstr "错误：无法从字节码中移除源路径。\n"
+
 msgid "Error: Invalid application at byte %lu: %s\n"
 msgstr "错误：应用程序在字节 %lu 处无效：%s\n"
 
 msgid "Error: Invalid application source name.\n"
 msgstr "错误：应用程序源名称无效。\n"
+
+msgid "Error: Invalid bytecode function name.\n"
+msgstr "错误：字节码函数名无效。\n"
 
 msgid "Error: Invalid bytecode source name.\n"
 msgstr "错误：字节码源名称无效。\n"
@@ -2933,9 +2942,6 @@ msgstr "超出大小表达式限制"
 
 msgid "sparse runtime argument namespace"
 msgstr "稀疏的运行时环境实参命名空间"
-
-msgid "static declarations require a relative source path."
-msgstr "static 声明需要相对源代码路径。"
 
 msgid "the Direct3D 12 device was removed"
 msgstr "Direct3D 12 设备已移除"

@@ -12,6 +12,7 @@
 #include <noct/noct.h>
 #include "runtime.h"
 #include "bytecode.h"
+#include "objectmodel.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -38,10 +39,12 @@ union rt_vlanes {
 };
 
 /* Forward declarations. */
+#if defined(NOCT_USE_OPTIMIZER)
 #if defined(__WATCOMC__) || defined(NOCT_FORCE_SOFT_FMAF)
 static float noct_fmaf32_soft(float x, float y, float z);
 #endif
 static float noct_fmaf32(float x, float y, float z);
+#endif /* NOCT_USE_OPTIMIZER */
 
 /*
  * Make a string.
@@ -1757,6 +1760,7 @@ noct_ex_eq_helper(
 	struct rt_value *dst_val;
 	struct rt_value *src1_val;
 	struct rt_value *src2_val;
+	bool is_same;
 
 	dst_val = &env->frame->tmpvar[dst];
 	src1_val = &env->frame->tmpvar[src1];
@@ -1883,12 +1887,9 @@ noct_ex_eq_helper(
 	case NOCT_VALUE_PACKED:
 	case NOCT_VALUE_FUNC:
 		/* Reference types compare by identity. */
+		is_same = om_is_same_object(env, src1_val, src2_val);
 		dst_val->type = NOCT_VALUE_INT;
-		if (src2_val->type == src1_val->type &&
-		    src1_val->val.obj == src2_val->val.obj)
-			dst_val->val.i = 1;
-		else
-			dst_val->val.i = 0;
+		dst_val->val.i = is_same ? 1 : 0;
 		break;
 	default:
 		dst_val->type = NOCT_VALUE_INT;
@@ -1914,6 +1915,7 @@ noct_ex_neq_helper(
 	struct rt_value *dst_val;
 	struct rt_value *src1_val;
 	struct rt_value *src2_val;
+	bool is_same;
 
 	dst_val = &env->frame->tmpvar[dst];
 	src1_val = &env->frame->tmpvar[src1];
@@ -2033,12 +2035,9 @@ noct_ex_neq_helper(
 	case NOCT_VALUE_PACKED:
 	case NOCT_VALUE_FUNC:
 		/* Reference types compare by identity. */
+		is_same = om_is_same_object(env, src1_val, src2_val);
 		dst_val->type = NOCT_VALUE_INT;
-		if (src2_val->type == src1_val->type &&
-		    src1_val->val.obj == src2_val->val.obj)
-			dst_val->val.i = 0;
-		else
-			dst_val->val.i = 1;
+		dst_val->val.i = is_same ? 0 : 1;
 		break;
 	default:
 		dst_val->type = NOCT_VALUE_INT;
@@ -2594,6 +2593,46 @@ noct_ex_safepoint_helper(
 	if (!rt_safepoint(env))
 		return false;
 
+	return true;
+}
+
+/*
+ * Grows the current frame for a function translated to C.
+ *
+ * A native function is entered with slots for its parameters only, and the
+ * GC neither marks nor updates a slot outside the recorded size. Translated
+ * code calls this before it touches any other slot.
+ */
+NOCT_DLL
+bool
+CDECL
+noct_ex_reserve_tmpvar_helper(
+	NoctEnv *env,
+	uint32_t count)
+{
+	struct rt_frame *frame;
+
+	assert(env != NULL);
+
+	frame = env->frame;
+
+	/* Reject a function which does not fit in a frame. */
+	if (count > RT_TMPVAR_MAX) {
+		rt_error(env, N_TR("Too many local variables."));
+		return false;
+	}
+
+	/* Keep a frame which already has enough slots. */
+	if (count <= frame->tmpvar_size)
+		return true;
+
+	/* Clear the values left by earlier calls before the GC can see them. */
+	memset(&frame->tmpvar[frame->tmpvar_size], 0, sizeof(struct rt_value) * (size_t)(count - frame->tmpvar_size));
+
+	/* Publish the added slots as GC roots. */
+	frame->tmpvar_size = count;
+
+	/* Succeeded: every slot of the function is rooted. */
 	return true;
 }
 

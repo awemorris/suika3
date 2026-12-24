@@ -650,6 +650,29 @@ rt_jit_get_imm8(
 	return true;
 }
 
+/*
+ * Get the number of arguments of a call.
+ */
+#define CONSUME_ARG_COUNT(d)	if (!rt_jit_get_arg_count(ctx, &d)) return false
+static INLINE bool
+rt_jit_get_arg_count(
+	struct rt_jit_context *ctx,
+	int *arg_count)
+{
+	/* Read the count, which is an 8-bit immediate. */
+	if (!rt_jit_get_imm8(ctx, arg_count))
+		return false;
+
+	/* Reject more arguments than the tables of a call hold. */
+	if (*arg_count > NOCT_ARG_MAX) {
+		rt_error(ctx->env, BROKEN_BYTECODE);
+		return false;
+	}
+
+	/* Succeeded: the number of arguments is stored in *arg_count. */
+	return true;
+}
+
 /* Consume the architecture-neutral scalar Packed-loop hint. */
 bool
 rt_jit_visit_ploop_hint_op(struct rt_jit_context *ctx);

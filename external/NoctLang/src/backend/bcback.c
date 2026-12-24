@@ -717,8 +717,11 @@ bcback_write_lir_function(
 
 	/* Validates function name, source file name, and parameter count. */
 	valid = bcback_metadata_valid(function->func_name, false);
-	if (!valid)
+	if (!valid) {
+		/* A long source path or symbol name makes a link name too long. */
+		printf(N_TR("Error: Invalid bytecode function name.\n"));
 		return false;
+	}
 
 	valid = bcback_metadata_valid(function->file_name, false);
 	if (!valid)

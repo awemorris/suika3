@@ -1,0 +1,15 @@
+// Graduate space is full: a copy falls back to tenure while a child
+// slot is rewritten from an old array to its young successor.
+func main() {
+    var a = [1, 2, 3];
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    Array.push(a, 4);
+    var keep = [];
+    for (i in 0..64) keep[i] = [a, i];
+    GC.youngGC();
+    a = 0;
+    GC.youngGC();
+    var s = 0;
+    for (i in 0..64) s = s + keep[i][0][3];
+    print(s);
+}

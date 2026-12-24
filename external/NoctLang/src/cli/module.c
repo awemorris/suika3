@@ -23,6 +23,7 @@
 #include "noct.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -190,6 +191,7 @@ static bool cli_module_try_suffix(const char *directory, size_t directory_length
 static bool cli_module_read_file(const char *path, uint8_t **storage, size_t *size);
 static bool cli_module_has_suffix(const char *path, const char *suffix);
 static bool cli_module_path_is_drive_qualified(const char *path);
+static bool cli_module_path_has_parent(const char *path);
 static char *cli_module_copy_string(const char *text);
 static char *cli_module_make_app_root_source(const char *path, uint32_t root_index);
 static char *cli_module_make_app_required_source(const char *path, const char *module_name);
@@ -641,6 +643,24 @@ cli_module_get_root_artifact(
 }
 
 /*
+ * Returns the path that a diagnostic should show for one logical source name.
+ */
+const char *
+cli_module_get_display_path(
+	const char *source)
+{
+	int index;
+
+	/* Keeps a name that belongs to no filesystem artifact. */
+	index = cli_module_find_logical_source(source);
+	if (index < 0)
+		return source;
+
+	/* Succeeded: returns the path that the artifact was read from. */
+	return cli_module_record_table[index].artifact.physical_path;
+}
+
+/*
  * Returns the last graph-build diagnostic.
  */
 const char *
@@ -1018,6 +1038,10 @@ cli_module_read_file(
 	length = ftell(stream);
 	if (length < 0)
 		goto cleanup;
+
+	/* Rejects the length that some hosts report for a directory. */
+	if (length == LONG_MAX)
+		goto cleanup;
 	seek_status = fseek(stream, 0, SEEK_SET);
 	if (seek_status != 0)
 		goto cleanup;
@@ -1107,6 +1131,32 @@ cli_module_path_is_drive_qualified(
 	return false;
 }
 
+/* Check whether one path has a parent-directory component. */
+static bool
+cli_module_path_has_parent(
+	const char *path)
+{
+	const char *component;
+	const char *cursor;
+
+	/* Checks each path component at every separator or terminator. */
+	component = path;
+	cursor = path;
+	for (;;) {
+		if (*cursor == '/' || *cursor == '\\' || *cursor == '\0') {
+			if (cursor - component == 2 && component[0] == '.' && component[1] == '.')
+				return true;
+			if (*cursor == '\0')
+				break;
+			component = cursor + 1;
+		}
+		cursor++;
+	}
+
+	/* Reports that no component names a parent directory. */
+	return false;
+}
+
 /* Copy one NUL-terminated string with checked allocation arithmetic. */
 static char *
 cli_module_copy_string(
@@ -1150,6 +1200,7 @@ cli_module_make_app_root_source(
 	size_t base_length;
 	int prefix_result;
 	bool drive_qualified;
+	bool has_parent;
 
 	/* Rejects empty paths and paths containing line breaks. */
 	path_length = strlen(path);
@@ -1158,9 +1209,14 @@ cli_module_make_app_root_source(
 	if (strchr(path, '\n') != NULL || strchr(path, '\r') != NULL)
 		return NULL;
 
-	/* Converts absolute or drive-qualified root paths to "roots/<idx>/<base>". */
+	/*
+	 * Converts absolute, drive-qualified, and parent-relative root paths to
+	 * "roots/<idx>/<base>".  A parent component is not folded into the path
+	 * text, because the directory before it may be a symbolic link.
+	 */
 	drive_qualified = cli_module_path_is_drive_qualified(path);
-	if (path[0] == '/' || path[0] == '\\' || drive_qualified) {
+	has_parent = cli_module_path_has_parent(path);
+	if (path[0] == '/' || path[0] == '\\' || drive_qualified || has_parent) {
 		base = path;
 		slash = strrchr(path, '/');
 		backslash = strrchr(path, '\\');
@@ -1168,7 +1224,7 @@ cli_module_make_app_root_source(
 			base = slash + 1;
 		if (backslash != NULL && backslash + 1 > base)
 			base = backslash + 1;
-		if (base[0] == '\0')
+		if (base[0] == '\0' || strcmp(base, "..") == 0)
 			return NULL;
 
 		/* Formats the deterministic root-index prefix. */
@@ -1205,10 +1261,6 @@ cli_module_make_app_root_source(
 	for (;;) {
 		if (*cursor == '/' || *cursor == '\\' || *cursor == '\0') {
 			component_length = (size_t)(cursor - component);
-			if (component_length == 2 && component[0] == '.' && component[1] == '.') {
-				free(source);
-				return NULL;
-			}
 			if (component_length != 0 && !(component_length == 1 && component[0] == '.')) {
 				if (output != source) {
 					*output = '/';
@@ -1603,8 +1655,11 @@ cli_module_add_input_artifact(
 	if (physical_path == NULL)
 		goto oom;
 	logical_source = cli_module_make_logical_source(path, true, 0, NULL);
-	if (logical_source == NULL)
-		goto oom;
+	if (logical_source == NULL) {
+		free(physical_path);
+		cli_module_set_error(N_TR("Cannot derive a portable source name for %s."), path);
+		return false;
+	}
 
 	/* Populates the borrowed-storage root record and returns its index. */
 	record = &cli_module_record_table[cli_module_record_count];
@@ -1958,7 +2013,7 @@ cli_module_prepare_source(
 	/* Parses the source text into the global AST arena. */
 	ok = ast_build(record->artifact.logical_source, (const char *)record->artifact.data);
 	if (!ok) {
-		cli_module_set_frontend_error(ast_get_file_name(), ast_get_error_line(), ast_get_error_message());
+		cli_module_set_frontend_error(record->artifact.physical_path, ast_get_error_line(), ast_get_error_message());
 		ast_cleanup();
 		return false;
 	}
@@ -1967,7 +2022,7 @@ cli_module_prepare_source(
 	/* Collects checked-function prototypes for cross-module optimization. */
 	ok = hir_fast_checked_collect_prototypes();
 	if (!ok) {
-		cli_module_set_frontend_error(hir_get_file_name(), hir_get_error_line(), hir_get_error_message());
+		cli_module_set_frontend_error(record->artifact.physical_path, hir_get_error_line(), hir_get_error_message());
 		goto cleanup;
 	}
 #endif

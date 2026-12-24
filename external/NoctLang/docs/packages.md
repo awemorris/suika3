@@ -55,6 +55,8 @@ A standalone compile writes one `.nbc` for each explicit input.  Each
 output contains that module's CPU bytecode and its declared
 require-name list, not the dependency bodies.  Loading it later still
 requires a host resolver unless its require list is empty.
+The `.nbc` also carries the source path as it was given, so compile from a
+relative path what you distribute, or package it as a `.nap` application.
 
 ## Self-contained applications
 

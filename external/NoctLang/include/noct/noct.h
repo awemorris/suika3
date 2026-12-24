@@ -188,6 +188,9 @@ noct_create_vm(
 
 /*
  * Destroys the given sandboxed VM instance and releases associated resources.
+ * Call it from the thread of the default environment, outside the execution
+ * of the VM. If another thread is still attached to the VM, that thread is
+ * stopped and the VM is left allocated until the process exits.
  */
 NOCT_DLL
 bool

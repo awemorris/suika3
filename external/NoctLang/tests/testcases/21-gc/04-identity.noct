@@ -1,0 +1,14 @@
+// An old holder keeps the address of the generation before the growth.
+func main() {
+    var a = [1, 2, 3];
+    var d = {};
+    for (i in 0..12) d["k" + i] = i;
+    var p = [a, d];
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    Array.push(a, 4);
+    d.x = 1;
+    print(p[0] == a); print(p[1] == d); print(p[0] != a); print(p[1] != d);
+    GC.youngGC();
+    print(p[0] == a); print(p[1] == d); print(p[0] != a); print(p[1] != d);
+    print(a == p[0]); print(d == p[1]); print(p[0] == p[1]);
+}

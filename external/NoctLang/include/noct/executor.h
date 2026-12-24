@@ -366,6 +366,38 @@ noct_ex_safepoint_helper(
 	NoctEnv *rt);
 
 /*
+ * Grows the current frame to the given number of tmpvar slots, so that
+ * every slot used by a translated function is a GC root. The added slots
+ * are cleared. A smaller number leaves the frame unchanged.
+ *
+ * Call this first in the function, before any allocation or safepoint.
+ */
+NOCT_DLL
+bool
+CDECL
+noct_ex_reserve_tmpvar_helper(
+	NoctEnv *rt,
+	uint32_t count);
+
+/*
+ * Attaches the contract of a __fast function to a registered function.
+ */
+NOCT_DLL
+bool
+CDECL
+noct_ex_mark_fast_func(
+	NoctFunc *func,
+	uint32_t tmpvar_size,
+	int return_type,
+	uint32_t param_count,
+	const int *value_type,
+	const int *packed_type,
+	const int *restricted,
+	const uint32_t *rank,
+	const int *extent_kind,
+	const int64_t *extent_value);
+
+/*
  * For ABCE Optimized Code
  */
 

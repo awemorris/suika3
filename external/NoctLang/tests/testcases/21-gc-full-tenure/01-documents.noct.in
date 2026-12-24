@@ -1,0 +1,61 @@
+// Replaces documents of very different sizes in a table until the tenure
+// region is nearly full, and checks each one.
+func main() {
+    var base = [];
+    var unit = "";
+    for (i in 0..16) {
+        unit = unit + "0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    }
+    var s = "abcdefghijklmnop";
+    base[0] = s;
+    for (i in 1..40) {
+        s = s + unit;
+        base[i] = s;
+    }
+
+    var w = WIDTH;
+    var keep = [];
+    for (i in 0..w) {
+        keep[i] = null;
+    }
+
+    var x = SEED;
+    var y = 7;
+    var bad = 0;
+    for (i in 0..4000) {
+        x = (x * 1103 + 12345) % 65521;
+        y = (y * 811 + 1237) % 65519;
+        var j = (x * 7 + y) % w;
+        var k = y % 40;
+        bad = bad + check(keep[j], j, base);
+
+        var a = [];
+        for (q in 0..(k + 1) * 16) {
+            a[q] = i;
+        }
+        keep[j] = {j: j, i: i, k: k, t: base[k] + i, a: a};
+    }
+    for (j in 0..w) {
+        bad = bad + check(keep[j], j, base);
+    }
+    print("bad " + bad);
+}
+
+func check(e, j, base) {
+    if (e == null) {
+        return 0;
+    }
+    if (e.j != j) {
+        return 1;
+    }
+    if (e.t != base[e.k] + e.i) {
+        return 1;
+    }
+    if (Array.size(e.a) != (e.k + 1) * 16) {
+        return 1;
+    }
+    if (e.a[e.k] != e.i) {
+        return 1;
+    }
+    return 0;
+}

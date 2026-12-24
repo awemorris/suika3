@@ -1,0 +1,15 @@
+// The old GC rewrites P[0] from the old A1 to the young A2.
+func main() {
+    var a = [1, 2, 3];
+    var p = [a];
+    var q = {f: a};
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    Array.push(a, 4);
+    GC.oldGC();
+    a = 0;
+    GC.youngGC();
+    var junk = [];
+    for (i in 0..200) junk = [i, i, i, i, "j" + i];
+    GC.youngGC();
+    print(p[0][3]); print(q.f[3]);
+}

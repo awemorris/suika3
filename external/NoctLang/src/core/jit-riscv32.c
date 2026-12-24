@@ -531,7 +531,13 @@ jit_put_bne(
 	return true;
 }
 
-/* LI_32 */
+/*
+ * LI_32
+ *
+ * A constant is built by instructions, not loaded from the code: ADDI for a
+ * signed 12-bit value, and LUI with an ADDI for the rest. The length is 1 or
+ * 2 instructions, so no branch may assume the size of an LI.
+ */
 #define LI_32(rd, imm)	if (!jit_put_li32(ctx, rd, imm)) return false
 static INLINE bool
 jit_put_li32(
@@ -539,19 +545,20 @@ jit_put_li32(
 	uint32_t rd,
 	uint32_t imm)
 {
-	/* auipc rd, o */
-	if (!jit_put_word(ctx,
-			  ((0 & 0xfffff) >> 12) |	/* imm */
-			  (rd << 7) |			/* rd */
-			  0x17))			/* opcode */
-		return false;
+	uint32_t hi;
 
-	LW(rd, 12, rd);
-	JAL(REG_ZERO, IMM21(8));
+	/* The low 12 bits are signed, so the upper part is rounded. */
+	hi = (imm + 0x800) & 0xfffff000;
+	if (hi == 0) {
+		ADDI(rd, REG_ZERO, IMM12(imm));
+		return true;
+	}
 
-	/* .dowrd imm */
-	if (!jit_put_word(ctx, imm))
+	/* lui rd, hi */
+	if (!jit_put_word(ctx, hi | (rd << 7) | 0x37))
 		return false;
+	if (IMM12(imm) != 0)
+		ADDI(rd, rd, IMM12(imm));
 
 	return true;
 }
@@ -1784,7 +1791,7 @@ jit_visit_call_op(
 
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(func);
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 	for (i = 0; i < arg_count; i++) {
 		CONSUME_TMPVAR(arg_tmp);
 		arg[i] = arg_tmp;
@@ -1797,8 +1804,8 @@ jit_visit_call_op(
 		}
 		arg_addr = (uint32_t)(intptr_t)ctx->code;
 		for (i = 0; i < arg_count; i++) {
-			*(uint32_t *)ctx->code = (uint32_t)arg[i];
-			ctx->code = (uint32_t *)ctx->code + 1;
+			if (!jit_put_word(ctx, (uint32_t)arg[i]))
+				return false;
 		}
 	} else {
 		arg_addr = 0;
@@ -1857,7 +1864,7 @@ jit_visit_thiscall_op(
 	symbol = NULL;
 	len = 0;
 	hash = (uint32_t)arg_tmp;
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 	for (i = 0; i < arg_count; i++) {
 		CONSUME_TMPVAR(arg_tmp);
 		arg[i] = arg_tmp;
@@ -1869,8 +1876,8 @@ jit_visit_thiscall_op(
 	}
 	arg_addr = (uint32_t)(intptr_t)ctx->code;
 	for (i = 0; i < arg_count; i++) {
-		*(uint32_t *)ctx->code = (uint32_t)arg[i];
-		ctx->code = (uint32_t *)ctx->code + 1;
+		if (!jit_put_word(ctx, (uint32_t)arg[i]))
+			return false;
 	}
 
 	/* if (!ex_thiscall_helper(env, dst, obj, symbol, arg_count, arg)) return false; */

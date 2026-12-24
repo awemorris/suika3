@@ -1,0 +1,63 @@
+// Several threads run the same translated functions, and each of them
+// starts collections while the others hold references in their locals.
+func main() {
+    var n = 0;
+    while (n < 5) {
+        var t0 = Thread.createThread(work, {id: 0});
+        var t1 = Thread.createThread(work, {id: 1});
+        var t2 = Thread.createThread(work, {id: 2});
+        var t3 = Thread.createThread(work, {id: 3});
+        print(Thread.joinThread(t0) + Thread.joinThread(t1) +
+              Thread.joinThread(t2) + Thread.joinThread(t3));
+        n = n + 1;
+    }
+}
+
+// Reads its own locals back between the collections of every thread.
+func work(p) {
+    var a = [];
+    var d = {};
+    var s = "t" + p.id;
+    var i = 0;
+    var r = 0;
+    while (i < 20) {
+        a[i] = s + "a" + i;
+        d["k" + i] = s + "d" + i;
+        i = i + 1;
+    }
+    while (r < 30) {
+        litter();
+        if (r % 5 == p.id) {
+            GC.youngGC();
+        }
+        if (r % 10 == p.id) {
+            GC.oldGC();
+        }
+        if (r % 15 == p.id) {
+            GC.compactGC();
+        }
+        i = 0;
+        while (i < 20) {
+            if (a[i] != s + "a" + i) {
+                return "array broken ";
+            }
+            if (d["k" + i] != s + "d" + i) {
+                return "dictionary broken ";
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    return s;
+}
+
+// Overwrites the memory released by a collection.
+func litter() {
+    var i = 0;
+    var x = [];
+    while (i < 300) {
+        x = ["litter" + i, {v: "litter" + i}];
+        i = i + 1;
+    }
+    return x[0];
+}

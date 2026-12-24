@@ -1,0 +1,9 @@
+// The value of a local variable must not stand in for the missing return.
+func fallthrough(): float {
+    var x: float = 1.5;
+    x = x * 2.0;
+}
+
+func main() {
+    print(fallthrough());
+}

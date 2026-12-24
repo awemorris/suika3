@@ -1,0 +1,100 @@
+// A function that ends without a return statement or with a return without
+// a value returns 0, whatever its arguments and local variables hold.  Every
+// line but the last ones is 0.
+
+let Counter = class {
+    count: 7,
+    touch: (this) => {
+        var x = 1;
+    },
+    set: (this, value) => {
+        this.count = value;
+    }
+};
+
+func empty() {}
+func empty_arg(a) {}
+func arg(a) { var x = 1; }
+func args(a, b) { var x = a + b; }
+func arg_assigned(a) { a = 77; }
+func arg_float(a) { a = a * 2.0; }
+func local_int() { var x = 1; }
+func local_string() { var x = "text"; }
+func local_float() { var x = 1.5; x = x * 2.0; }
+func local_float_typed() { var x: float = 1.5; x = x * 2.0; }
+func local_long() { var x: long = 5; x = x * 3; }
+func local_double() { var x: double = 1.5; x = x * 2.0; }
+func loop_range() { for (i in 0..4) { var y = 7; } }
+func loop_float() { var x = 0.5; for (i in 0..10) { x = x + 1.5; } }
+func loop_while(a) { while (a < 9) { a = a + 1; } }
+func loop_array(a) { for (v in a) { var y = v; } }
+func loop_return(a, c) { for (i in 0..3) { if (i == c) { return 100 + i; } } }
+func loop_break(a) { for (i in 0..9) { if (i == a) { break; } } }
+func while_break(a) { while (1) { if (a == 9) { break; } a = a + 1; } }
+func branch(a, c) { if (c) { return 9; } }
+func branch_else(a, c) { if (c == 1) { return 9; } else if (c == 2) { a = 5; } else { return 8; } }
+func branch_all(a) { if (a) { return 9; } else { return 8; } }
+func typed_int(a: int): int { var x = a; }
+func typed_void(a: int): void { var x = a; }
+func push(a) { Array.push(a, 1); }
+func tail(a) { return arg(a); }
+func bare() { return; }
+func bare_arg(a) { return; }
+func bare_float() { var x = 1.5; x = x * 2.0; return; }
+func bare_branch(a, c) { if (c) { return; } return 9; }
+func bare_loop(a) { for (i in 0..4) { if (i == a) { return; } } return 9; }
+func bare_void(a: int): void { return; }
+__fast func fast_void(a: int): void { var x: int = a + 1; }
+__fast func fast_bare(a: int): void { return; }
+
+func main() {
+    print(empty());
+    print(empty_arg("text"));
+    print(arg(5));
+    print(arg("text"));
+    print(args(5, 6));
+    print(arg_assigned(5));
+    print(arg_float(1.5));
+    print(local_int());
+    print(local_string());
+    print(local_float());
+    print(local_float_typed());
+    print(local_long());
+    print(local_double());
+    print(loop_range());
+    print(loop_float());
+    print(loop_while(5));
+    print(loop_array([3, 4]));
+    print(loop_return(5, 9));
+    print(loop_break(5));
+    print(while_break(5));
+    print(branch(5, 0));
+    print(branch_else(5, 2));
+    print(typed_int(5));
+    print(typed_void(5));
+    print(push([]));
+    print(tail(5));
+    print(bare());
+    print(bare_arg(5));
+    print(bare_float());
+    print(bare_branch(5, 1));
+    print(bare_loop(2));
+    print(bare_void(5));
+    print(fast_void(5));
+    print(fast_bare(5));
+
+    var lambda = (a) => { var x = a; };
+    print(lambda(5));
+    var counter = new Counter { count: 7 };
+    print(counter.touch());
+    print(counter.set(3));
+
+    // A return statement and the effects of the bodies still count.
+    print(counter.count);
+    print(loop_return(5, 1));
+    print(branch(5, 1));
+    print(branch_else(5, 1));
+    print(branch_all(0));
+    print(bare_branch(5, 0));
+    print(bare_loop(9));
+}

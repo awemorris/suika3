@@ -1652,7 +1652,6 @@ rt_intrin_String_substring(
 	const char *s;
 	char *tmp;
 	uint32_t codepoint;
-	int mblen;
 
 	noct_pin_local(env, 4, &str, &start, &len, &ret);
 
@@ -1800,7 +1799,6 @@ get_string_length(
 	const char *s;
 	size_t i;
 	uint32_t codepoint;
-	int mblen;
 
 	s = text;
 	i = 0;

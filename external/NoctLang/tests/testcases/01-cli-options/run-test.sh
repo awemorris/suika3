@@ -66,6 +66,40 @@ fi
 $NOCT --ansic -O3 "$work/f32.c" 10-simd/f32.noct
 test -s "$work/f32.c"
 
+echo 'Local variable limit tests:'
+
+# A function may use 127 slots.  One more is refused in every mode, with the
+# name of the function, whether or not the body needs a temporary slot.
+for type in '' ': int'; do
+    for count in 127 128 129 300; do
+        awk -v n="$count" -v type="$type" 'BEGIN {
+            print "func wide() {"
+            for (i = 0; i < n; i++)
+                printf "    var v%d%s = %d;\n", i, type, i
+            printf "    return v%d;\n}\n", n - 1
+            print "func main() {\n    print(wide());\n}"
+        }' > "$work/wide.noct"
+        for option in '-j0 -O0' '-j0 -O2' '-j -O0' '-j -O2' \
+                      --compile "--ansic -O0 $work/wide.c" \
+                      "--ansic -O2 $work/wide.c"; do
+            status=0
+            # shellcheck disable=SC2086
+            LC_ALL=C $NOCT $option "$work/wide.noct" \
+                > "$work/wide.out" 2>&1 ||
+                status=$?
+            if [ "$count" -eq 127 ]; then
+                test "$status" -eq 0
+                case "$option" in
+                -j*) test "$(cat "$work/wide.out")" = 126 ;;
+                esac
+            else
+                test "$status" -eq 1
+                grep -q 'wide(): Too many local variables' "$work/wide.out"
+            fi
+        done
+    done
+done
+
 # -j is eager: even a once-called entry point is compiled while registering.
 NOCT_JIT_DEBUG=1 $NOCT -j -O0 10-simd/f32.noct \
     > "$work/out" 2> "$work/jit-debug"
@@ -106,39 +140,96 @@ for option in --disable-jit --force-jit --jit-threshold=0 \
     fi
 done
 
+echo 'CLI GC option tests:'
+
+# A program that keeps more live data than the tenure space can hold, but
+# less than the nursery.  A zero large-object threshold sends all of it to
+# the tenure space and runs out of memory.
+cat > "$work/gc.noct" <<'EOF'
+func main() {
+    var a = [];
+    for (i in 0..2000) a[i] = "item" + i;
+    print(a[1999]);
+}
+EOF
+printf 'item1999\n' > "$work/gc.expected"
+
+"$NOCT" -j0 --gc-graduate-size=131072 "$work/gc.noct" > "$work/gc.out"
+diff "$work/gc.expected" "$work/gc.out"
+
+"$NOCT" -j0 --gc-nursery-size=4194304 --gc-tenure-size=65536 \
+    --gc-lop-threshold=1048576 "$work/gc.noct" > "$work/gc.out"
+diff "$work/gc.expected" "$work/gc.out"
+
 echo 'CLI accelerator option tests:'
 
 printf 'func main() { }\n' > "$work/main.noct"
 "$NOCT" --compile "$work/main.noct"
 "$NOCT" --compile --app "$work/main.nap" "$work/main.noct"
 
-if "$NOCT" --gpu-list > "$work/gpu-list.out" 2>&1; then
-    echo 'accelerator-disabled build accepted --gpu-list' >&2
-    exit 1
+# The accelerator-disabled checks apply only to a build without accelerator
+# support.  NOCT_EXPECT_ACCEL (0 or 1) states the build; otherwise the CMake
+# cache is read, and without one the --gpu-list diagnostic decides.
+"$NOCT" --gpu-list > "$work/gpu-list.out" 2>&1 || true
+accel_enabled=${NOCT_EXPECT_ACCEL:-}
+if [ -z "$accel_enabled" ]; then
+    if [ -f "$build_dir/CMakeCache.txt" ]; then
+        if grep -q '^NOCT_ENABLE_ACCEL:BOOL=ON$' \
+                "$build_dir/CMakeCache.txt"; then
+            accel_enabled=1
+        else
+            accel_enabled=0
+        fi
+    elif grep -q 'GPU acceleration is not available in this build.' \
+            "$work/gpu-list.out"; then
+        accel_enabled=0
+    else
+        accel_enabled=1
+    fi
 fi
-grep -q 'GPU acceleration is not available in this build.' \
-    "$work/gpu-list.out"
+case "$accel_enabled" in
+0|1) ;;
+*)
+    echo 'NOCT_EXPECT_ACCEL must be 0 or 1.' >&2
+    exit 2
+    ;;
+esac
 
-if "$NOCT" --gpu "$work/main.noct" > "$work/gpu.out" 2>&1; then
-    echo 'accelerator-disabled build accepted --gpu' >&2
-    exit 1
-fi
-grep -q 'GPU acceleration is not available in this build.' "$work/gpu.out"
+if [ "$accel_enabled" -eq 0 ]; then
+    if "$NOCT" --gpu-list > "$work/gpu-list.out" 2>&1; then
+        echo 'accelerator-disabled build accepted --gpu-list' >&2
+        exit 1
+    fi
+    grep -q 'GPU acceleration is not available in this build.' \
+        "$work/gpu-list.out"
 
-if "$NOCT" --gpu=Noct-Test "$work/main.noct" \
-        > "$work/gpu-name.out" 2>&1; then
-    echo 'accelerator-disabled build accepted --gpu=NAME' >&2
-    exit 1
-fi
-grep -q 'GPU acceleration is not available in this build.' \
-    "$work/gpu-name.out"
+    if "$NOCT" --gpu "$work/main.noct" > "$work/gpu.out" 2>&1; then
+        echo 'accelerator-disabled build accepted --gpu' >&2
+        exit 1
+    fi
+    grep -q 'GPU acceleration is not available in this build.' "$work/gpu.out"
 
-if "$NOCT" --gpu -e 'return' > "$work/gpu-oneliner.out" 2>&1; then
-    echo 'accelerator-disabled build accepted --gpu with -e' >&2
-    exit 1
+    if "$NOCT" --gpu=Noct-Test "$work/main.noct" \
+            > "$work/gpu-name.out" 2>&1; then
+        echo 'accelerator-disabled build accepted --gpu=NAME' >&2
+        exit 1
+    fi
+    grep -q 'GPU acceleration is not available in this build.' \
+        "$work/gpu-name.out"
+
+    if "$NOCT" --gpu -e 'return' > "$work/gpu-oneliner.out" 2>&1; then
+        echo 'accelerator-disabled build accepted --gpu with -e' >&2
+        exit 1
+    fi
+    grep -q 'GPU acceleration is not available in this build.' \
+        "$work/gpu-oneliner.out"
+else
+    if grep -q 'GPU acceleration is not available in this build.' \
+            "$work/gpu-list.out"; then
+        echo 'accelerator-enabled build rejected --gpu-list as unavailable' >&2
+        exit 1
+    fi
 fi
-grep -q 'GPU acceleration is not available in this build.' \
-    "$work/gpu-oneliner.out"
 
 if "$NOCT" --gpu= "$work/main.noct" > "$work/gpu-empty.out" 2>&1; then
     echo 'empty GPU name was accepted' >&2

@@ -1,0 +1,34 @@
+// An old container that grows is reached only through an old holder.
+func fill(st) {
+    st.list = [0, 1, 2, 3];
+    st.map = {a0: 0, a1: 1, a2: 2, a3: 3, a4: 4, a5: 5};
+    return 0;
+}
+func grow(st, n) {
+    Array.push(st.list, [n, "v" + n]);
+    st.map["b" + n] = [n, "w" + n];
+    return 0;
+}
+func junk() {
+    var s = 0;
+    for (i in 0..200) { var t = [i, "x" + i]; s = s + t[0]; }
+    return s;
+}
+func main() {
+    var st = {};
+    fill(st);
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    for (n in 0..40) {
+        grow(st, n);
+        junk(); GC.youngGC();
+        junk(); GC.youngGC();
+        if (n % 5 == 0) { junk(); GC.youngGC(); }
+    }
+    var bad = 0;
+    for (n in 0..40) {
+        var a = st.list[4 + n]; var b = st.map["b" + n];
+        if (a[0] != n) bad = bad + 1; if (a[1] != "v" + n) bad = bad + 1;
+        if (b[0] != n) bad = bad + 1; if (b[1] != "w" + n) bad = bad + 1;
+    }
+    print(Array.size(st.list)); print(Dict.size(st.map)); print(bad);
+}

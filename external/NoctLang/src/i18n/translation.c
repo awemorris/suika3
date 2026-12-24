@@ -3356,6 +3356,31 @@ noct_gettext(
 		return "An inactive Vulkan buffer requested a transfer.";
 	}
 
+	/* Matches message "Anonymous function name is too long.". */
+	if (strcmp(msg, "Anonymous function name is too long.") == 0) {
+		if (strncmp(lang_code, "en", 2) == 0)
+			return "Anonymous function name is too long.";
+		if (strncmp(lang_code, "es", 2) == 0)
+			return "El nombre de la función anónima es demasiado largo.";
+		if (strncmp(lang_code, "fr", 2) == 0)
+			return "Le nom de la fonction anonyme est trop long.";
+		if (strncmp(lang_code, "de", 2) == 0)
+			return "Der Name der anonymen Funktion ist zu lang.";
+		if (strncmp(lang_code, "it", 2) == 0)
+			return "Il nome della funzione anonima è troppo lungo.";
+		if (strncmp(lang_code, "el", 2) == 0)
+			return "Το όνομα της ανώνυμης συνάρτησης είναι πολύ μεγάλο.";
+		if (strncmp(lang_code, "ru", 2) == 0)
+			return "Имя анонимной функции слишком длинное.";
+		if (strncmp(lang_code, "zh", 2) == 0)
+			return "匿名函数名过长。";
+		if (strncmp(lang_code, "tw", 2) == 0)
+			return "匿名函式名稱過長。";
+		if (strncmp(lang_code, "ja", 2) == 0)
+			return "無名関数の名前が長すぎます。";
+		return "Anonymous function name is too long.";
+	}
+
 	/* Matches message "Application container cannot be used as a module: %s". */
 	if (strcmp(msg, "Application container cannot be used as a module: %s") == 0) {
 		if (strncmp(lang_code, "en", 2) == 0)
@@ -7206,6 +7231,31 @@ noct_gettext(
 		return "Error: Cannot prepare application module %s.\n";
 	}
 
+	/* Matches message "Error: Cannot remove the source path from bytecode.\n". */
+	if (strcmp(msg, "Error: Cannot remove the source path from bytecode.\n") == 0) {
+		if (strncmp(lang_code, "en", 2) == 0)
+			return "Error: Cannot remove the source path from bytecode.\n";
+		if (strncmp(lang_code, "es", 2) == 0)
+			return "Error: No se puede quitar la ruta de origen del bytecode.\n";
+		if (strncmp(lang_code, "fr", 2) == 0)
+			return "Erreur : impossible de retirer le chemin source du bytecode.\n";
+		if (strncmp(lang_code, "de", 2) == 0)
+			return "Fehler: Der Quellpfad kann nicht aus dem Bytecode entfernt werden.\n";
+		if (strncmp(lang_code, "it", 2) == 0)
+			return "Errore: impossibile rimuovere il percorso sorgente dal bytecode.\n";
+		if (strncmp(lang_code, "el", 2) == 0)
+			return "Σφάλμα: δεν είναι δυνατή η αφαίρεση της διαδρομής πηγής από τον bytecode.\n";
+		if (strncmp(lang_code, "ru", 2) == 0)
+			return "Ошибка: не удаётся удалить путь к исходному файлу из байт-кода.\n";
+		if (strncmp(lang_code, "zh", 2) == 0)
+			return "错误：无法从字节码中移除源路径。\n";
+		if (strncmp(lang_code, "tw", 2) == 0)
+			return "錯誤：無法從位元組碼中移除來源路徑。\n";
+		if (strncmp(lang_code, "ja", 2) == 0)
+			return "エラー: バイトコードからソースのパスを取り除けません。\n";
+		return "Error: Cannot remove the source path from bytecode.\n";
+	}
+
 	/* Matches message "Error: Invalid application at byte %lu: %s\n". */
 	if (strcmp(msg, "Error: Invalid application at byte %lu: %s\n") == 0) {
 		if (strncmp(lang_code, "en", 2) == 0)
@@ -7254,6 +7304,31 @@ noct_gettext(
 		if (strncmp(lang_code, "ja", 2) == 0)
 			return "エラー: アプリケーションのソース名が無効です。\n";
 		return "Error: Invalid application source name.\n";
+	}
+
+	/* Matches message "Error: Invalid bytecode function name.\n". */
+	if (strcmp(msg, "Error: Invalid bytecode function name.\n") == 0) {
+		if (strncmp(lang_code, "en", 2) == 0)
+			return "Error: Invalid bytecode function name.\n";
+		if (strncmp(lang_code, "es", 2) == 0)
+			return "Error: Nombre de función de bytecode no válido.\n";
+		if (strncmp(lang_code, "fr", 2) == 0)
+			return "Erreur : nom de fonction de bytecode non valide.\n";
+		if (strncmp(lang_code, "de", 2) == 0)
+			return "Fehler: Ungültiger Bytecode-Funktionsname.\n";
+		if (strncmp(lang_code, "it", 2) == 0)
+			return "Errore: nome di funzione del bytecode non valido.\n";
+		if (strncmp(lang_code, "el", 2) == 0)
+			return "Σφάλμα: μη έγκυρο όνομα συνάρτησης bytecode.\n";
+		if (strncmp(lang_code, "ru", 2) == 0)
+			return "Ошибка: недопустимое имя функции байт-кода.\n";
+		if (strncmp(lang_code, "zh", 2) == 0)
+			return "错误：字节码函数名无效。\n";
+		if (strncmp(lang_code, "tw", 2) == 0)
+			return "錯誤：位元組碼函式名稱無效。\n";
+		if (strncmp(lang_code, "ja", 2) == 0)
+			return "エラー: バイトコードの関数名が無効です。\n";
+		return "Error: Invalid bytecode function name.\n";
 	}
 
 	/* Matches message "Error: Invalid bytecode source name.\n". */
@@ -24454,31 +24529,6 @@ noct_gettext(
 		if (strncmp(lang_code, "ja", 2) == 0)
 			return "実行環境引数の名前空間が疎です";
 		return "sparse runtime argument namespace";
-	}
-
-	/* Matches message "static declarations require a relative source path.". */
-	if (strcmp(msg, "static declarations require a relative source path.") == 0) {
-		if (strncmp(lang_code, "en", 2) == 0)
-			return "static declarations require a relative source path.";
-		if (strncmp(lang_code, "es", 2) == 0)
-			return "Las declaraciones static requieren una ruta de código fuente relativa.";
-		if (strncmp(lang_code, "fr", 2) == 0)
-			return "Les déclarations static exigent un chemin de code source relatif.";
-		if (strncmp(lang_code, "de", 2) == 0)
-			return "static-Deklarationen erfordern einen relativen Quellcodepfad.";
-		if (strncmp(lang_code, "it", 2) == 0)
-			return "Le dichiarazioni static richiedono un percorso del codice sorgente relativo.";
-		if (strncmp(lang_code, "el", 2) == 0)
-			return "Οι δηλώσεις static απαιτούν σχετική διαδρομή πηγαίου κώδικα.";
-		if (strncmp(lang_code, "ru", 2) == 0)
-			return "Объявления static требуют относительный путь к исходному коду.";
-		if (strncmp(lang_code, "zh", 2) == 0)
-			return "static 声明需要相对源代码路径。";
-		if (strncmp(lang_code, "tw", 2) == 0)
-			return "static 宣告需要相對原始碼路徑。";
-		if (strncmp(lang_code, "ja", 2) == 0)
-			return "static宣言には相対ソースコードパスが必要です。";
-		return "static declarations require a relative source path.";
 	}
 
 	/* Matches message "the Direct3D 12 device was removed". */

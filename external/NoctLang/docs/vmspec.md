@@ -158,6 +158,12 @@ convention:
 - **Argument values** are stored in the lower-numbered temporary slots  
   (starting at index `0`).
   - Index `0` is also used to return a function’s result to the caller.
+    The compiler stores the integer `0` there wherever control reaches
+    the end of a function without a `return` statement, and for a
+    `return;` without a value.  The VM itself returns whatever the slot
+    holds, so bytecode made by an older compiler returns its first
+    argument or local variable, or `1` for `return;`, and has to be
+    compiled again.
 - **Lexical local variables** declared inside the function body are  
   assigned to the next available slots.
 - **Intermediate results** from expression evaluation are stored in  
@@ -230,6 +236,12 @@ The bytecode compiler writes version 1.1.  The reader also accepts legacy
 `Noct Bytecode 1.0`; a 1.0 record has no require section and is interpreted as
 declaring zero requirements.  This is read-only compatibility: new `.nb`
 files are neither generated nor found by the CLI module resolver.
+
+The `Source` lines and the link names of a `.nbc` file (`$init.`, `$anon.` and
+`$static.` names, the last in hexadecimal) carry the source path as it was
+given to the compiler, and so does a translation of the source to C or Emacs
+Lisp.  Build what you distribute from a relative path, or package it as a
+`.nap` application, which replaces an absolute path or a path with `..`.
 
 ## 3.2 `Noct App 1.0`
 

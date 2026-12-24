@@ -453,6 +453,36 @@ fast_mark_func(
 }
 
 /*
+ * Attaches a __fast contract for code translated to C.
+ */
+NOCT_DLL
+bool
+CDECL
+noct_ex_mark_fast_func(
+	NoctFunc *func,
+	uint32_t tmpvar_size,
+	int return_type,
+	uint32_t param_count,
+	const int *value_type,
+	const int *packed_type,
+	const int *restricted,
+	const uint32_t *rank,
+	const int *extent_kind,
+	const int64_t *extent_value)
+{
+	return fast_mark_func(func,
+			      tmpvar_size,
+			      return_type,
+			      param_count,
+			      value_type,
+			      packed_type,
+			      restricted,
+			      rank,
+			      extent_kind,
+			      extent_value);
+}
+
+/*
  * Restores an optimized generated function's runtime contract.
  */
 bool

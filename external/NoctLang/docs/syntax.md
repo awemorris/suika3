@@ -272,6 +272,39 @@ func main() {
 }
 ```
 
+## Return Values
+
+A function whose body ends without reaching a `return` statement returns
+the integer `0`, and so does a `return;` statement without a value.  The
+value does not depend on the arguments or on the local variables.
+
+```
+func log(message) {
+    print(message);
+}
+
+func main() {
+    print(log("hello"));    // "hello", then 0
+}
+```
+
+This holds for every function, including methods, lambda functions, and
+functions with a return annotation.  In a build with optimizer support,
+the `0` is checked against the annotation at optimization level 2 and
+above like any other value, so it is an error in a function annotated
+with anything but `int` or `void`.  A build without the optimizer does
+not make this check and returns `0`.  At level 2 and above, a `return;`
+is an error in every build when the function has an annotation other
+than `void`.  A `__fast` function that returns a value follows the
+stricter rules in [`__fast func`](#__fast-func) instead: from level 1,
+every reachable path must return a value.
+
+Functions compiled by an older version returned the value of the first
+argument, or of the first local variable, instead, and `return;`
+returned `1`.  Bytecode files (`.nbc`) and applications (`.nap`) that
+were made with such a version keep the old value until they are
+compiled again.
+
 ## Lambda Functions
 
 Functions are first-class objects in the language. Anonymous
@@ -339,8 +372,8 @@ func main() {
         voice: "neee"
     };
 
-    // This-call uses -> () syntax. (Equal to myCat.cry(myCat))
-    myCat->cry();
+    // A method call passes the object itself as the first argument, "this".
+    myCat.cry();
 }
 ```
 
@@ -864,7 +897,11 @@ if (Global.hasVariable("globalVar1")
 
 ### GC.youngGC()
 
-Executes a young GC.
+Executes a young GC.  It may run an old GC first, when the old region is
+nearly full or holds many outdated copies of resized arrays and dictionaries.
+It skips the young GC when the live young objects do not fit in the free space
+of the graduate and old regions together.  Further calls then do nothing until
+the next old GC.
 
 ```
 GC.youngGC();

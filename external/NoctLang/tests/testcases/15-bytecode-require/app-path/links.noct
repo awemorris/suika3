@@ -1,0 +1,17 @@
+static var counter = 3;
+static let limit = 40;
+class Point { x: 1, get: (this) => { return this.x; } }
+class Named { name: "named" }
+var table = { run: (z) => { return z * 2; } };
+static func hidden(f) { var g = (y) => { return y + counter; }; return g(f); }
+func apply(f, n) { for (i in 0..3) { n = f(n); } return n; }
+func main() {
+    print(apply((x) => { return x + 1; }, 4));
+    counter = counter + 1;
+    print(hidden(limit));
+    print(table.run(7));
+    var p = new Point { x: 5 };
+    print(p.get());
+    var q = new Named { };
+    print(q.name);
+}

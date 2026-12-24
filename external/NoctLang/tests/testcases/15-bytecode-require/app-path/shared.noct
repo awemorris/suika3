@@ -1,0 +1,2 @@
+static var c = 1;
+func NAME() { c = c + 1; var f = (x) => { return x + c; }; return f(0); }

@@ -2257,7 +2257,7 @@ jit_visit_call_op(
 	/* Consume the destination, callee, argument count, and argument tmpvars. */
 	CONSUME_TMPVAR(dst);
 	CONSUME_TMPVAR(func);
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 
 	/* Collect each argument tmpvar index. */
 	for (i = 0; i < arg_count; i++) {
@@ -2275,8 +2275,8 @@ jit_visit_call_op(
 
 		/* Write each argument tmpvar index into the inline table. */
 		for (i = 0; i < arg_count; i++) {
-			*(uint32_t *)ctx->code = (uint32_t)arg[i];
-			ctx->code = (uint32_t *)ctx->code + 1;
+			if (!jit_put_word(ctx, (uint32_t)arg[i]))
+				return false;
 		}
 	} else {
 		arg_addr = 0;
@@ -2352,7 +2352,7 @@ jit_visit_thiscall_op(
 	symbol = NULL;
 	len = 0;
 	hash = (uint32_t)arg_tmp;
-	CONSUME_IMM8(arg_count);
+	CONSUME_ARG_COUNT(arg_count);
 
 	/* Collect each argument tmpvar index. */
 	for (i = 0; i < arg_count; i++) {
@@ -2369,8 +2369,8 @@ jit_visit_thiscall_op(
 
 	/* Write each argument tmpvar index into the inline table. */
 	for (i = 0; i < arg_count; i++) {
-		*(uint32_t *)ctx->code = (uint32_t)arg[i];
-		ctx->code = (uint32_t *)ctx->code + 1;
+		if (!jit_put_word(ctx, (uint32_t)arg[i]))
+			return false;
 	}
 
 	/* if (!ex_thiscall_helper(env, dst, obj, symbol, len, hash, arg_count, arg)) return false; */

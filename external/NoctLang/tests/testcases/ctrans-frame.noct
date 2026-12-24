@@ -1,0 +1,67 @@
+// Translated functions for ctrans-frame-test.c.
+
+// Returns from the middle of a loop with references in its slots.
+func early(n) {
+    var a = ["early"];
+    var d = {name: "return"};
+    while (true) {
+        if (n == 1) {
+            return a[0] + d.name;
+        }
+        n = n - 1;
+    }
+    return "";
+}
+
+// Fails with references in its slots.
+func fail(n) {
+    var a = ["fail"];
+    var d = {name: "fail"};
+    var x = 1;
+    if (n > 0) {
+        return a[0] + fail(n - 1) + d.name;
+    }
+    return x();
+}
+
+// Fails behind a native function, then uses its own slots.
+func nested(n) {
+    var a = ["n" + n];
+    var d = {name: "ested"};
+    if (guard(fail, n) != 0) {
+        return "unexpected success";
+    }
+    if (n > 0) {
+        if (nested(n - 1) != "n" + (n - 1) + "ested") {
+            return "inner frame broken";
+        }
+    }
+    GC.youngGC();
+    litter();
+    GC.compactGC();
+    litter();
+    return a[0] + d.name;
+}
+
+// Overwrites the memory released by a collection.
+func litter() {
+    var x = [];
+    for (i in 0..2000) {
+        x = ["litter" + i, {v: "litter" + i}];
+    }
+    return x[0];
+}
+
+// Calls translated functions which return early or fail.
+func main() {
+    if (guard(early, 5) != 1) {
+        return "early return failed";
+    }
+    if (guard(fail, 0) != 0) {
+        return "failure not reported";
+    }
+    if (guard(fail, 10) != 0) {
+        return "nested failure not reported";
+    }
+    return nested(10);
+}

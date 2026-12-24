@@ -143,7 +143,6 @@ char *ast_strdup(const char *s);
 void ast_free(void *p);
 
 /* Forward Declarations */
-static bool ast_file_name_is_relative(void);
 static char *ast_make_static_name(const char *name);
 static char *ast_register_static_symbol(char *name);
 static bool ast_is_package_entry(void);
@@ -1707,7 +1706,7 @@ ast_accept_return_stmt(
 	stmt->val.return_.has_value = expr != NULL;
 	stmt->line = line;
 
-	/* Synthesizes a default integer 1 payload for bare return statements. */
+	/* Synthesizes a default integer 0 payload for bare return statements. */
 	if (expr == NULL) {
 		term = ast_malloc(sizeof(struct ast_term));
 		if (term == NULL) {
@@ -1717,7 +1716,7 @@ ast_accept_return_stmt(
 
 		memset(term, 0, sizeof(struct ast_term));
 		term->type = AST_TERM_INT;
-		term->val.i = 1;
+		term->val.i = 0;
 
 		expr = ast_malloc(sizeof(struct ast_expr));
 		if (expr == NULL) {
@@ -2798,24 +2797,6 @@ ast_free(
  * ===========================================================================
  */
 
-/* Checks whether the current source file name is a relative path. */
-static bool
-ast_file_name_is_relative(void)
-{
-	/* Rejects POSIX and Windows rooted paths. */
-	if (ast_file_name[0] == '/')
-		return false;
-	if (ast_file_name[0] == '\\')
-		return false;
-
-	/* Rejects Windows drive-letter paths such as "C:foo.noct". */
-	if (ast_file_name[0] != '\0' && ast_file_name[1] == ':')
-		return false;
-
-	/* Succeeded: the path is relative. */
-	return true;
-}
-
 /* Builds a hex-encoded "$static.<file>.<name>" link name for a static symbol. */
 static char *
 ast_make_static_name(
@@ -2828,14 +2809,6 @@ ast_make_static_name(
 	char *mangled;
 	char *p;
 	unsigned char c;
-	bool is_rel;
-
-	/* Requires a relative source path so link names stay reproducible. */
-	is_rel = ast_file_name_is_relative();
-	if (!is_rel) {
-		ast_printf(N_TR("static declarations require a relative source path."));
-		return NULL;
-	}
 
 	/* Allocates space for "$static." + hex(file) + "." + hex(name) + "\0". */
 	file_len = strlen(ast_file_name);

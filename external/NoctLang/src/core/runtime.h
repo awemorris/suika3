@@ -409,7 +409,7 @@ struct rt_env {
 	 * access goes through memcpy (no
 	 * alignment requirement).
 	 */
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__) || defined(__ZCC__)
 	uint8_t vreg[16][16] __attribute__((aligned(16)));
 #elif defined(_MSC_VER)
 	__declspec(align(16)) uint8_t vreg[16][16];

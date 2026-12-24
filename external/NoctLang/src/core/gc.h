@@ -22,12 +22,21 @@
  * - Tenure Region:
  *   For long-lived, or large objects. Collected using Mark-Sweep GC,
  *   and compacted using Slide Compaction.
+ *   A young collection starts only when all of its survivors fit here and in
+ *   the graduate region.  Otherwise it is skipped, and new objects are
+ *   allocated here until an old collection makes room.
  *
  * - Remember Set:
  *   Tracks tenure-region arrays or dictionaries that reference
  *   young-generation objects (in the nursery or graduate region).
+ *   It also holds every superseded generation of a container in tenure,
+ *   until the old collection frees it.  The young collection redirects its
+ *   link to the newest generation each time.
  *   Maintained via a write barrier triggered on container updates.
- *   Ensures proper GC reachability across regions.
+ *   The young collection does not trace tenure objects.  It scans the
+ *   objects in the remember set as roots, so a missing entry loses the
+ *   young objects behind it.  Build with NOCT_ENABLE_GC_CHECK to check
+ *   the set at every collection.
  */
 
 #ifndef NOCT_GC_H
@@ -54,6 +63,22 @@
 #define RT_GC_DEFAULT_NURSERY_SIZE		(2 * 1024 * 1024)
 #define RT_GC_DEFAULT_GRADUATE_SIZE		(256 * 1024)
 #define RT_GC_DEFAULT_TENURE_SIZE		(256 * 1024 * 1024)
+#endif
+
+/*
+ * Region Sizes Chosen by the Build
+ */
+#if defined(NOCT_GC_NURSERY_SIZE)
+#undef RT_GC_DEFAULT_NURSERY_SIZE
+#define RT_GC_DEFAULT_NURSERY_SIZE		(NOCT_GC_NURSERY_SIZE)
+#endif
+#if defined(NOCT_GC_GRADUATE_SIZE)
+#undef RT_GC_DEFAULT_GRADUATE_SIZE
+#define RT_GC_DEFAULT_GRADUATE_SIZE		(NOCT_GC_GRADUATE_SIZE)
+#endif
+#if defined(NOCT_GC_TENURE_SIZE)
+#undef RT_GC_DEFAULT_TENURE_SIZE
+#define RT_GC_DEFAULT_TENURE_SIZE		(NOCT_GC_TENURE_SIZE)
 #endif
 
 /*
@@ -157,10 +182,25 @@ struct rt_gc_info {
 	size_t work_cap;
 	size_t work_top;
 
-	/* Objects promoted to tenure region during the current young collection. */
-	struct rt_gc_object **promoted;
-	size_t promoted_cap;
-	size_t promoted_top;
+	/*
+	 * Set when the worklist of the current young collection could not
+	 * grow and dropped a slot.  The collection scans its copies again.
+	 */
+	bool work_overflow;
+
+	/*
+	 * Set when the live young objects do not fit in the free space.  The
+	 * young collections are skipped until an old collection completes.
+	 */
+	bool young_gc_deferred;
+
+	/*
+	 * Visits of the young collections to superseded tenure objects since
+	 * the last old collection, and the objects that one left in tenure.
+	 * The old collection runs again when the former exceeds the latter.
+	 */
+	size_t superseded_work;
+	size_t tenure_live_count;
 };
 
 /*
@@ -198,8 +238,10 @@ struct rt_gc_object {
 	bool rem_flg;
 
 	/*
-	 * Mark bit used in mark-and-sweep GC for the tenure
-	 * generation.
+	 * Mark bit.  Every collection clears those it uses before it starts:
+	 * the young collection only those of young objects, and the old
+	 * collection those of all objects.  Only the old collection reads the
+	 * mark of a tenure object.
 	 */
 	bool is_marked;
 
@@ -237,6 +279,9 @@ void rt_gc_array_write_barrier(struct rt_env *env, struct rt_array *arr, size_t 
 
 /* Write barrier: registers a container in the remember set if it references a young object. */
 void rt_gc_dict_write_barrier(struct rt_env *env, struct rt_dict *dict, struct rt_value *val);
+
+/* Write barrier: registers a superseded container in the remember set. */
+void rt_gc_newer_write_barrier(struct rt_env *env, struct rt_gc_object *older);
 
 /* Pins a C global variable. */
 bool rt_gc_pin_global(struct rt_env *env, struct rt_value *val);

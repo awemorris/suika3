@@ -191,6 +191,13 @@ static uint32_t tmpvar_count;
 static uint32_t tmpvar_local_count;
 
 /*
+ * Slots which a function may use for its locals and compiler temporaries.
+ *
+ * A frame is one slot larger than the number of slots in use.
+ */
+#define LIR_SLOT_MAX		(LIR_TMPVAR_MAX - 1)
+
+/*
  * Per-slot runtime tag lattice state and proven fixed type.
  *
  * Populated during lir_build() and emitted as OP_TMPVAR_TYPE prefixes
@@ -242,6 +249,9 @@ static char *lir_file_name;
 static int lir_error_line;
 static char lir_error_message[1024];
 
+/* Name of the function being lowered, valid only during lir_build(). */
+static const char *lir_func_name;
+
 /* Optimization level and line-info emission flag configured by the caller. */
 int lir_optimize_level = 0;
 static bool lir_lineinfo = true;
@@ -253,6 +263,7 @@ static bool lir_lineinfo = true;
 static uint32_t lir_count_local(struct hir_block *func);
 static bool lir_visit_block(struct hir_block *block);
 static bool lir_visit_basic_block(struct hir_block *block);
+static bool lir_emit_implicit_return(void);
 static bool lir_check_succ_loop_head(struct hir_block *block, struct hir_block **loop);
 static bool lir_visit_if_block(struct hir_block *block);
 static bool lir_visit_for_block(struct hir_block *block);
@@ -260,7 +271,9 @@ static bool lir_visit_for_range_block(struct hir_block *block);
 static bool lir_visit_for_kv_block(struct hir_block *block);
 static bool lir_visit_for_v_block(struct hir_block *block);
 static int lir_get_local_index(struct hir_block *block, const char *symbol);
+#if defined(NOCT_USE_OPTIMIZER)
 static struct hir_local *lir_get_local_by_index(struct hir_block *block, int index);
+#endif
 static bool lir_visit_while_block(struct hir_block *block);
 static bool lir_visit_stmt(struct hir_block *parent, struct hir_stmt *stmt);
 static bool lir_check_lhs_local(struct hir_block *block, struct hir_expr *lhs, int *rhs_tmpvar);
@@ -306,6 +319,7 @@ static bool lir_put_u32(uint32_t b);
 static bool lir_put_u64(uint64_t b);
 static void patch_block_address(uint32_t prefix);
 static void lir_fatal(const char *msg, ...);
+static void lir_too_many_slots(void);
 static void lir_out_of_memory(void);
 static void lir_free_func_body(struct lir_func *func);
 
@@ -370,8 +384,10 @@ lir_build(
 	struct hir_local *local;
 	uint32_t prefix;
 	uint32_t i;
+#if defined(NOCT_USE_OPTIMIZER)
 	uint32_t k;
 	int check_type;
+#endif
 	bool ok;
 #ifdef DEBUG_DUMP
 	uint32_t fixed;
@@ -426,8 +442,20 @@ lir_build(
 	typed_disabled = false;
 #endif
 
-	/* Initializes temporary-variable slot counts and type-lattice tables. */
+	/* Names the function in the diagnostics raised before its first block. */
+	lir_func_name = hir_func->val.func.name;
+	lir_error_line = hir_func->line;
+	if (hir_func->val.func.inner != NULL)
+		lir_error_line = hir_func->val.func.inner->line;
+
+	/* Rejects locals that do not fit before they index the slot tables. */
 	tmpvar_top = lir_count_local(hir_func);
+	if (tmpvar_top > LIR_SLOT_MAX) {
+		lir_too_many_slots();
+		return false;
+	}
+
+	/* Initializes temporary-variable slot counts and type-lattice tables. */
 	if (tmpvar_top == 0) {
 		/* Reserves slot 0 for the return value. */
 		tmpvar_top = 1;
@@ -820,6 +848,31 @@ void
 lir_dump(
 	struct lir_func *func)
 {
+	uint8_t *pc;
+	uint8_t *end;
+	int opcode;
+	int ofs;
+	uint32_t line;
+	uint16_t dst;
+	uint16_t src;
+	uint16_t src1;
+	uint16_t src2;
+	uint32_t val;
+	uint64_t val64;
+	float val_f;
+	double val_d;
+	const char *str;
+	uint8_t step;
+	uint32_t target;
+	uint16_t index;
+	uint16_t dict;
+	const char *symbol;
+	uint16_t obj;
+	uint16_t func_slot;
+	uint8_t arg_count;
+	uint16_t arg;
+	int i;
+#if defined(NOCT_USE_OPTIMIZER)
 	static const char *vec_name[] = {
 		"VLOADI32X4", "VSTOREI32X4", "VSPLATI32",
 		"VGETLANEI32", "VMOV128",
@@ -838,21 +891,6 @@ lir_dump(
 		"FADD", "FSUB", "FMUL", "FDIV",
 		"FLT", "FLTE", "FGT", "FGTE"
 	};
-	uint8_t *pc;
-	uint8_t *end;
-	int opcode;
-	int ofs;
-	uint32_t line;
-	uint16_t dst;
-	uint16_t src;
-	uint16_t src1;
-	uint16_t src2;
-	uint32_t val;
-	uint64_t val64;
-	float val_f;
-	double val_d;
-	const char *str;
-	uint8_t step;
 	uint8_t base_id;
 	uint8_t type;
 	uint16_t base;
@@ -873,7 +911,6 @@ lir_dump(
 	uint16_t tmp;
 	uint16_t value;
 	uint8_t decrement;
-	uint32_t target;
 	uint8_t vd;
 	uint8_t vs;
 	uint8_t imm;
@@ -885,18 +922,11 @@ lir_dump(
 	uint8_t vm;
 	uint8_t vt;
 	uint8_t vf;
-	uint16_t index;
 	uint8_t vi;
 	uint16_t state;
 	uint16_t step16;
 	uint16_t plen;
-	uint16_t dict;
-	const char *symbol;
-	uint16_t obj;
-	uint16_t func_slot;
-	uint8_t arg_count;
-	uint16_t arg;
-	int i;
+#endif
 
 	/* Sets the disassembly range over the function's bytecode buffer. */
 	pc = func->bytecode;
@@ -1678,19 +1708,24 @@ lir_visit_basic_block(
 		stmt = stmt->next;
 	}
 
-#if defined(NOCT_USE_OPTIMIZER)
 	/*
-	 * A source-level fallthrough has no return operand to prove.
-	 * Check the existing implicit return slot only on that edge.
+	 * A source-level fallthrough has no return statement to lower.
+	 * Give the function its implicit value only on that edge.
 	 */
 	if (block->succ != NULL &&
 	    block->succ->type == HIR_BLOCK_END &&
 	    !block->is_return_edge) {
+		ok = lir_emit_implicit_return();
+		if (!ok)
+			return false;
+
+#if defined(NOCT_USE_OPTIMIZER)
+		/* Checks the implicit value against the declared return type. */
 		ok = lir_emit_return_check(block);
 		if (!ok)
 			return false;
-	}
 #endif
+	}
 
 	/*
 	 * If the block is the tail of the siblings, it needs an explicit
@@ -1754,6 +1789,41 @@ lir_visit_basic_block(
 	}
 
 	/* Succeeded: lowered the basic block. */
+	return true;
+}
+
+/*
+ * Emits the integer 0 that a function returns without a return statement.
+ *
+ * The return slot is also the first argument or the first local variable,
+ * so it holds an unrelated value until it is written here.
+ */
+static bool
+lir_emit_implicit_return(void)
+{
+	bool ok;
+
+	ok = lir_put_opcode(OP_ICONST);
+	if (!ok)
+		return false;
+
+	ok = lir_put_tmpvar(0);
+	if (!ok)
+		return false;
+
+	ok = lir_put_imm32(0);
+	if (!ok)
+		return false;
+
+#if defined(NOCT_USE_OPTIMIZER)
+	/* Emits the same tag as the path of a return statement with a value. */
+	lir_note_tmpvar_type(0, NOCT_VALUE_INT);
+	ok = lir_put_materialize_type(0, NOCT_VALUE_INT);
+	if (!ok)
+		return false;
+#endif
+
+	/* Succeeded: the return slot holds the integer 0. */
 	return true;
 }
 
@@ -1950,10 +2020,12 @@ lir_visit_for_range_block(
 	int loop_tmpvar;
 	int cmp_tmpvar;
 	int guard_tmpvar;
+#if defined(NOCT_USE_OPTIMIZER)
 	int remaining_tmpvar;
 	int packed_flags;
 	int packed_factor;
 	bool has_control;
+#endif
 	bool ok;
 	struct hir_block *b;
 
@@ -2671,6 +2743,7 @@ lir_get_local_index(
 	return local->index;
 }
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Looks up a local variable descriptor by its frame slot index. */
 static struct hir_local *
 lir_get_local_by_index(
@@ -2697,6 +2770,7 @@ lir_get_local_by_index(
 	/* Reports that no local owns this slot index. */
 	return NULL;
 }
+#endif /* NOCT_USE_OPTIMIZER */
 
 /* Lowers a while-loop block. */
 static bool
@@ -2785,20 +2859,22 @@ lir_visit_stmt(
 	struct hir_stmt *stmt)
 {
 	struct hir_block *func;
-	struct hir_local *local;
 	int rhs_tmpvar;
 	int obj_tmpvar;
 	int access_tmpvar;
+#if defined(NOCT_USE_OPTIMIZER)
+	struct hir_local *local;
 	int declared;
 	int proven;
 	int code;
 	int pst;
 	int proven_rhs;
 	int proven_sub;
-	bool is_lhs_local;
-	bool is_return;
 	bool checked_annotations;
 	bool widening;
+#endif
+	bool is_lhs_local;
+	bool is_return;
 	bool ok;
 
 	assert(stmt != NULL);
@@ -2807,9 +2883,11 @@ lir_visit_stmt(
 	/* Resolves the enclosing function and whether type annotations are checked. */
 	func = lir_root_func(parent);
 	assert(func != NULL);
+#if defined(NOCT_USE_OPTIMIZER)
 	checked_annotations = false;
 	if (lir_optimize_level >= 1 || func->val.func.is_fast)
 		checked_annotations = true;
+#endif
 
 	/* Emits a line-number marker when lineinfo is enabled. */
 	if (lir_lineinfo) {
@@ -3185,8 +3263,10 @@ lir_visit_expr(
 	struct hir_expr *expr,
 	struct hir_block *block)
 {
+#if defined(NOCT_USE_OPTIMIZER)
 	struct hir_expr sub;
 	int proven_type;
+#endif
 	bool ok;
 
 	assert(expr != NULL);
@@ -3385,7 +3465,9 @@ lir_visit_unary_expr(
 	struct hir_block *block)
 {
 	int opr_tmpvar;
+#if defined(NOCT_USE_OPTIMIZER)
 	int proven_type;
+#endif
 	bool ok;
 
 	assert(expr != NULL);
@@ -3713,21 +3795,23 @@ lir_visit_binary_expr(
 	struct hir_expr *expr,
 	struct hir_block *block)
 {
-	struct hir_expr *rhs;
 	int opr1_tmpvar;
 	int opr2_tmpvar;
 	int opcode;
+#if defined(NOCT_USE_OPTIMIZER)
+	struct hir_expr *rhs;
 	int lhs_type;
 	int proven1;
 	int proven2;
 	bool typed_op;
+#endif
 	bool ok;
 
 	assert(expr != NULL);
 
+#if defined(NOCT_USE_OPTIMIZER)
 	typed_op = false;
 
-#if defined(NOCT_USE_OPTIMIZER)
 	/*
 	 * Typed shifts (design 07): different operand shape -- the
 	 * shift count is a compile-time immediate in operand 3, so the
@@ -3930,9 +4014,8 @@ lir_visit_binary_expr(
 		break;
 	}
 
-put:
-
 #if defined(NOCT_USE_OPTIMIZER)
+put:
 	/* Materializes operand tags before generic binary instructions. */
 	if (!typed_op) {
 		proven1 = lir_expr_proven_type(expr->val.binary.expr[0], block);
@@ -4071,14 +4154,16 @@ lir_visit_call_expr(
 	int arg_tmpvar[HIR_PARAM_SIZE];
 	uint32_t arg_count;
 	int func_tmpvar;
+#if defined(NOCT_USE_OPTIMIZER)
 	int proven_type;
+#endif
 	int i;
 	bool ok;
 
 	assert(expr != NULL);
 	assert(expr->type == HIR_EXPR_CALL);
 	assert(expr->val.call.func != NULL);
-	assert(expr->val.call.arg_count < HIR_PARAM_SIZE);
+	assert(expr->val.call.arg_count <= HIR_PARAM_SIZE);
 
 	arg_count = expr->val.call.arg_count;
 
@@ -4157,14 +4242,16 @@ lir_visit_thiscall_expr(
 	int arg_count;
 	int obj_tmpvar;
 	int func_tmpvar;
+#if defined(NOCT_USE_OPTIMIZER)
 	int proven_type;
+#endif
 	int i;
 	bool ok;
 
 	assert(expr != NULL);
 	assert(expr->type == HIR_EXPR_THISCALL);
 	assert(expr->val.thiscall.func != NULL);
-	assert(expr->val.thiscall.arg_count < HIR_PARAM_SIZE);
+	assert(expr->val.thiscall.arg_count <= HIR_PARAM_SIZE);
 
 	arg_count = (int)expr->val.thiscall.arg_count;
 
@@ -4270,7 +4357,9 @@ lir_visit_array_expr(
 	int build_tmpvar;
 	int elem_tmpvar;
 	int index_tmpvar;
+#if defined(NOCT_USE_OPTIMIZER)
 	int proven_type;
+#endif
 	bool ok;
 
 	assert(expr != NULL);
@@ -4388,7 +4477,9 @@ lir_visit_dict_expr(
 	int key_tmpvar;
 	int value_tmpvar;
 	int index_tmpvar;
+#if defined(NOCT_USE_OPTIMIZER)
 	int proven_type;
+#endif
 	bool ok;
 
 	assert(expr != NULL);
@@ -4921,6 +5012,7 @@ lir_visit_empty_dict_term(
 	return true;
 }
 
+#if defined(NOCT_USE_OPTIMIZER)
 /* Encodes a declared type and flags for OP_CHECKTYPE. */
 static int
 lir_typecheck_code(
@@ -4950,6 +5042,7 @@ lir_typecheck_code(
 	/* Succeeded: returns the encoded type-check byte. */
 	return code;
 }
+#endif /* NOCT_USE_OPTIMIZER */
 
 /* Walks parent links to return the enclosing HIR function block. */
 static struct hir_block *
@@ -4969,8 +5062,8 @@ static bool
 lir_increment_tmpvar(
 	int *tmpvar_index)
 {
-	if (tmpvar_top >= LIR_TMPVAR_MAX) {
-		lir_fatal(N_TR("Too many local variables."));
+	if (tmpvar_top >= LIR_SLOT_MAX) {
+		lir_too_many_slots();
 		return false;
 	}
 
@@ -5354,6 +5447,13 @@ lir_fatal(
 		  msg,
 		  ap);
 	va_end(ap);
+}
+
+/* Reports that the function being built needs more slots than a frame has. */
+static void
+lir_too_many_slots(void)
+{
+	lir_fatal("%s(): %s", lir_func_name, N_TR("Too many local variables."));
 }
 
 /* Stores the out-of-memory error message in the LIR error buffer. */

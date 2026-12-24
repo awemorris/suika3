@@ -1,0 +1,30 @@
+// Old arrays that grow once and die.  The dead old generation keeps the new
+// one, with a large graph behind it, until the next old collection.
+func grow(i) {
+    var l = [];
+    for (k in 0..4) {
+        l[k] = k;
+    }
+    GC.youngGC();
+    GC.youngGC();
+    GC.youngGC();
+    Array.push(l, 1);
+    for (k in 0..400) {
+        l[k] = [k, "a" + k, i];
+    }
+    var sum = 0;
+    for (k in 0..400) {
+        if (l[k][1] == "a" + k && l[k][2] == i) {
+            sum = sum + 1;
+        }
+    }
+    return sum;
+}
+
+func main() {
+    var sum = 0;
+    for (i in 0..300) {
+        sum = sum + grow(i);
+    }
+    print(sum);
+}

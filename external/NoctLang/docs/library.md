@@ -31,6 +31,9 @@ File.close(file);
 
 Closes a file.
 
+Close a file when it is no longer needed.  The GC closes a file that nothing
+refers to any more, but this may happen much later.
+
 ```
 var file = File.open("test.bin", "r");
 var data = File.read(file, 100);

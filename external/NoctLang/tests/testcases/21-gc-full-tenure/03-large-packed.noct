@@ -1,0 +1,15 @@
+// Large packed buffers come from the tenure region directly, and must start at
+// zero when they reuse the block of a dead one.
+func main() {
+    var bad = 0;
+    for (i in 0..400) {
+        var p = Packed.uint8(65536);
+        for (q in 0..64) {
+            if (p[q * 1024 + 1023] != 0) {
+                bad = bad + 1;
+            }
+            p[q * 1024 + 1023] = 255;
+        }
+    }
+    print("bad " + bad);
+}

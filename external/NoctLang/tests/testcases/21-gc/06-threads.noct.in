@@ -1,0 +1,44 @@
+// Threads grow the same old arrays and dictionaries and compare identities,
+// while every thread also asks for young, old and compacting collections.
+func worker(p) {
+    var bad = 0;
+    var seed = p.n * 7919 + 1;
+    for (i in 0..STEPS) {
+        seed = (seed * 1103515245 + 12345) & 1073741823;
+        var k = (seed >> 8) % 8;
+        var a = p.arrs[k];
+        var d = p.box[k];
+        var o = [i, p.n];
+        Array.push(a, o);
+        d["t" + p.n + "_" + (i % 97)] = o;
+        var h = p.holder["h" + k];
+        if (h != d) bad = bad + 1;
+        if (!(h == d)) bad = bad + 1;
+        var ha = p.holder["a" + k];
+        if (ha != a) bad = bad + 1;
+        if (!(ha == a)) bad = bad + 1;
+        if (a == p.arrs[(k + 1) % 8]) bad = bad + 1;
+        if (d == p.box[(k + 1) % 8]) bad = bad + 1;
+        var v = h["t" + p.n + "_" + (i % 97)];
+        if (v[0] != i) bad = bad + 1;
+        var n = Array.size(ha);
+        var e = ha[n - 1];
+        if (Type.of(e) != "array") bad = bad + 1;
+        if (i % 50 == 7) GC.youngGC();
+        if (i % 200 == 9) GC.oldGC();
+        if (i % 700 == 11) GC.compactGC();
+    }
+    return bad;
+}
+func main() {
+    var box = []; var arrs = []; var holder = {};
+    for (k in 0..8) { box[k] = {id: k}; arrs[k] = [k]; holder["h" + k] = box[k]; holder["a" + k] = arrs[k]; }
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    var ths = [];
+    for (t in 0..4) ths[t] = Thread.createThread(worker, {n: t, box: box, arrs: arrs, holder: holder});
+    var bad = 0;
+    for (t in 0..4) bad = bad + Thread.joinThread(ths[t]);
+    var tot = 0;
+    for (k in 0..8) tot = tot + Array.size(arrs[k]);
+    print(bad); print(tot > 0);
+}

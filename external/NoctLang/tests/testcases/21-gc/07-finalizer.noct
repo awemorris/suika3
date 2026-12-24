@@ -1,0 +1,14 @@
+// A handle that dies after one collection must still be closed.
+// Run with a small limit of open files (ulimit -n 40).
+func use(st, i) { st.f = File.open("07-finalizer.noct", "r"); return 0; }
+func drop(st) { st.f = 0; return 0; }
+func main() {
+    var st = {f: 0};
+    for (i in 0..200) {
+        use(st, i);
+        GC.youngGC();
+        drop(st);
+        GC.youngGC();
+    }
+    print("done");
+}

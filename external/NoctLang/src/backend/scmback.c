@@ -132,7 +132,7 @@ noct_scmback_translate(
 	uint32_t func_count;
 	uint32_t i;
 	struct hir_block *hfunc;
-	int require_count;
+	uint32_t require_count;
 	int cmp;
 	bool ok;
 
@@ -1651,7 +1651,7 @@ scmback_visit_call_expr(
 	assert(expr != NULL);
 	assert(expr->type == HIR_EXPR_CALL);
 	assert(expr->val.call.func != NULL);
-	assert(expr->val.call.arg_count < HIR_PARAM_SIZE);
+	assert(expr->val.call.arg_count <= HIR_PARAM_SIZE);
 
 	arg_count = expr->val.call.arg_count;
 
@@ -1689,7 +1689,7 @@ scmback_visit_thiscall_expr(
 	assert(expr != NULL);
 	assert(expr->type == HIR_EXPR_THISCALL);
 	assert(expr->val.thiscall.func != NULL);
-	assert(expr->val.thiscall.arg_count < HIR_PARAM_SIZE);
+	assert(expr->val.thiscall.arg_count <= HIR_PARAM_SIZE);
 
 	arg_count = expr->val.thiscall.arg_count;
 
