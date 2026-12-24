@@ -30,9 +30,11 @@
 
 #include <strato/strato.h>
 
-#include <intrin.h>
-
 #if defined(USE_SSE_DISPATCH)
+
+#if !defined(__GNUC__)
+#include <intrin.h>
+#endif
 
 bool is_avx2_available;
 bool is_avx_available;
