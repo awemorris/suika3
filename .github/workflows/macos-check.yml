@@ -32,9 +32,10 @@ jobs:
       - name: Build for arm64 only
         shell: bash
         run: |
-          toolchain=external/PlayfieldEngine/cmake/toolchains/macos.cmake
-          sed -i '' 's/x86_64;arm64/arm64/' "$toolchain"
-          grep -q '"arm64"' "$toolchain"
+          for file in CMakeLists.txt external/PlayfieldEngine/cmake/toolchains/macos.cmake; do
+              sed -i '' 's/x86_64;arm64/arm64/' "$file"
+              grep -q '"arm64"' "$file"
+          done
           cmake --preset ${{ matrix.preset }}
           cmake --build --preset ${{ matrix.preset }} 2>&1 | tee build.log
 
