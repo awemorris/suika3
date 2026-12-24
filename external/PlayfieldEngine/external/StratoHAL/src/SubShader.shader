@@ -19,8 +19,8 @@ Shader "NoctVM/SubShader"
         ZTest Always
         Cull Off
 
-        Blend SrcAlpha One
-        BlendOp Sub
+        Blend SrcAlpha One, Zero One
+        BlendOp RevSub
 
         Pass
         {

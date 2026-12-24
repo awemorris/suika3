@@ -207,6 +207,8 @@ const char crossShaderSrc[] =
 	                      // c2: the slot for the alpha argument               \n"
 	"texld r0, t0         // r0 = samplerSrc1                                  \n"
 	"texld r1, t1         // r1 = samplerSrc2                                  \n"
+	"mul r0.rgb, r0, r0.a // r0.rgb = src1.rgb * src1.a                        \n"
+	"mul r1.rgb, r1, r1.a // r1.rgb = src2.rgb * src2.a                        \n"
 	"sub r2, r0, r1       // r0 = c2 * (src1 - src2) + src2                    \n"
 	"mad r0, c2, r2, r1   //    = c2 * src1 + (1 - c2) * src2                  \n";
 static const unsigned char crossShaderBin[] = {
@@ -219,7 +221,11 @@ static const unsigned char crossShaderBin[] = {
 	0x00, 0x00, 0x80, 0x3f, 0x42, 0x00, 0x00, 0x00, 
 	0x00, 0x00, 0x0f, 0x80, 0x00, 0x00, 0xe4, 0xb0, 
 	0x42, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0f, 0x80, 
-	0x01, 0x00, 0xe4, 0xb0, 0x03, 0x00, 0x00, 0x00, 
+	0x01, 0x00, 0xe4, 0xb0, 0x05, 0x00, 0x00, 0x00, 
+	0x00, 0x00, 0x07, 0x80, 0x00, 0x00, 0xe4, 0x80, 
+	0x00, 0x00, 0xff, 0x80, 0x05, 0x00, 0x00, 0x00, 
+	0x01, 0x00, 0x07, 0x80, 0x01, 0x00, 0xe4, 0x80, 
+	0x01, 0x00, 0xff, 0x80, 0x03, 0x00, 0x00, 0x00, 
 	0x02, 0x00, 0x0f, 0x80, 0x00, 0x00, 0xe4, 0x80, 
 	0x01, 0x00, 0xe4, 0x80, 0x04, 0x00, 0x00, 0x00, 
 	0x00, 0x00, 0x0f, 0x80, 0x02, 0x00, 0xe4, 0xa0, 
@@ -950,14 +956,18 @@ D3D9RenderImage3DCross(
 		}
 	}
 
+    // DrawPrimitives3D() adds a half pixel to the right and bottom edges.
+    // Subtract one physical pixel here to avoid stretching the images.
+    float right = (float)nScreenWidth - 1.0f / fScale;
+    float bottom = (float)nScreenHeight - 1.0f / fScale;
     DrawPrimitives3D(0.0f,
 					 0.0f,
-					 (float)nScreenWidth,
+					 right,
 					 0.0f,
 					 0.0f,
-					 (float)nScreenHeight,
-					 (float)nScreenWidth,
-					 (float)nScreenHeight,
+					 bottom,
+					 right,
+					 bottom,
 					 src1_image,
 					 src2_image,
 					 s1_tx[0], s1_ty[0], s1_tx[1], s1_ty[1],
@@ -1147,7 +1157,7 @@ DrawPrimitives3D(
 		pD3DDevice->SetPixelShader(NULL);
 		pD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
 		pD3DDevice->SetRenderState(D3DRS_BLENDOP,   D3DBLENDOP_ADD);
-		pD3DDevice->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_ONE);
+		pD3DDevice->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_SRCALPHA);
 		pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
 		pD3DDevice->SetTextureStageState(0,	D3DTSS_COLORARG1, D3DTA_TEXTURE);
 		pD3DDevice->SetTextureStageState(0,	D3DTSS_COLOROP, D3DTOP_MODULATE);
@@ -1160,7 +1170,7 @@ DrawPrimitives3D(
 		pD3DDevice->SetPixelShader(NULL);
 		pD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
 		pD3DDevice->SetRenderState(D3DRS_BLENDOP,   D3DBLENDOP_REVSUBTRACT);
-		pD3DDevice->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_ONE);
+		pD3DDevice->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_SRCALPHA);
 		pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
 		pD3DDevice->SetTextureStageState(0,	D3DTSS_COLORARG1, D3DTA_TEXTURE);
 		pD3DDevice->SetTextureStageState(0,	D3DTSS_COLOROP, D3DTOP_MODULATE);
@@ -1208,7 +1218,7 @@ DrawPrimitives3D(
 		pD3DDevice->SetTexture(1, pTex2);
 		pD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
 		pD3DDevice->SetRenderState(D3DRS_BLENDOP,   D3DBLENDOP_ADD);
-		pD3DDevice->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_SRCALPHA);
+		pD3DDevice->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_ONE);	// Premultiplied by the shader.
 		pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
 		break;
 	default:

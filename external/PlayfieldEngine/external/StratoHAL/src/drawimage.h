@@ -1309,7 +1309,7 @@ DRAW_IMAGE_CROSS(
 
                         /* Calc alpha values. */
                         src1_a = alpha_f * ((float)hal_get_pixel_a(src1_pix) / 255.0f);
-                        src2_a = (1.0f - alpha_f) * ((float)hal_get_pixel_a(src1_pix) / 255.0f);
+                        src2_a = (1.0f - alpha_f) * ((float)hal_get_pixel_a(src2_pix) / 255.0f);
                         dst_a = 1.0f - (src1_a + src2_a);
 
                         /* Multiply the alpha value and the source pixel value. */
