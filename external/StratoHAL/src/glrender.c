@@ -403,6 +403,8 @@ static const char *fragment_shader_src_cross =
 	"{                                                                \n"
 	"    vec4 src1 = texture2D(s_texture1, v_texCoord1);              \n"
 	"    vec4 src2 = texture2D(s_texture2, v_texCoord2);              \n"
+	"    src1.rgb *= src1.a;                                          \n"
+	"    src2.rgb *= src2.a;                                          \n"
         "    gl_FragColor = mix(src2, src1, v_alpha);                     \n"
         "}                                                                \n";
 
@@ -1611,7 +1613,8 @@ draw_elements_3d(
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_cross);
 		glEnable(GL_BLEND);
 		glBlendEquation(GL_FUNC_ADD);
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		/* The shader outputs a premultiplied color. */
+		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 		break;
 	default:
 		assert(0);

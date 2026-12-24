@@ -132,8 +132,10 @@ fragmentCrossShader(RasterizerData in [[stage_in]],
                     texture2d<half> src2Texture [[texture(GameTextureIndexSrc2)]])
 {
     constexpr sampler textureSampler (mag_filter::linear, min_filter::linear);
-    const half4 src1Sample = src1Texture.sample(textureSampler, in.textureCoordinate1);
-    const half4 src2Sample = src2Texture.sample(textureSampler, in.textureCoordinate2);
+    half4 src1Sample = src1Texture.sample(textureSampler, in.textureCoordinate1);
+    half4 src2Sample = src2Texture.sample(textureSampler, in.textureCoordinate2);
+    src1Sample.rgb *= src1Sample.a;
+    src2Sample.rgb *= src2Sample.a;
     const half a = (half)in.alpha;
     return float4(src2Sample * (1.0h - a) + src1Sample * a);
 }

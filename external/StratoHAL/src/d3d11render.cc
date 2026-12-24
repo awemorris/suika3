@@ -116,6 +116,8 @@ const char szShader[] =
     "{                                                          \n"
     "    float4 src1 = tx1.Sample(samLinear, input.Tex1);       \n"
     "    float4 src2 = tx2.Sample(samLinear, input.Tex2);       \n"
+    "    src1.rgb *= src1.a;                                    \n"
+    "    src2.rgb *= src2.a;                                    \n"
 	"    return lerp(src2, src1, input.Color.a);                \n"
     "}                                                          \n";
 
@@ -158,6 +160,7 @@ static ID3D11RenderTargetView*  g_pRenderTargetView;
 static ID3D11BlendState*        g_pBlendStateNormal;
 static ID3D11BlendState*        g_pBlendStateAdd;
 static ID3D11BlendState*        g_pBlendStateSub;
+static ID3D11BlendState*        g_pBlendStateCross;
 static ID3D11VertexShader*      g_pVertexShader;
 static ID3D11PixelShader*       g_pPixelShaderNormal;
 static ID3D11PixelShader*       g_pPixelShaderRule;
@@ -450,9 +453,14 @@ CreateBlendState()
     BlendState.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     g_pd3dDevice->CreateBlendState(&BlendState, &g_pBlendStateNormal);
 
+    // Setup the cross blend state. (The shader outputs a premultiplied color.)
+    BlendState.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+    BlendState.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    g_pd3dDevice->CreateBlendState(&BlendState, &g_pBlendStateCross);
+
 	// Setup the add blend state.
 	BlendState.RenderTarget[0].BlendEnable = TRUE;
-	BlendState.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+	BlendState.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
 	BlendState.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
 	BlendState.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
 	BlendState.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
@@ -461,12 +469,12 @@ CreateBlendState()
 	BlendState.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     g_pd3dDevice->CreateBlendState(&BlendState, &g_pBlendStateAdd);
 
-	// Setup the sub blend state.
+	// Setup the sub blend state. (Keeps the destination alpha.)
 	BlendState.RenderTarget[0].BlendEnable = TRUE;
-	BlendState.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+	BlendState.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
 	BlendState.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
 	BlendState.RenderTarget[0].BlendOp = D3D11_BLEND_OP_REV_SUBTRACT;
-	BlendState.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+	BlendState.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
 	BlendState.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
 	BlendState.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_REV_SUBTRACT;
 	BlendState.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
@@ -717,6 +725,11 @@ D3D11Cleanup(VOID)
     {
         g_pBlendStateSub->Release();
         g_pBlendStateSub = nullptr;
+    }
+    if (g_pBlendStateCross)
+    {
+        g_pBlendStateCross->Release();
+        g_pBlendStateCross = nullptr;
     }
     if (g_pRenderTargetView)
     {
@@ -1495,7 +1508,7 @@ DrawPrimitive3D(
         g_pImmediateContext->PSSetShader(g_pPixelShaderMelt, nullptr, 0);
         break;
     case PIPELINE_CROSS:
-		g_pImmediateContext->OMSetBlendState(g_pBlendStateNormal, factor, 0xffffffff);
+		g_pImmediateContext->OMSetBlendState(g_pBlendStateCross, factor, 0xffffffff);
         g_pImmediateContext->PSSetShader(g_pPixelShaderCross, nullptr, 0);
         break;
     }
