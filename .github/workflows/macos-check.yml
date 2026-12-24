@@ -1,0 +1,49 @@
+# Quick macOS build check.
+#
+# Runs only for pushes to the "ci-macos" branch. It builds for arm64 and
+# never signs, uploads, or publishes anything.
+
+name: macOS check
+
+on:
+  push:
+    branches: [ ci-macos ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-check
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Suika3 (${{ matrix.preset }})
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [ macos, macos-cli ]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build for arm64 only
+        shell: bash
+        run: |
+          toolchain=external/PlayfieldEngine/cmake/toolchains/macos.cmake
+          sed -i '' 's/x86_64;arm64/arm64/' "$toolchain"
+          grep -q '"arm64"' "$toolchain"
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }} 2>&1 | tee build.log
+
+      - name: Check warnings
+        shell: bash
+        run: |
+          # Bundled libraries and NoctLang are not counted.
+          if grep 'warning:' build.log | grep -vE '/lib/|/NoctLang/|^ld: ' | sort -u > own.txt; then
+              cat own.txt
+              echo "::error::New warnings in our own sources."
+              exit 1
+          fi
