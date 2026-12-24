@@ -18,7 +18,7 @@ Shader "StratoHAL/CrossShader"
         LOD 100
         ZWrite Off
         //ZTest Always
-        Blend SrcAlpha OneMinusSrcAlpha
+        Blend One OneMinusSrcAlpha // Premultiplied by the shader.
         BlendOp Add
 
         Pass
@@ -62,6 +62,8 @@ Shader "StratoHAL/CrossShader"
             {
                 float4 col1 = tex2D(_MainTex, i.uv1);
                 float4 col2 = tex2D(_Src2Tex, i.uv2);
+                col1.rgb *= col1.a;
+                col2.rgb *= col2.a;
                 return col1 * i.color.a + col2 * (1.0 - i.color.a);
             }
             ENDCG
