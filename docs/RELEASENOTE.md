@@ -24,7 +24,33 @@ feature requests, testing, and discussions for this release:
 ### Suika3 26.07.14 LTS: December 25, 2026
 
 Changes:
-- Fix many bugs
+- [fix] Show JPEG and WebP images in the correct colors on OpenGL. (Red and blue were swapped.)
+- [fix] Fix the colors of transparent and translucent pixels during a cross fade on all platforms.
+- [fix] Fix a one-pixel stretch of the images during a cross fade on Direct3D 9.
+- [fix] Use the rule image for the melt effect on OpenGL.
+- [fix] Apply the alpha value to additive blending on OpenGL and Direct3D 9/11/12.
+- [fix] Fix subtractive blending on OpenGL, Direct3D 9/11/12, and Unity.
+- [fix] `require` can load a script in `assets.arc`.
+- [fix] [Flatpak] Include the launcher and the sample game. (The launcher did not start.)
+- [docs] Fix the parameter name of the `[config]` tag in the tutorial. (`name=`, not `key=`)
+- [update] [noct] Update NoctLang
+
+Noct updates:
+- [improve] The garbage collection is faster when a script keeps many objects.
+- [fix] Fix crashes, lost objects and wrong "Dictionary key not found" errors when the memory for scripts is almost full. An out-of-memory error is reported instead.
+- [fix] Fix a memory corruption when an array grows by an assignment past its end.
+- [fix] `Dict.copy()` no longer loses keys after other keys were removed.
+- [fix] A new large `Packed` buffer always starts with zeros.
+- [fix] Fix a wrong branch that the JIT compiler could take on x86 and x86_64.
+- [fix] Scripts compiled by `suika3-aotc` no longer lose objects in local variables after a garbage collection.
+- [fix] A function with too many local variables is now an error that shows the function name.
+- [fix] `File.seek()` accepts offsets of 2 GB and more on 64-bit platforms other than Windows.
+- [fix] `System.runCommand()` no longer runs the script twice when a command cannot be started.
+
+Compatibility notes:
+- A function that ends without a `return` statement, or with `return;`, now returns `0`. It used to return an unspecified value (usually the first argument or local variable), or `1` for `return;`. Please check scripts that use the result of such a function. The return values of `Tag_*()`, `start()`, `update()`, and `render()` are not used by the engine, so they are not affected.
+- Please compile again the files made by `suika3-bcc` and `suika3-aotc` to get the new return values and the fix for local variables.
+- Translucent images drawn with additive or subtractive blending look weaker than before on OpenGL and Direct3D, because their alpha value is now applied.
 
 ### Suika3 26.07.13 LTS: September 9, 2026
 
