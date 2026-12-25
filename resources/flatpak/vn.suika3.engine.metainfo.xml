@@ -46,7 +46,14 @@
   <releases>
     <release version="26.07.14" date="2026-12-25">
       <description>
-        <p>Many bug fixes.</p>
+        <ul>
+          <li>Include the launcher and the sample game.</li>
+          <li>Fix the colors of JPEG and WebP images.</li>
+          <li>Fix cross fade, melt, additive and subtractive effects.</li>
+          <li>Load required scripts from the assets.arc package.</li>
+          <li>Make the scripting engine faster and more stable with many objects.</li>
+          <li>Script functions without a return value now return 0.</li>
+        </ul>
       </description>
     </release>
     <release version="26.07.12" date="2026-09-07">
