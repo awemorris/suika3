@@ -38,7 +38,7 @@
 #include <math.h>
 #include <assert.h>
 
-#if defined(S3_TARGET_ANDROID) || defined(S3_TARGET_IOS) || defined(S3_TARGET_WEB)
+#if defined(PF_TARGET_ANDROID) || defined(PF_TARGET_IOS) || defined(PF_TARGET_WASM)
 #define HISTORY_WHEEL_THRESHOLD		3
 #else
 #define HISTORY_WHEEL_THRESHOLD		0

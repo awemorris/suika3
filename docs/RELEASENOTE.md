@@ -31,6 +31,7 @@ Changes:
 - [fix] Apply the alpha value to additive blending on OpenGL and Direct3D 9/11/12.
 - [fix] Fix subtractive blending on OpenGL, Direct3D 9/11/12, and Unity.
 - [fix] `require` can load a script in `assets.arc`.
+- [fix] A small touch movement no longer opens the history on Android, iOS and the Web.
 - [fix] [Flatpak] Include the launcher and the sample game. (The launcher did not start.)
 - [docs] Fix the parameter name of the `[config]` tag in the tutorial. (`name=`, not `key=`)
 - [update] [noct] Update NoctLang
