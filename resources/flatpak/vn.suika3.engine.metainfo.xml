@@ -44,6 +44,11 @@
   </branding>
 
   <releases>
+    <release version="26.07.14" date="2026-12-25">
+      <description>
+        <p>Many bug fixes.</p>
+      </description>
+    </release>
     <release version="26.07.12" date="2026-09-07">
       <description>
         <p>Many bug fixes.</p>

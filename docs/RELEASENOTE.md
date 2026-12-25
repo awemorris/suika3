@@ -21,6 +21,11 @@ feature requests, testing, and discussions for this release:
 
 ## Notes
 
+### Suika3 26.07.14 LTS: December 25, 2026
+
+Changes:
+- Fix many bugs
+
 ### Suika3 26.07.13 LTS: September 9, 2026
 
 Changes:
