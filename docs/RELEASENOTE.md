@@ -33,6 +33,8 @@ Changes:
 - [fix] `require` can load a script in `assets.arc`.
 - [fix] A small touch movement no longer opens the history on Android, iOS and the Web.
 - [fix] [Flatpak] Include the launcher and the sample game. (The launcher did not start.)
+- [fix] [Android] Fix a link error of the Android Studio project. (`undefined symbol: stderr`)
+- [docs] Add the license of the two songs of the sample game.
 - [docs] Fix the parameter name of the `[config]` tag in the tutorial. (`name=`, not `key=`)
 - [update] [noct] Update NoctLang
 

@@ -589,7 +589,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE":          "Release",
                 "CMAKE_SHARED_LINKER_FLAGS": "-Wl,--hash-style=both -Wl,-z,max-page-size=16384 -s",
-                "ANDROID_PLATFORM":          "30",
+                "ANDROID_PLATFORM":          "21",
                 "ANDROID_ABI":               "x86",
                 "SUIKA_TARGET_ANDROID":      "ON",
                 "SUIKA_ENABLE_STATIC":       "ON"
@@ -604,7 +604,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE":          "Release",
                 "CMAKE_SHARED_LINKER_FLAGS": "-Wl,--hash-style=both -Wl,-z,max-page-size=16384 -s",
-                "ANDROID_PLATFORM":          "30",
+                "ANDROID_PLATFORM":          "21",
                 "ANDROID_ABI":               "x86_64",
                 "SUIKA_TARGET_ANDROID":      "ON",
                 "SUIKA_ENABLE_STATIC":       "ON"
@@ -619,7 +619,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE":          "Release",
                 "CMAKE_SHARED_LINKER_FLAGS": "-Wl,--hash-style=both -Wl,-z,max-page-size=16384 -s",
-                "ANDROID_PLATFORM":          "30",
+                "ANDROID_PLATFORM":          "21",
                 "ANDROID_ABI":               "armeabi-v7a",
                 "SUIKA_TARGET_ANDROID":      "ON",
                 "SUIKA_ENABLE_STATIC":       "ON"
@@ -634,7 +634,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE":          "Release",
                 "CMAKE_SHARED_LINKER_FLAGS": "-Wl,--hash-style=both -Wl,-z,max-page-size=16384 -s",
-                "ANDROID_PLATFORM":          "30",
+                "ANDROID_PLATFORM":          "21",
                 "ANDROID_ABI":               "arm64-v8a",
                 "SUIKA_TARGET_ANDROID":      "ON",
                 "SUIKA_ENABLE_STATIC":       "ON"
