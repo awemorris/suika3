@@ -1,0 +1,19 @@
+The two songs in this directory, start.ogg and afternoon2.ogg, are NOT under
+the zlib license of the rest of this package.
+
+They were generated with Suno (https://suno.com) under a paid subscription.
+The rights that Suno assigns to its paid subscribers belong to Awe Morris.
+
+You may copy and distribute the two files, unmodified and with this notice, as
+a part of this sample game.
+
+No other use is granted here.  To publish a game of your own, replace the two
+songs with ones that you have the rights to.  Please do not remove the
+metadata of the files, which says how they were made.
+
+The songs are provided 'as-is', without any express or implied warranty, and
+without a warranty that a copyright exists in them.
+
+The voices and the pictures of the sample game were made by people on
+commission, with their rights bought by Awe Morris, and are under the zlib
+license of the package.
