@@ -1381,7 +1381,7 @@ if(SUIKA_ENABLE_INSTALL)
   # Install the sample files.
   #
 
-  if(SUIKA_ENABLE_DIST OR SUIKA_ENABLE_DIST_CONSERVATIVE)
+  if(SUIKA_ENABLE_DIST OR SUIKA_ENABLE_DIST_CONSERVATIVE OR SUIKA_ENABLE_FLATPAK)
     if(NOT SUIKA_ENABLE_FLATPAK)
       # Exclude the font when packaging.
       # (A symlink to a system font should be created by packaging process.)
@@ -1413,7 +1413,7 @@ if(SUIKA_ENABLE_INSTALL)
   # Install the launcher files.
   #
 
-  if(SUIKA_ENABLE_DIST OR SUIKA_ENABLE_DIST_CONSERVATIVE)
+  if(SUIKA_ENABLE_DIST OR SUIKA_ENABLE_DIST_CONSERVATIVE OR SUIKA_ENABLE_FLATPAK)
     if(NOT SUIKA_ENABLE_FLATPAK)
       # Exclude the font when packaging.
       # (A symlink to a system font should be created by packaging process.)
