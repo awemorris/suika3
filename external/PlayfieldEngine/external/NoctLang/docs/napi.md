@@ -788,9 +788,9 @@ noct_unpin_local(
 This API triggers a fast garbage collection pass, typically during a
 periodic pause such as VSync.
 
-This performs a collection of the young generation.  It may collect the old
-generation first, when the old region is nearly full or holds many outdated
-copies of resized arrays and dictionaries.
+This executes a young GC.  It may run an old GC first, when the old region is
+nearly full, or when outdated copies of resized arrays and dictionaries have
+cost the young GCs too much work.
 
 ```
 void

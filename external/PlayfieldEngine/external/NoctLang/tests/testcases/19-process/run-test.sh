@@ -12,7 +12,12 @@ cd "$suite_dir"
 echo 'Process API tests'
 for tc in *.noct; do
     echo "$tc"
-    "$NOCT" -j0 "$tc" > "$tmp/out"
+    "$NOCT" -j0 "$tc" > "$tmp/out" 2> "$tmp/err"
     diff "$tc.out" "$tmp/out"
+    if [ -f "$tc.err" ]; then
+        diff "$tc.err" "$tmp/err"
+    else
+        cat "$tmp/err" >&2
+    fi
 done
 echo 'All Process tests passed.'

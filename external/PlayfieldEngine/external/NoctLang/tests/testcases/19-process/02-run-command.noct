@@ -1,0 +1,16 @@
+// A command that cannot start must not run the rest of the script again.
+func main() {
+    print("start");
+    print(System.runCommand("true", "", 1) == 0);
+    print("after a command");
+    print(System.runCommand("test -d testcases", "../..", 1) == 0);
+    print("after a directory");
+    print(System.runCommand("noct-no-such-command a b", "", 1) != 0);
+    print("after a missing command");
+    print(System.runCommand("true", "/noct-no-such-directory", 1) != 0);
+    print("after a missing directory");
+    print(System.runCommand("", "", 1) != 0);
+    print("after an empty command");
+    print(System.runCommand("   ", "", 1) != 0);
+    print("after a blank command");
+}

@@ -1,0 +1,14 @@
+// The open files are full of live handles, so that no collection helps.  The
+// open fails with the usual error, and the program ends.
+// Run with a small limit of open files (ulimit -n 40).
+func take(held, path) {
+    Array.push(held, File.open(path, "r"));
+    return 0;
+}
+func main() {
+    var path = "15-file-limit-full.noct.in";
+    var held = [];
+    while (FileUtil.checkFileExists(path) == 1) take(held, path);
+    File.open(path, "r");
+    print("opened");
+}

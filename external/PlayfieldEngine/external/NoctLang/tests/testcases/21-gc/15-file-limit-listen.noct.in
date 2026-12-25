@@ -1,0 +1,15 @@
+// A listening socket of a container that grew in tenure and died stays open
+// until an old collection.  HttpServer.listen() collects at the limit of open
+// files and tries once more.  Run with a small limit (ulimit -n 40).
+func one() {
+    var l = [];
+    for (k in 0..4) l[k] = k;
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    Array.push(l, 1);
+    l[0] = HttpServer.listen("127.0.0.1", 0);
+    return 0;
+}
+func main() {
+    for (i in 0..200) one();
+    print("done");
+}

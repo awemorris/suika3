@@ -58,6 +58,46 @@ run_alias_case(NoctEnv *env, int dst, const float *a, const float *b,
 	return 1;
 }
 
+/*
+ * Operands whose result a second rounding, a lost bit or a special value
+ * could change.
+ */
+static const float cases[][3] = {
+	/* The product is a tie, and the addend decides it from far below. */
+	{ 0x1.001p0f, 0x1.001p0f, 0x1p-80f },
+	{ 0x1.001p0f, 0x1.001p0f, -0x1p-80f },
+	{ 0x1.001p0f, 0x1.001p0f, 0.0f },
+	{ -0x1.001p0f, 0x1.001p0f, 0x1p-149f },
+	/* The product is half of the last bit of the addend, or next to it. */
+	{ 0x1p-12f, 0x1p-12f, 1.0f },
+	{ 0x1.000002p-12f, 0x1p-12f, 1.0f },
+	{ 0x1.fffffep-13f, 0x1p-12f, 0x1.000002p0f },
+	{ -0x1.000002p-13f, 0x1p-12f, 1.0f },
+	{ 0x1.fffffep-41f, 0x1p-40f, 1.0f },
+	/* Subnormal results. */
+	{ 0x1p-75f, 0x1p-75f, 0x1p-149f },
+	{ 0x1p-75f, 0x1p-75f, 0.0f },
+	{ 0x1.000002p-75f, 0x1p-75f, 0.0f },
+	{ 0x1.8p-75f, 0x1p-74f, -0x1p-126f },
+	/* Results around the largest float. */
+	{ 0x1.fffffep127f, 1.0f, 0x1p103f },
+	{ 0x1.fffffep127f, 1.0f, 0x1.fffffep102f },
+	{ 0x1p64f, 0x1p64f, -0x1p104f },
+	{ -0x1p64f, 0x1p64f, 0x1.fffffep102f },
+	/* Cancellation and the sign of zero. */
+	{ 3.0f, 5.0f, -15.0f },
+	{ -3.0f, 5.0f, 15.0f },
+	{ 0x1.fffffep0f, 0x1.fffffep0f, -0x1.fffffcp1f },
+	{ -0.0f, 1.0f, -0.0f },
+	/* Infinities and NaN. */
+	{ 1.0f, 1.0f, INFINITY },
+	{ 1.0f, 1.0f, -INFINITY },
+	{ INFINITY, -2.0f, 1.0f },
+	{ INFINITY, 1.0f, -INFINITY },
+	{ INFINITY, 0.0f, 1.0f },
+	{ 1.0f, 1.0f, NAN }
+};
+
 int
 main(void)
 {
@@ -66,6 +106,7 @@ main(void)
 	NoctEnv *env;
 	float a[4], b[4], c[4], same[4], actual[4];
 	int dst, lane;
+	size_t row;
 
 	/* Lane zero distinguishes fused from separately rounded arithmetic. */
 	a[0] = 0x1.000002p0f;
@@ -81,6 +122,20 @@ main(void)
 		return 1;
 	for (dst = 0; dst < 4; dst++) {
 		if (!run_alias_case(env, dst, a, b, c)) {
+			noct_destroy_vm(vm);
+			return 1;
+		}
+	}
+
+	/* Every lane of a row holds the same operands. */
+	for (row = 0; row < sizeof(cases) / sizeof(cases[0]); row++) {
+		for (lane = 0; lane < 4; lane++) {
+			a[lane] = cases[row][0];
+			b[lane] = cases[row][1];
+			c[lane] = cases[row][2];
+		}
+		if (!run_alias_case(env, 3, a, b, c)) {
+			fprintf(stderr, "row %u failed\n", (unsigned)row);
 			noct_destroy_vm(vm);
 			return 1;
 		}

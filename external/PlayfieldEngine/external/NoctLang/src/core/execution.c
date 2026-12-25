@@ -4964,77 +4964,81 @@ noct_ex_vmaxs32x4_helper(
 	return true;
 }
 
-/*
- * C89 fallback derived from FreeBSD msun s_fmaf.c (also used by musl).
- * Copyright (c) 2005-2011 David Schultz <das@FreeBSD.ORG>
- * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are
- * met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
- * THE POSSIBILITY OF SUCH DAMAGE.
- *
- * A binary64 value has more than twice binary32's precision. Computing in
- * double is therefore exact enough except for the binary32 halfway cases;
- * those cases are detected and the low double bit is nudged toward the exact
- * result before the final conversion. No fenv.h dependency is used because
- * OpenWatcom 1.9 does not provide it; Noct arithmetic uses the default
- * round-to-nearest-even mode.
- */
 #if defined(__WATCOMC__) || defined(NOCT_FORCE_SOFT_FMAF)
-/* Compute software fused multiply-add for float32. */
+/*
+ * Compute fused multiply-add for float32 without the C library.
+ *
+ * The product of two floats has at most 48 significant bits, so a double
+ * holds it exactly.  Adding z may round, and rounding that sum once more to
+ * float could turn a value close to a tie into the tie itself.  The sum is
+ * therefore rounded to odd: when it is inexact and its last bit is zero, it
+ * moves one step toward the exact sum.  The last bit then records that
+ * something was lost, and a double has enough bits past a float for the
+ * second rounding to give the correct result (Boldo and Melquiond, 2008).
+ *
+ * What the addition lost is found by taking the larger operand away from the
+ * sum and the rest away from the smaller operand.  The first subtraction is
+ * exact as long as the sum is one of the two doubles around the exact value,
+ * and the second is rounded once, so the difference is zero only for an exact
+ * sum and always has the right sign.  That also holds for an x87 unit, which
+ * computes in a wider format and rounds the sum twice.
+ */
 static float
 noct_fmaf32_soft(
 	float x,
 	float y,
 	float z)
 {
-	volatile double xy;
-	volatile double result;
-	double err;
-	union {
-		double f;
-		uint64_t i;
-	} u;
-	int e;
-	int neg;
+	volatile double stored_sum;
+	volatile float narrowed;
+	double product;
+	double addend;
+	double product_size;
+	double addend_size;
+	double sum;
+	double lost;
+	uint64_t bits;
 
-	xy = (double)x * (double)y;
-	result = xy + (double)z;
-	u.f = result;
-	e = (int)((u.i >> 52) & 0x7ffu);
-	if ((u.i & (uint64_t)0x1fffffffU) != (uint64_t)0x10000000U ||
-	    e == 0x7ff ||
-	    (result - xy == (double)z && result - (double)z == xy))
-		return (float)result;
+	/* Multiplies exactly, and takes the magnitudes of both operands. */
+	product = (double)x * (double)y;
+	addend = (double)z;
+	product_size = product < 0.0 ? -product : product;
+	addend_size = addend < 0.0 ? -addend : addend;
 
-	neg = (int)(u.i >> 63);
-	if (neg == ((double)z > xy))
-		err = xy - result + (double)z;
+	/*
+	 * Adds in double.  The volatile store drops the extra bits that an x87
+	 * register keeps, which are not part of the encoding read below.
+	 */
+	stored_sum = product + addend;
+	sum = stored_sum;
+	memcpy(&bits, &sum, sizeof(bits));
+
+	/* Finds what the addition lost. */
+	if (product_size >= addend_size)
+		lost = addend - (sum - product);
 	else
-		err = (double)z - result + xy;
-	if (neg == (err < 0.0))
-		u.i++;
-	else
-		u.i--;
+		lost = product - (sum - addend);
 
-	return (float)u.f;
+	/* Turns the loss into one of the magnitude. */
+	if (sum < 0.0)
+		lost = -lost;
+
+	/*
+	 * Moves an inexact even sum one step toward the exact value.  An
+	 * infinity or a NaN, whose exponent bits are all set, stays as it is.
+	 */
+	if ((bits & 1) == 0 && ((bits >> 52) & 0x7ff) != 0x7ff) {
+		if (lost > 0.0)
+			bits++;
+		else if (lost < 0.0)
+			bits--;
+	}
+
+	/* Rounds to float.  The volatile store again drops the extra bits. */
+	memcpy(&sum, &bits, sizeof(sum));
+	narrowed = (float)sum;
+
+	return narrowed;
 }
 #endif
 

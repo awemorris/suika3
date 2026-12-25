@@ -1,0 +1,82 @@
+// Threads that leave dead handles run beside threads that allocate, so that a
+// collection for a failed open stops them.  Then threads compete for the
+// descriptors that collections free.  Then a program with a counter that dies
+// every time stays at the limit.
+// Run with a small limit of open files (ulimit -n 40).
+func one(path) {
+    var l = [];
+    for (k in 0..4) l[k] = k;
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    Array.push(l, 1);
+    l[0] = File.open(path, "r");
+    return 0;
+}
+
+func opener(path) {
+    var bad = 0;
+    for (i in 0..STEPS) {
+        one(path);
+        if (FileUtil.checkFileExists(path) != 1) bad = bad + 1;
+    }
+    return bad;
+}
+
+func maker(seed) {
+    var bad = 0;
+    for (i in 0..STEPS) {
+        var a = [];
+        for (k in 0..20) a[k] = "v" + (seed + k);
+        if (a[19] != "v" + (seed + 19)) bad = bad + 1;
+    }
+    return bad;
+}
+
+// Leaves a dozen handles dead, so that the four threads together pass the
+// limit, and then needs one more.
+func fill(path) {
+    for (i in 0..12) File.open(path, "r");
+    return 0;
+}
+
+func racer(path) {
+    var bad = 0;
+    for (i in 0..STEPS) {
+        fill(path);
+        if (FileUtil.checkFileExists(path) != 1) bad = bad + 1;
+    }
+    return bad;
+}
+
+func take(held, path) {
+    Array.push(held, File.open(path, "r"));
+    return 0;
+}
+
+func main() {
+    var path = "15-file-limit-threads.noct.in";
+
+    var a = Thread.createThread(opener, path);
+    var b = Thread.createThread(opener, path);
+    var c = Thread.createThread(maker, 100);
+    var d = Thread.createThread(maker, 200);
+    var bad = Thread.joinThread(a) + Thread.joinThread(b);
+    bad = bad + Thread.joinThread(c) + Thread.joinThread(d);
+    print("threads " + bad);
+
+    var racers = [];
+    for (i in 0..4) racers[i] = Thread.createThread(racer, path);
+    bad = 0;
+    for (i in 0..4) bad = bad + Thread.joinThread(racers[i]);
+    print("race " + bad);
+
+    bad = 0;
+    var live = [];
+    for (i in 0..90000) live[i] = [i];
+    var held = [];
+    while (FileUtil.checkFileExists(path) == 1) take(held, path);
+    for (i in 0..10000) {
+        var counter = Thread.createCounter();
+        if (FileUtil.checkFileExists(path) != 0) bad = bad + 1;
+    }
+    print("counter " + bad);
+}

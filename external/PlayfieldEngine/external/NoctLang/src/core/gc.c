@@ -19,7 +19,12 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <time.h>
 #include <assert.h>
+
+#if defined(NOCT_TARGET_WINDOWS)
+#include <windows.h>
+#endif
 
 /* False assertions. */
 #define NEVER_COME_HERE		0
@@ -95,15 +100,47 @@
 	 IS_YOUNG_OBJ((v)->val.obj))
 
 /*
- * Number of visits to superseded tenure objects that never triggers an old
+ * Amount of work for superseded tenure objects that never triggers an old
  * collection.  A checking build uses a small one, so that small tests get
  * there.
  */
 #if defined(NOCT_USE_GC_CHECK)
 #define SUPERSEDED_WORK_MIN	256
 #else
-#define SUPERSEDED_WORK_MIN	65536
+#define SUPERSEDED_WORK_MIN	4096
 #endif
+
+/*
+ * Numbers of container slots that cost an old collection as much as one visit
+ * to an object.
+ *
+ * The mark reads the type of every slot.  A slot that refers to an object also
+ * goes through the worklist, and the mark reads the header behind it, so it
+ * costs more.  Both values come from the run time of programs that hold large
+ * arrays of integers or of references.  They need not be exact, because they
+ * only move the start of an old collection.
+ */
+#define SLOTS_PER_VISIT		16
+#define REF_SLOTS_PER_VISIT	4
+
+/*
+ * Collections that one failed open may run.  With threads, another one can
+ * take the freed descriptors before the open is tried again.  Without threads,
+ * a second collection would find nothing new.
+ */
+#if defined(NOCT_USE_MULTITHREAD)
+#define RECLAIM_COUNT_MAX	3
+#else
+#define RECLAIM_COUNT_MAX	1
+#endif
+
+/*
+ * The longest pause after a collection that did not help, and the longest
+ * that one open keeps collecting, in nanoseconds.  A collection can wait long
+ * for a thread that blocks outside a safepoint, and this bounds the time that
+ * a silent function may then answer as it does for a missing file.
+ */
+#define RECLAIM_TIME_MAX	((uint64_t)1000000000)
 
 /*
  * Number of slots that the worklist of the young collection may hold.  A
@@ -124,6 +161,25 @@
 	} while (0)
 #else
 #define CHECK_HEAP(env, when)	do {} while (0)
+#endif
+
+/*
+ * Notes the work for superseded objects at the start of a young collection,
+ * and the copies made for them, in a build that checks the count.
+ */
+#if defined(NOCT_USE_GC_CHECK)
+#define CHECK_WORK_START(env)							\
+	do {									\
+		(env)->vm->gc.check_work_start = (env)->vm->gc.superseded_work;	\
+		(env)->vm->gc.check_work_copied = 0;				\
+	} while (0)
+#define CHECK_WORK_COPIED(env, count)						\
+	do {									\
+		(env)->vm->gc.check_work_copied += (count);			\
+	} while (0)
+#else
+#define CHECK_WORK_START(env)		do {} while (0)
+#define CHECK_WORK_COPIED(env, count)	do {} while (0)
 #endif
 
 /*
@@ -176,6 +232,7 @@ struct gc_check {
 
 /* Forward declarations. */
 static void env_gc_cleanup(struct rt_vm *vm);
+static uint64_t rt_gc_read_clock(void);
 static struct rt_string *rt_gc_alloc_string_graduate(struct rt_env *env, const char *data, size_t len, uint32_t hash);
 static struct rt_string *rt_gc_alloc_string_tenure(struct rt_env *env, const char *data, size_t len, uint32_t hash);
 static struct rt_array *rt_gc_alloc_array_graduate(struct rt_env *env, size_t size);
@@ -192,6 +249,7 @@ static uint32_t rt_gc_clear_young_marks(struct rt_gc_object *list);
 static uint32_t rt_gc_detach_finalizers(struct rt_gc_object *list, struct gc_finalize_entry *table);
 static size_t rt_gc_superseded_work_max(struct rt_env *env);
 static void rt_gc_remember(struct rt_env *env, struct rt_gc_object *obj);
+static size_t rt_gc_get_mark_cost(const struct rt_gc_object *obj);
 static bool rt_gc_is_superseded(const struct rt_gc_object *obj);
 static bool rt_gc_has_young_reference(struct rt_gc_object *obj);
 static void rt_gc_scan_container(struct rt_env *env, struct rt_gc_object *obj);
@@ -1051,6 +1109,112 @@ rt_gc_level3_gc(
 }
 
 /*
+ * Tells whether an open that was just tried should be tried again, after
+ * collecting to give back the descriptors of dead handles.
+ */
+NOCT_DLL
+bool
+rt_gc_retry_open(
+	struct rt_env *env,
+	struct rt_gc_reclaim *reclaim,
+	bool is_silent,
+	bool is_at_limit)
+{
+	uint64_t start_time;
+	uint64_t end_time;
+	uint64_t resume_time;
+	uint64_t pause_time;
+	bool has_raised;
+	bool may_skip;
+	bool is_spent;
+
+	assert(env != NULL);
+	assert(reclaim != NULL);
+
+	/* The open succeeded, or failed for a reason that no collection helps. */
+	if (!is_at_limit) {
+		if (reclaim->count == 0)
+			return false;
+
+		/*
+		 * The collections freed a descriptor, so the next open need not
+		 * wait, even when this one found no file to open.
+		 */
+		HEAP_LOCK(env);
+		env->vm->gc.reclaim_resume_time = 0;
+		env->vm->gc.reclaim_has_raised = false;
+		HEAP_UNLOCK(env);
+		return false;
+	}
+
+	/* Notes when this request arrived. */
+	start_time = rt_gc_read_clock();
+
+	/* Stops after the most collections, or the most time, for one open. */
+	is_spent = false;
+	if (reclaim->count >= RECLAIM_COUNT_MAX)
+		is_spent = true;
+	if (reclaim->elapsed >= RECLAIM_TIME_MAX)
+		is_spent = true;
+	if (is_spent) {
+		/*
+		 * The collections did not help.  Only now is that known, so
+		 * another thread does not give up while they still ran.
+		 */
+		pause_time = reclaim->elapsed;
+		if (pause_time > RECLAIM_TIME_MAX)
+			pause_time = RECLAIM_TIME_MAX;
+		HEAP_LOCK(env);
+		if (start_time != 0)
+			env->vm->gc.reclaim_resume_time = start_time + pause_time;
+		if (!is_silent)
+			env->vm->gc.reclaim_has_raised = true;
+		HEAP_UNLOCK(env);
+		return false;
+	}
+
+	/* Reads the state that the last useless collections left. */
+	HEAP_LOCK(env);
+	resume_time = env->vm->gc.reclaim_resume_time;
+	has_raised = env->vm->gc.reclaim_has_raised;
+	HEAP_UNLOCK(env);
+
+	/*
+	 * A silent caller can always wait.  A caller that reports errors can
+	 * wait only when an error was reported before, because the program
+	 * has survived one.
+	 */
+	may_skip = is_silent;
+	if (has_raised)
+		may_skip = true;
+
+	/*
+	 * Gives up while the pause lasts, without another try.  No collection
+	 * can run between the last try and here, so it would find nothing new.
+	 */
+	if (may_skip && start_time != 0) {
+		if (start_time < resume_time)
+			return false;
+	}
+
+	/*
+	 * The full collection runs a young one first, so the young handles
+	 * that only the dead old containers held live until another one.
+	 */
+	rt_gc_level2_gc(env);
+	(void)rt_gc_young_gc(env);
+
+	/* Adds the time of the collections, when the clock can be read. */
+	end_time = rt_gc_read_clock();
+	if (start_time != 0 && end_time != 0)
+		reclaim->elapsed += end_time - start_time;
+	reclaim->count++;
+
+	/* Succeeded: the open is worth another try. */
+	return true;
+}
+
+/*
  * Static Helpers
  */
 
@@ -1071,6 +1235,74 @@ env_gc_cleanup(
 
 	/* Releases the tenure freelist region. */
 	noct_free(vm->gc.tenure_freelist.top);
+}
+
+/*
+ * Reads a clock that only goes forward, in nanoseconds.  Returns zero when
+ * no clock can be read.
+ */
+static uint64_t
+rt_gc_read_clock(void)
+{
+#if defined(NOCT_TARGET_POSIX)
+	struct timespec now;
+
+	/* Reads the monotonic clock. */
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+		return 0;
+
+	/* Succeeded: returns the time in nanoseconds. */
+	return (uint64_t)now.tv_sec * (uint64_t)1000000000 +
+		(uint64_t)now.tv_nsec;
+#elif defined(NOCT_TARGET_WINDOWS)
+	LARGE_INTEGER frequency;
+	LARGE_INTEGER counter;
+	uint64_t seconds;
+	uint64_t rest;
+
+	/* Reads the rate of the performance counter. */
+	if (!QueryPerformanceFrequency(&frequency))
+		return 0;
+	if (frequency.QuadPart <= 0)
+		return 0;
+
+	/* Reads the performance counter. */
+	if (!QueryPerformanceCounter(&counter))
+		return 0;
+
+	/* Converts in two parts, so that the product does not overflow. */
+	seconds = (uint64_t)(counter.QuadPart / frequency.QuadPart);
+	rest = (uint64_t)(counter.QuadPart % frequency.QuadPart);
+
+	/* Succeeded: returns the time in nanoseconds. */
+	return seconds * (uint64_t)1000000000 +
+		rest * (uint64_t)1000000000 / (uint64_t)frequency.QuadPart;
+#elif defined(NOCT_TARGET_UNITY)
+	/* The Unity player does not promise the C library's clock(). */
+	return 0;
+#else
+	clock_t ticks;
+	uint64_t seconds;
+	uint64_t rest;
+
+	/*
+	 * Reads the processor time, the only portable clock left.  A clock
+	 * that failed or wrapped below zero is not used.
+	 */
+	ticks = clock();
+	if (ticks == (clock_t)-1)
+		return 0;
+	if (ticks < 0)
+		return 0;
+
+	/* Converts in two parts, so that the product does not overflow. */
+	seconds = (uint64_t)ticks / (uint64_t)CLOCKS_PER_SEC;
+	rest = (uint64_t)ticks % (uint64_t)CLOCKS_PER_SEC;
+
+	/* Succeeded: returns the time in nanoseconds. */
+	return seconds * (uint64_t)1000000000 +
+		rest * (uint64_t)1000000000 / (uint64_t)CLOCKS_PER_SEC;
+#endif
 }
 
 /* Allocates a string object in the graduate region. */
@@ -1977,6 +2209,7 @@ rt_gc_young_gc_body(
 	int sp;
 	uint32_t finalize_size;
 	uint32_t finalize_count;
+	size_t copied_count;
 
 	/* Makes sure that the worklist can always take a root slot. */
 	if (env->vm->gc.work_cap == 0) {
@@ -2020,6 +2253,8 @@ rt_gc_young_gc_body(
 	 */
 	tenure_end = env->vm->gc.tenure_list;
 	env->vm->gc.work_overflow = false;
+	env->vm->gc.copied_count = 0;
+	CHECK_WORK_START(env);
 
 	/*
 	 * Mark and Copy objects.
@@ -2070,7 +2305,19 @@ rt_gc_young_gc_body(
 	obj = env->vm->gc.remember_set;
 	while (obj != NULL) {
 		next = obj->rem_next;
+		copied_count = env->vm->gc.copied_count;
 		rt_gc_scan_container(env, obj);
+
+		/*
+		 * Counts the copies made for a superseded object.  A live
+		 * owner may reach some of them, too, and the old collection
+		 * then only runs a little earlier.
+		 */
+		if (rt_gc_is_superseded(obj)) {
+			env->vm->gc.superseded_work += env->vm->gc.copied_count - copied_count;
+			CHECK_WORK_COPIED(env, env->vm->gc.copied_count - copied_count);
+		}
+
 		obj = next;
 	}
 
@@ -2220,11 +2467,11 @@ rt_gc_detach_finalizers(
 }
 
 /*
- * Returns the number of visits to superseded tenure objects that the young
- * collections may make before an old collection.
+ * Returns the work that the young collections may do for superseded tenure
+ * objects before an old collection:  the visits to them, and the copies of
+ * what they refer to.
  *
- * An old collection costs about one visit for every live tenure object.  With
- * this limit, neither the visits nor the old collections cost more than a
+ * With this limit, neither the work nor the old collections cost more than a
  * constant times the other.
  */
 static size_t
@@ -2232,10 +2479,34 @@ rt_gc_superseded_work_max(
 	struct rt_env *env)
 {
 	/* Keeps a small heap from collecting too often. */
-	if (env->vm->gc.tenure_live_count < SUPERSEDED_WORK_MIN)
+	if (env->vm->gc.tenure_live_cost < SUPERSEDED_WORK_MIN)
 		return SUPERSEDED_WORK_MIN;
 
-	return env->vm->gc.tenure_live_count;
+	return env->vm->gc.tenure_live_cost;
+}
+
+/*
+ * Returns the cost for an old collection to mark an object, in visits.
+ *
+ * The mark also looks at every slot of a container.  A large container would
+ * otherwise count as little as a string, and the old collections would run far
+ * too often.  The additional cost of the slots that refer to an object is not
+ * included, because the mark counts them for the whole heap.
+ */
+static size_t
+rt_gc_get_mark_cost(
+	const struct rt_gc_object *obj)
+{
+	size_t slot_count;
+
+	/* Gets the number of slots that the mark looks at. */
+	slot_count = 0;
+	if (obj->type == RT_GC_TYPE_ARRAY)
+		slot_count = ((const struct rt_array *)obj)->size;
+	else if (obj->type == RT_GC_TYPE_DICT)
+		slot_count = ((const struct rt_dict *)obj)->alloc_size;
+
+	return 1 + slot_count / SLOTS_PER_VISIT;
 }
 
 /*
@@ -2428,6 +2699,9 @@ rt_gc_work_push(
 
 	gc->work[gc->work_top++] = slot;
 
+	/* Counts the reference as a part of the cost of this mark. */
+	gc->marked_ref_count++;
+
 	/* Succeeded: the slot is queued for traversal. */
 	return true;
 }
@@ -2617,6 +2891,7 @@ rt_gc_copy_young_object(
 
 		/* Marks the copy, so another visit neither copies nor descends. */
 		(*obj)->is_marked = true;
+		gc->copied_count++;
 
 		/* Queues inner reference slots for traversal. */
 		switch ((*obj)->type) {
@@ -3072,16 +3347,19 @@ rt_gc_old_gc_body(
 	struct rt_gc_object *next_obj;
 	struct rt_frame *frame;
 	struct rt_env *e;
-	size_t live_count;
+	size_t live_cost;
 	uint32_t i;
 	int sp;
 
 	/*
-	 * Starts to count the visits to superseded objects again.  This holds
+	 * Starts to count the work for superseded objects again.  This holds
 	 * for a mark that is given up, too, or each of the next young
 	 * collections would try it again.
 	 */
 	env->vm->gc.superseded_work = 0;
+
+	/* Starts to count the references again.  A mark that was given up leaves some. */
+	env->vm->gc.marked_ref_count = 0;
 
 	/*
 	 * Clear marks.
@@ -3164,8 +3442,8 @@ rt_gc_old_gc_body(
 	 * Skipping a whole old-GC cycle merely delays reclamation.
 	 */
 
-	/* Frees all unmarked objects in the tenure list, and counts the rest. */
-	live_count = 0;
+	/* Frees all unmarked tenure objects, and adds up the cost of the mark. */
+	live_cost = env->vm->gc.marked_ref_count / REF_SLOTS_PER_VISIT;
 	obj = env->vm->gc.tenure_list;
 	while (obj != NULL) {
 		next_obj = obj->next;
@@ -3173,13 +3451,13 @@ rt_gc_old_gc_body(
 		if (!obj->is_marked) {
 			rt_gc_free_old_object(env, obj);
 		} else {
-			live_count++;
+			live_cost += rt_gc_get_mark_cost(obj);
 		}
 
 		obj = next_obj;
 	}
 
-	env->vm->gc.tenure_live_count = live_count;
+	env->vm->gc.tenure_live_cost = live_cost;
 
 	/* Lets the young collections try again, as there may be room now. */
 	env->vm->gc.young_gc_deferred = false;
@@ -3935,7 +4213,7 @@ rt_gc_check_heap(
 }
 
 /*
- * Checks the number of visits to superseded objects.
+ * Checks the count of the work for superseded objects.
  *
  * A mistake there leaves every value right.  The program only becomes slow,
  * by long chains or by an old collection at every young one.
@@ -3946,20 +4224,26 @@ rt_gc_check_superseded_work(
 {
 	const struct rt_gc_info *gc;
 	size_t work;
+	size_t expected_work;
 
 	gc = &check->env->vm->gc;
 	work = gc->superseded_work;
 
 	/* Checks that the old collection started the count again. */
 	if (check->when == GC_CHECK_AFTER_OLD && work != 0)
-		rt_gc_check_fail(check, "visits are not cleared", NULL, "superseded_work", work, NULL);
+		rt_gc_check_fail(check, "work for superseded objects is not cleared", NULL, "superseded_work", work, NULL);
 
-	/* Checks the count at the start of the young collection. */
+	/*
+	 * Checks that the young collection started within the limit, and added
+	 * one visit for each superseded object and the copies made for them.
+	 */
 	if (check->when == GC_CHECK_AFTER_YOUNG) {
-		if (work < check->superseded_count)
-			rt_gc_check_fail(check, "visits are not counted", NULL, "superseded_work", work, NULL);
-		if (work - check->superseded_count > rt_gc_superseded_work_max(check->env))
-			rt_gc_check_fail(check, "old collection is overdue", NULL, "superseded_work", work, NULL);
+		if (gc->check_work_start > rt_gc_superseded_work_max(check->env))
+			rt_gc_check_fail(check, "old collection is overdue", NULL, "superseded_work", gc->check_work_start, NULL);
+
+		expected_work = gc->check_work_start + check->superseded_count + gc->check_work_copied;
+		if (work != expected_work)
+			rt_gc_check_fail(check, "visits and copies for superseded objects are not counted", NULL, "superseded_work", work, NULL);
 	}
 }
 

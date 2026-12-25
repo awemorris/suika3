@@ -195,12 +195,41 @@ struct rt_gc_info {
 	bool young_gc_deferred;
 
 	/*
-	 * Visits of the young collections to superseded tenure objects since
-	 * the last old collection, and the objects that one left in tenure.
-	 * The old collection runs again when the former exceeds the latter.
+	 * Work of the young collections for superseded tenure objects since
+	 * the last old collection, and the cost of the mark of that one.  The
+	 * old collection runs again when the former exceeds the latter.
 	 */
 	size_t superseded_work;
-	size_t tenure_live_count;
+	size_t tenure_live_cost;
+
+	/* References that the current old collection has queued to mark. */
+	size_t marked_ref_count;
+
+	/* Objects that the current young collection has copied. */
+	size_t copied_count;
+
+	/*
+	 * Time in nanoseconds until which a collection for a failed open is
+	 * skipped, because the last open that collected still failed at the
+	 * limit of open files.  Zero skips none.  The heap lock guards it and
+	 * the flag below.
+	 */
+	uint64_t reclaim_resume_time;
+
+	/*
+	 * Set when a function that reports an error still failed at the limit
+	 * after its collections.  An open that a collection helped clears it.
+	 */
+	bool reclaim_has_raised;
+
+#if defined(NOCT_USE_GC_CHECK)
+	/*
+	 * Value of superseded_work at the start of the last young collection,
+	 * and the copies that this one has made for superseded objects.
+	 */
+	size_t check_work_start;
+	size_t check_work_copied;
+#endif
 };
 
 /*
@@ -306,6 +335,39 @@ void rt_gc_level2_gc(struct rt_env *env);
 
 /* Manually triggers a full GC. (tenure, nursery + graduate) */
 void rt_gc_level3_gc(struct rt_env *env);
+
+/*
+ * Reclaiming native resources
+ */
+
+/* What one failed open has spent on collections.  All zero before the first try. */
+struct rt_gc_reclaim {
+	/* Time that the collections have taken, in nanoseconds. */
+	uint64_t elapsed;
+
+	/* Number of collections run. */
+	int count;
+};
+
+/*
+ * Tells whether an open that was just tried should be tried again.  The caller
+ * calls this after every try, with is_at_limit true when that try failed
+ * because too many files are open.  The function then collects, so that the
+ * finalizers give back the descriptors of dead handles, and returns true.
+ *
+ * It returns false when the open did not hit the limit, when this open has
+ * collected as often or as long as it may, and while a pause lasts.  A pause
+ * starts when an open still fails at the limit after its collections, and
+ * lasts as long as they took, so a program that stays at the limit does not
+ * collect at every call.  is_silent is true when the caller reports no error
+ * for a failed open; such a caller always waits out a pause, and any other
+ * caller only after an error was reported before.
+ *
+ * The caller must hold no heap lock.  After a true result, every string data
+ * pointer that it holds is stale.  The API library calls this, so a shared
+ * build exports it.
+ */
+NOCT_DLL bool rt_gc_retry_open(struct rt_env *env, struct rt_gc_reclaim *reclaim, bool is_silent, bool is_at_limit);
 
 /*
  * Multithread Support
