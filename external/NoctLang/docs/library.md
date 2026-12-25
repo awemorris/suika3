@@ -32,7 +32,12 @@ File.close(file);
 Closes a file.
 
 Close a file when it is no longer needed.  The GC closes a file that nothing
-refers to any more, but this may happen much later.
+refers to any more, but this may happen much later.  When an open fails because
+the process or the system has too many open files, the `File` and `FileUtil`
+functions and `HttpServer.listen` collect garbage and try to open again.  While
+the limit stays reached, a function that reports no error, such as
+`FileUtil.checkFileExists`, can answer as it does for a missing file.  Closing
+files is still the better way.
 
 ```
 var file = File.open("test.bin", "r");
@@ -163,6 +168,19 @@ System.shell("ls -lha");
 ```
 
 ### System.runCommand(command, workDir, waitForFinish)
+
+Runs a program without a shell.  `command` is split at spaces into the program
+and its arguments.  `workDir` is the directory the program starts in, and an
+empty string keeps the current one.
+
+```
+System.runCommand("make all", "/tmp/project", 1);
+```
+
+With a non-zero `waitForFinish`, the call waits for the program and returns its
+status: the exit code on Windows, and the status that `waitpid()` stores
+elsewhere.  When the program cannot be started, POSIX systems write a message
+to the standard error and the status is that of an exit code of 127.
 
 ### System.getOSName()
 

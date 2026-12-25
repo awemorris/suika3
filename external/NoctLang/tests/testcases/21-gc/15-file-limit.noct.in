@@ -1,0 +1,238 @@
+// A container that grew in tenure keeps the handle that it took alive until an
+// old collection, even after the container died.  When such handles fill the
+// open files, File and FileUtil collect and try to open once more.
+// Run with a small limit of open files (ulimit -n 40).
+
+// A container grows, takes a handle, and dies.
+func one(path) {
+    var l = [];
+    for (k in 0..4) l[k] = k;
+    GC.youngGC(); GC.youngGC(); GC.youngGC();
+    Array.push(l, 1);
+    l[0] = File.open(path, "r");
+    return 0;
+}
+
+// Leaves count handles that nothing refers to.
+func leak(path, count) {
+    for (i in 0..count) one(path);
+    return 0;
+}
+
+// Opens count handles that the array keeps.
+func take(held, path, count) {
+    for (i in 0..count) Array.push(held, File.open(path, "r"));
+    return 0;
+}
+
+// Lets the handles in the array die without closing them.
+func drop(held) {
+    for (i in 0..Array.size(held)) held[i] = 0;
+    return 0;
+}
+
+// Closes the handles in the array.
+func close_all(held) {
+    for (i in 0..Array.size(held)) File.close(held[i]);
+    return 0;
+}
+
+// Counts the files that can be open at once.
+func count_free(path) {
+    var held = [];
+    while (FileUtil.checkFileExists(path) == 1) take(held, path, 1);
+    var free = Array.size(held);
+    close_all(held);
+    return free;
+}
+
+// Joins two strings at run time, so that the result starts in the nursery.
+func join(a, b) {
+    return a + b;
+}
+
+// Opens count handles and keeps none of them.
+func fill(path, count) {
+    for (i in 0..count) File.open(path, "r");
+    return 0;
+}
+
+func read_text(path, unused) {
+    return FileUtil.readText(path);
+}
+
+func count_line(line) {
+    if (line != "hello world") System.error("wrong line " + line);
+    return 0;
+}
+
+func open_close(path, unused) {
+    File.close(File.open(path, "r"));
+    return 0;
+}
+
+func map_one(path, unused) {
+    var m = FileUtil.mmap8(path, 0, 1, 1, 0);
+    return m[0];
+}
+
+func main() {
+    var work = "WORK";
+    var data = "WORK/15-data.txt";
+    FileUtil.writeText(data, "hello world");
+    var free = count_free(data);
+
+    // 1. The functions that report errors open again after a collection.
+    var bad = 0;
+    leak(data, 200);
+    leak(data, free);
+    var f = File.open(data, "r");
+    var bytes = File.read(f, 1);
+    if (bytes[0] != 104) bad = bad + 1;
+    File.close(f);
+    leak(data, free);
+    if (FileUtil.readText(data) != "hello world") bad = bad + 1;
+    leak(data, free);
+    FileUtil.writeText("WORK/15-out.txt", "written");
+    if (FileUtil.readText("WORK/15-out.txt") != "written") bad = bad + 1;
+    leak(data, free);
+    FileUtil.readForEachLine(data, count_line);
+    leak(data, free);
+    FileUtil.writeForEachLine("WORK/15-lines.txt", ["one", "two"]);
+    if (FileUtil.readText("WORK/15-lines.txt") != "one\ntwo\n") bad = bad + 1;
+    leak(data, free);
+    var m = FileUtil.mmap8(data, 0, 5, 1, 0);
+    if (m[0] != 104) bad = bad + 1;
+    FileUtil.munmap(m);
+    print("back " + bad);
+
+    // 2. The functions that report no error do not answer wrongly.
+    bad = 0;
+    leak(data, free);
+    if (FileUtil.checkFileExists(data) != 1) bad = bad + 1;
+    leak(data, free);
+    if (FileUtil.getFileSize(data) != 11) bad = bad + 1;
+    leak(data, free);
+    if (Array.size(FileUtil.listDirectory(work)) == 0) bad = bad + 1;
+    leak(data, free);
+    if ("" + FileUtil.tryReadText(data) != "hello world") bad = bad + 1;
+    leak(data, free);
+    if (FileUtil.tryWriteText("WORK/15-try.txt", "tried") != 1) bad = bad + 1;
+    if (FileUtil.readText("WORK/15-try.txt") != "tried") bad = bad + 1;
+    leak(data, free);
+    if (FileUtil.readTextEucJp(data) != "hello world") bad = bad + 1;
+
+    // One dead handle left among live ones.
+    var held = [];
+    take(held, data, free - 1);
+    leak(data, 1);
+    if (FileUtil.checkFileExists(data) != 1) bad = bad + 1;
+    close_all(held);
+    print("silent " + bad);
+
+    // 3. The collections move the strings that the call was given.
+    bad = 0;
+    for (i in 0..5) {
+        leak(data, free);
+        FileUtil.writeText(join("WORK/15-mo", "ved.txt"), join("mo", "ved"));
+        if (FileUtil.readText("WORK/15-moved.txt") != "moved") bad = bad + 1;
+        leak(data, free);
+        if (FileUtil.tryWriteText(join("WORK/15-tr", "ied.txt"), join("tri", "ed")) != 1) bad = bad + 1;
+        if (FileUtil.readText("WORK/15-tried.txt") != "tried") bad = bad + 1;
+        leak(data, free);
+        var g = File.open(join("WORK/15-", "moved.txt"), join("r", "b"));
+        var got = File.read(g, 1);
+        if (got[0] != 109) bad = bad + 1;
+        File.close(g);
+    }
+    print("moved " + bad);
+
+    // 4. A program that stays at the limit does not collect every time.  Many
+    // live objects make a collection slow enough to matter.
+    bad = 0;
+    var live = [];
+    for (i in 0..90000) live[i] = [i];
+    held = [];
+    take(held, data, free);
+    for (i in 0..100000) {
+        if (FileUtil.checkFileExists(data) != 0) bad = bad + 1;
+    }
+    print("stuck " + bad);
+
+    // 5. The pause ends, and a call that reports errors does not wait for it.
+    bad = 0;
+    drop(held);
+    var tries = 0;
+    while (FileUtil.checkFileExists(data) == 0 && tries < 10000000) tries = tries + 1;
+    if (FileUtil.checkFileExists(data) != 1) bad = bad + 1;
+    for (round in 0..10) {
+        held = [];
+        take(held, data, free);
+        if (FileUtil.checkFileExists(data) != 0) bad = bad + 1;
+        drop(held);
+        File.close(File.open(data, "r"));
+    }
+    print("after " + bad);
+
+    // 6. An open that a collection helped starts no pause and ends an older
+    // one, even when the file is missing.  The live objects keep a collection
+    // slow, so that a wrong pause would still last at the next call.
+    bad = 0;
+    var missing = "WORK/15-nothing";
+    for (round in 0..10) {
+        fill(data, free);
+        if (FileUtil.checkFileExists(missing) != 0) bad = bad + 1;
+        fill(data, free);
+        if (FileUtil.checkFileExists(data) != 1) bad = bad + 1;
+        fill(data, free);
+        var lost = System.pcall(read_text, missing, 0);
+        if (lost.ok != 0) bad = bad + 1;
+        fill(data, free);
+        var found = System.pcall(read_text, data, 0);
+        if (found.ok != 1) bad = bad + 1;
+
+        // The live handles start a pause, which the missing file ends.
+        held = [];
+        take(held, data, free);
+        if (FileUtil.checkFileExists(data) != 0) bad = bad + 1;
+        drop(held);
+        lost = System.pcall(read_text, missing, 0);
+        if (lost.ok != 0) bad = bad + 1;
+        fill(data, free);
+        if (FileUtil.checkFileExists(data) != 1) bad = bad + 1;
+    }
+
+    // The message for a missing file does not depend on the limit.
+    fill(data, free);
+    var limited = System.pcall(map_one, missing, 0);
+    var plain = System.pcall(map_one, missing, 0);
+    if (limited.ok != 0) bad = bad + 1;
+    else if (plain.ok != 0) bad = bad + 1;
+    else if (limited.message != plain.message) bad = bad + 1;
+    print("missing " + bad);
+    live = 0;
+
+    // 7. A program that catches the error is not slowed by collections.
+    bad = 0;
+    held = [];
+    take(held, data, free);
+    for (i in 0..100000) {
+        var r = System.pcall(open_close, data, 0);
+        if (r.ok != 0) bad = bad + 1;
+    }
+
+    // A mapping at the limit fails too.
+    var mapped = System.pcall(map_one, data, 0);
+    if (mapped.ok != 0) bad = bad + 1;
+    drop(held);
+    var back = 0;
+    for (i in 0..10000000) {
+        var br = System.pcall(open_close, data, 0);
+        if (br.ok == 1) {
+            back = 1;
+            break;
+        }
+    }
+    if (back != 1) bad = bad + 1;
+    print("caught " + bad);
+}

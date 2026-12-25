@@ -1,0 +1,14 @@
+// listDirectory() creates its result array before it opens the directory, and
+// that allocation can start a young collection which moves the path.  The path
+// is joined at run time, so it starts in the nursery.  The strings made before
+// it vary in number, so that the collections start at every kind of point.
+func main() {
+    var bad = 0;
+    for (i in 0..5000) {
+        var junk = [];
+        for (k in 0..(i % 13)) junk[k] = "j" + k;
+        var dir = "../" + "21-gc";
+        if (Array.size(FileUtil.listDirectory(dir)) == 0) bad = bad + 1;
+    }
+    print(bad);
+}

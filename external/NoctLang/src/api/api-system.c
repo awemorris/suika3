@@ -610,19 +610,28 @@ cfunc_System_runCommand(
 		return false;
 	}
 
-	/* Prepares and executes the command in the child. */
+	/*
+	 * Prepares and executes the command in the child.
+	 *
+	 * The child is a copy of this process, so on a failure it must not return
+	 * to the script.  It ends with _exit(), which leaves the exit handlers and
+	 * the copied stdio buffers to the parent, and it reports to stderr, which
+	 * keeps nothing in a buffer.
+	 */
 	if (child == 0) {
 		/* Changes to a non-empty requested working directory. */
 		if (strcmp(work_directory, "") != 0) {
 			/* Reports a failed directory change in the child. */
 			if (chdir(work_directory) != 0) {
-				printf(N_TR("chdir() failed.\n"));
-				return EXIT_FAILURE;
+				fprintf(stderr, N_TR("chdir() failed.\n"));
+				_exit(127);
 			}
 		}
 
 		/* Copies the command for the destructive token parser. */
 		command_copy = noct_strdup(command);
+		if (command_copy == NULL)
+			_exit(127);
 
 		/* Splits the command on spaces into the fixed argument vector. */
 		i = 0;
@@ -634,15 +643,15 @@ cfunc_System_runCommand(
 		}
 		argv[i] = NULL;
 
-		/* Replaces the child image with the requested command. */
-		execvp(argv[0], argv);
+		/* Replaces the child image, unless the command names no program. */
+		if (argv[0] != NULL)
+			execvp(argv[0], argv);
+		else
+			argv[0] = command_copy;
 
-		/* Reports an exec failure in the child process. */
-		printf(N_TR("execvp() failed for %s.\n"), argv[0]);
-		noct_free(command_copy);
-
-		/* Preserves the existing child failure result. */
-		return EXIT_FAILURE;
+		/* Reports an exec failure and ends the child process. */
+		fprintf(stderr, N_TR("execvp() failed for %s.\n"), argv[0]);
+		_exit(127);
 	}
 
 	/* Waits for the child when requested. */
