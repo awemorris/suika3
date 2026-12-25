@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, rel-2607 ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, rel-2607 ]
 
 jobs:
   build-windows-vs2026:
